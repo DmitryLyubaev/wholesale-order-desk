@@ -30,7 +30,7 @@ public static class CreditCheckEndpoints
             if (customer is null)
                 return Error(404, "CUSTOMER_NOT_FOUND", $"No customer with id '{body.CustomerId}'.");
 
-            return Results.Json(CreditRules.Check(customer, cents), Json);
+            return Results.Json(CreditRules.Check(customer, cents, AsOfDate.TodayUtc()), Json);
         });
     }
 

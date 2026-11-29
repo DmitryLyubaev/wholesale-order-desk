@@ -1,14 +1,17 @@
+using System.Text.Json;
 using WholesaleOrderDesk.Core;
 
 namespace WholesaleOrderDesk.Tests;
 
 public class CreditRulesTests
 {
+    private static readonly DateOnly Dec1 = new(2026, 12, 1);
+
     private static Customer C001() => new("C001", "Harbour Foods", 500000,
         [
-            new Invoice("INV-1001", 320000, InvoiceStatus.Open),
-            new Invoice("INV-1002", 80000, InvoiceStatus.Open),
-            new Invoice("INV-1003", 100000, InvoiceStatus.Cancelled),
+            new Invoice("INV-1001", 320000, InvoiceStatus.Open, new DateOnly(2026, 11, 20)),
+            new Invoice("INV-1002", 80000, InvoiceStatus.Open, new DateOnly(2026, 11, 10)),
+            new Invoice("INV-1003", 100000, InvoiceStatus.Cancelled, new DateOnly(2026, 11, 5)),
         ],
         [
             new Payment("PAY-2001", 150000, PaymentStatus.Cleared),
@@ -17,8 +20,8 @@ public class CreditRulesTests
 
     private static Customer C006() => new("C006", "Eastside Wholesale", 100000,
         [
-            new Invoice("INV-6001", 70000, InvoiceStatus.Open),
-            new Invoice("INV-6002", 50000, InvoiceStatus.Open),
+            new Invoice("INV-6001", 70000, InvoiceStatus.Open, new DateOnly(2026, 11, 12)),
+            new Invoice("INV-6002", 50000, InvoiceStatus.Open, new DateOnly(2026, 11, 28)),
         ],
         []);
 
@@ -29,9 +32,12 @@ public class CreditRulesTests
     public void C001PendingPayments() => Assert.Equal(70000, CreditRules.PendingPaymentsCents(C001()));
 
     [Fact]
+    public void C001ClearedPayments() => Assert.Equal(150000, CreditRules.ClearedPaymentsCents(C001()));
+
+    [Fact]
     public void C001ExactlyAtLimitApproves()
     {
-        var r = CreditRules.Check(C001(), 250000);
+        var r = CreditRules.Check(C001(), 250000, Dec1);
         Assert.Equal("approve", r.Decision);
         Assert.Equal(0, r.ShortfallCents);
         Assert.Equal(250000, r.AvailableCreditCents);
@@ -43,15 +49,20 @@ public class CreditRulesTests
         Assert.Equal(250000, r.BalanceOwedCents);
         Assert.Equal(70000, r.PendingPaymentsCents);
         Assert.Equal(250000, r.OrderTotalCents);
+        Assert.Empty(r.HoldReasons);
+        Assert.Equal(0, r.OverdueCents);
+        Assert.Null(r.OldestOverdueInvoiceId);
+        Assert.Null(r.OldestOverdueDays);
     }
 
     [Fact]
     public void C001OneCentOverHolds()
     {
-        var r = CreditRules.Check(C001(), 250001);
+        var r = CreditRules.Check(C001(), 250001, Dec1);
         Assert.Equal("hold", r.Decision);
         Assert.Equal(1, r.ShortfallCents);
         Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", r.ReasonCode);
+        Assert.Equal(["EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
         Assert.Equal("Held: order exceeds available credit of $2,500.00 by $0.01. " +
             "$700.00 in pending payments not yet counted.", r.ReasonText);
     }
@@ -59,10 +70,80 @@ public class CreditRulesTests
     [Fact]
     public void C006AlreadyOverLimit()
     {
-        var r = CreditRules.Check(C006(), 1);
+        var r = CreditRules.Check(C006(), 1, Dec1);
         Assert.Equal(-20000, r.AvailableCreditCents);
         Assert.Equal("hold", r.Decision);
         Assert.Equal(20001, r.ShortfallCents);
         Assert.Equal("Held: order exceeds available credit of -$200.00 by $200.01.", r.ReasonText);
+    }
+
+    [Fact]
+    public void Cc22OldestInvoicePaidFirstApproves()
+    {
+        var r = CreditRules.Check(C001(), 100000, new DateOnly(2026, 12, 11));
+        Assert.Equal("approve", r.Decision);
+        Assert.Equal(0, r.OverdueCents);
+    }
+
+    [Fact]
+    public void Cc24OverdueOnlyHold()
+    {
+        var r = CreditRules.Check(C001(), 100000, new DateOnly(2026, 12, 21));
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("OVERDUE_INVOICE", r.ReasonCode);
+        Assert.Equal(["OVERDUE_INVOICE"], r.HoldReasons);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal(250000, r.OverdueCents);
+        Assert.Equal("INV-1001", r.OldestOverdueInvoiceId);
+        Assert.Equal(31, r.OldestOverdueDays);
+        Assert.Equal("Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. " +
+            "$700.00 in pending payments not yet counted.", r.ReasonText);
+    }
+
+    [Fact]
+    public void Cc25BothReasons()
+    {
+        var r = CreditRules.Check(C001(), 300000, new DateOnly(2026, 12, 21));
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("OVERDUE_INVOICE", r.ReasonCode);
+        Assert.Equal(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
+        Assert.Equal(50000, r.ShortfallCents);
+        Assert.Equal("Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. " +
+            "It also exceeds available credit of $2,500.00 by $500.00. " +
+            "$700.00 in pending payments not yet counted.", r.ReasonText);
+    }
+
+    [Fact]
+    public void Cc26TwoOverdueOverLimit()
+    {
+        var r = CreditRules.Check(C006(), 1, new DateOnly(2027, 1, 15));
+        Assert.Equal(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
+        Assert.Equal(120000, r.OverdueCents);
+        Assert.Equal("INV-6001", r.OldestOverdueInvoiceId);
+        Assert.Equal(64, r.OldestOverdueDays);
+        Assert.Equal(-20000, r.AvailableCreditCents);
+        Assert.Equal(20001, r.ShortfallCents);
+        Assert.Equal("Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. " +
+            "It also exceeds available credit of -$200.00 by $200.01.", r.ReasonText);
+    }
+
+    [Fact]
+    public void ResultSerializesFifteenCamelCaseKeysWithExplicitNulls()
+    {
+        var r = CreditRules.Check(C001(), 250000, Dec1);
+        using var doc = JsonDocument.Parse(
+            JsonSerializer.Serialize(r, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var root = doc.RootElement;
+        var keys = root.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
+        string[] expected =
+        [
+            "availableCreditCents", "balanceOwedCents", "creditLimitCents", "customerId", "customerName",
+            "decision", "holdReasons", "oldestOverdueDays", "oldestOverdueInvoiceId", "orderTotalCents",
+            "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents",
+        ];
+        Assert.Equal(expected.Order(StringComparer.Ordinal).ToArray(), keys);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
+        Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
     }
 }

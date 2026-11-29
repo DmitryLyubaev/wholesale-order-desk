@@ -27,11 +27,36 @@ public class CustomerStoreTests
     public void UnknownInvoiceStatusThrowsMentioningIt()
     {
         var path = WriteTemp("{\"customers\":[{\"id\":\"X\",\"name\":\"X\",\"creditLimitCents\":0," +
-            "\"invoices\":[{\"id\":\"I\",\"amountCents\":1,\"status\":\"paid\"}],\"payments\":[]}]}");
+            "\"invoices\":[{\"id\":\"I\",\"amountCents\":1,\"status\":\"paid\",\"dueDate\":\"2026-01-01\"}],\"payments\":[]}]}");
         try
         {
             var ex = Assert.Throws<CustomerDataException>(() => CustomerStore.Load(path));
             Assert.Contains("paid", ex.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadsDueDates()
+    {
+        var customers = CustomerStore.Load(CustomerStore.FindDefaultDataPath(AppContext.BaseDirectory)!);
+        Assert.Equal(new DateOnly(2026, 11, 20), customers[0].Invoices[0].DueDate);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"dueDate\":\"2026-02-30\"")]
+    [InlineData(",\"dueDate\":5")]
+    public void MissingOrInvalidDueDateThrowsNamingInvoice(string dueDateFragment)
+    {
+        var path = WriteTemp("{\"customers\":[{\"id\":\"X\",\"name\":\"X\",\"creditLimitCents\":0," +
+            "\"invoices\":[{\"id\":\"INV-9\",\"amountCents\":1,\"status\":\"open\"" + dueDateFragment +
+            "}],\"payments\":[]}]}");
+        try
+        {
+            var ex = Assert.Throws<CustomerDataException>(() => CustomerStore.Load(path));
+            Assert.Contains("INV-9", ex.Message);
+            Assert.Contains("dueDate", ex.Message);
         }
         finally { File.Delete(path); }
     }

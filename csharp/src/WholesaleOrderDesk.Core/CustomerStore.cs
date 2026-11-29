@@ -23,8 +23,11 @@ public static class CustomerStore
                 var id = Str(c, "id", "customer");
                 var invoices = new List<Invoice>();
                 foreach (var i in Prop(c, "invoices", id).EnumerateArray())
-                    invoices.Add(new Invoice(Str(i, "id", "invoice"), Long(i, "amountCents", "invoice"),
-                        InvoiceStatusOf(Str(i, "status", "invoice"))));
+                {
+                    var invId = Str(i, "id", "invoice");
+                    invoices.Add(new Invoice(invId, Long(i, "amountCents", "invoice"),
+                        InvoiceStatusOf(Str(i, "status", "invoice")), DueDateOf(i, invId)));
+                }
                 var payments = new List<Payment>();
                 foreach (var p in Prop(c, "payments", id).EnumerateArray())
                     payments.Add(new Payment(Str(p, "id", "payment"), Long(p, "amountCents", "payment"),
@@ -74,6 +77,15 @@ public static class CustomerStore
         if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n))
             throw new CustomerDataException($"'{name}' in {where} must be an integer.");
         return n;
+    }
+
+    private static DateOnly DueDateOf(JsonElement invoice, string invoiceId)
+    {
+        var where = $"invoice {invoiceId}";
+        var text = Str(invoice, "dueDate", where);
+        if (!AsOfDate.TryParse(text, out var date))
+            throw new CustomerDataException($"Invalid 'dueDate' '{text}' in {where}.");
+        return date;
     }
 
     private static InvoiceStatus InvoiceStatusOf(string s) => s switch
