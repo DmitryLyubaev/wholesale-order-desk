@@ -1,13 +1,16 @@
 #requires -Version 7
 <#
 One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
-Rust APIs, runs the shared cases against Delphi, C# and Rust, then stops the APIs it started.
+Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
+both failure demonstrations (demo-pending-bug.ps1 on port 5199, demo-newest-first-bug.ps1 on 5198).
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
 param(
     [int]$CSharpPort = 5101,
-    [int]$RustPort = 5102
+    [int]$RustPort = 5102,
+    [int]$Demo1Port = 5199,
+    [int]$Demo2Port = 5198
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -40,6 +43,8 @@ function Format-Arg([string]$value) { return '"' + $value + '"' }
 try {
     Assert-PortFree $CSharpPort
     Assert-PortFree $RustPort
+    Assert-PortFree $Demo1Port
+    Assert-PortFree $Demo2Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
@@ -69,6 +74,18 @@ try {
     }
     foreach ($p in $started) {
         if ($p.HasExited) { throw "A started API process (PID $($p.Id)) is no longer running (exit code $($p.ExitCode)); the results above cannot be trusted." }
+    }
+
+    # Stop the APIs before the demos so nothing from this run is left listening.
+    foreach ($p in $started) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        $null = $p.WaitForExit(10000)
+    }
+    Invoke-Step 'Demo 1: pending counted as cleared (C#)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-pending-bug.ps1') -Port $Demo1Port
+    }
+    Invoke-Step 'Demo 2: payments allocated newest first (Rust)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-newest-first-bug.ps1') -Port $Demo2Port
     }
     $exitCode = 0
 }

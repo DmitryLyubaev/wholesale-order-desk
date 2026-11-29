@@ -1,7 +1,7 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (21 of them) on which all three
+ported to C# and Rust, with one frozen set of synthetic cases (38 of them) on which all three
 show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -20,13 +20,42 @@ an approve or hold decision, and the reason. Nothing is saved; release 1 only ch
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-11-29-credit-check-design.md](docs/superpowers/specs/2026-11-29-credit-check-design.md).
 
+## Release 2: overdue-invoice hold
+
+A customer with an invoice more than 30 days past due is held even when credit is left. The
+clerk sees every reason that applies.
+
+- **Overdue rule.** Every invoice has a `dueDate`. An invoice is overdue when its unpaid amount is
+  above 0 and it is more than 30 days past due (30 days does not hold, 31 does).
+- **Oldest-first allocation.** Cleared payments pay open invoices in (`dueDate`, `id`) order, so
+  "overdue" means genuinely unpaid. Allocation is computed, not stored. Pending payments are never
+  allocated.
+- **Both reasons.** The response carries `holdReasons` (`OVERDUE_INVOICE`, then
+  `EXCEEDS_AVAILABLE_CREDIT`), `overdueCents`, `oldestOverdueInvoiceId` and `oldestOverdueDays`
+  (15 fields in all). `reasonCode` is the first reason, so release 1 clients keep working.
+- **As-of date.** Every check has an `asOfDate` (`YYYY-MM-DD`, real Gregorian date, year 1 to 9999).
+  Both screens and the command line (`--as-of`) take it; a malformed date is `INVALID_AS_OF_DATE`.
+  If it is omitted, all three implementations use the **UTC** calendar date (the original design
+  said local date; Rust's standard library has no local time zone). The screens send the local date
+  explicitly, so a clerk does not see the difference. Only the one shared case without a date
+  (CC-28) uses the default, and its answer does not depend on the date.
+- **Cases.** `spec/credit-check-cases.json` now defines 38 cases (23 successful checks and 15 errors).
+  CC-01 to CC-21 were amended on 29 November 2026 to carry `asOfDate` 2026-12-01 and the four new
+  fields; their decisions, amounts and reason texts are unchanged. The amendment is recorded in the
+  file's `amendments` entry.
+- One new synthetic customer (C007); `data/customers.json` invoices gained due dates.
+
+The rules, cases and API contract are in
+[docs/superpowers/specs/2026-11-29-overdue-hold-design.md](docs/superpowers/specs/2026-11-29-overdue-hold-design.md).
+
 ## Screenshots
 
-Case CC-03 as defined in the cases file (customer C001, order 2500.01):
+Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
+overdue and over the credit limit):
 
-![Delphi desktop app showing a hold](docs/screenshots/delphi-hold.png)
+![Delphi desktop app showing a hold with two reasons](docs/screenshots/delphi-overdue.png)
 
-![Browser page showing the same hold](docs/screenshots/web-hold.jpg)
+![Browser page (Rust backend) showing the same hold](docs/screenshots/web-overdue.jpg)
 
 ## Running it locally
 
@@ -36,15 +65,16 @@ dotnet run --project csharp/src/WholesaleOrderDesk.Api   # :5101, keeps running
 cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/check.ps1 -Target all
 ./scripts/demo-pending-bug.ps1
+./scripts/demo-newest-first-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
-`check.ps1` and the demo from a third one.
+`check.ps1` and the demos from a third one.
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure). It refuses to start if port 5101 or 5102 is already in
-use, so stop any API you started manually first.
+stops the APIs again (also on failure), then runs both failure demonstrations. It refuses to start
+if port 5101, 5102, 5198 or 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -64,43 +94,56 @@ is untested. CI builds with `--locked`.
 ## Continuous integration
 
 GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, the
-checker's own self-test, start the API, run the shared cases) and Rust (`cargo test`, build, start the API, run the shared
-cases). **Delphi is built and checked locally only**, because hosted runners have no Delphi
+checker's own self-test, start the API, run the shared cases) and Rust (`cargo test`, build, start
+the API, run the shared cases). The failure demonstrations are not run in CI. **Delphi is built and checked locally only**, because hosted runners have no Delphi
 compiler. CI therefore says nothing about the Delphi implementation.
 
-## Failure demonstration
+## Failure demonstrations
 
-`./scripts/demo-pending-bug.ps1` copies the C# solution to a scratch folder, changes the one
-line that filters cleared payments so that pending payments count as cleared, runs the shared
-cases against the modified API, and deletes the copy. By definition
-(`spec/demo-pending-bug-expected.json`) it passes only if exactly the expected set of failures
-occurs and nothing else fails. The headline case is CC-04 (C001, order 3000.00). This shows the
-shared cases detect this one mistake; it does not show they detect every possible one.
+Each copies one implementation to a scratch folder, changes one line, runs the shared cases against
+the modified API, and deletes the copy. By definition (the `spec/demo-*-expected.json` files) a demo
+passes only if exactly the expected set of failures occurs and nothing else fails. Each shows the
+shared cases detect that one mistake; neither shows they detect every possible one.
+
+- **Demo 1, `./scripts/demo-pending-bug.ps1` (C#, port 5199):** the cleared-payments filter counts
+  pending payments as cleared. 13 of the 38 cases are expected to fail. The headline case is CC-04
+  (C001, order 3000.00): the hold becomes an approve.
+- **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
+  reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
+  (CC-22, CC-23, CC-24, CC-25, CC-27). The headline case is CC-22: an invoice that is 31 days past
+  due but fully paid is wrongly reported as overdue.
 
 ## Measured results
 
 Local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU host
-toolchain), 29 November 2026, `check-all.ps1` then the demo:
+toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0):
 
-- delphi: 21/21 passed
-- csharp: 21/21 passed
-- rust: 21/21 passed
-- `check-all.ps1` exit code 0; unit tests: DUnitX 39 passed, xUnit 54 passed, cargo 14 + 10 passed
-- `demo-pending-bug.ps1` printed `csharp: 13/21 passed` and
-  `Demo passed: exactly the expected 8 cases failed`. For CC-04 it reported:
+- delphi: 38/38 passed
+- csharp: 38/38 passed
+- rust: 38/38 passed
+- unit tests: DUnitX 75 passed, xUnit 116 passed, cargo 34 + 16 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 25/38 passed` and
+  `Demo passed: exactly the expected 13 cases failed`. For CC-04 it reported:
   - `balanceOwedCents: expected 250000, actual 180000`
   - `availableCreditCents: expected 250000, actual 320000`
   - `decision: expected "hold", actual "approve"`
   - `reasonText` actual: `Approved: order is within available credit of $3,200.00.`
+- `demo-newest-first-bug.ps1` printed `rust: 33/38 passed` and
+  `Demo passed: exactly the expected 5 cases failed`. For CC-22 it reported:
+  - `decision: expected "approve", actual "hold"`
+  - `overdueCents: expected 0, actual 80000`
+  - `oldestOverdueInvoiceId: expected null, actual "INV-1002"`
 
-Hosted CI: GitHub Actions run 46231835883 on commit a3a623c, 29 November 2026, both jobs passed
-on ubuntu-latest; the logs show `csharp: 21/21 passed` and `rust: 21/21 passed`.
+The release 1 hosted CI run (GitHub Actions run 46231835883 on commit a3a623c, 29 November 2026,
+`csharp: 21/21 passed` and `rust: 21/21 passed`) predates release 2 and says nothing about the 38
+cases; release 2 CI results are not recorded here.
 
 Not proven: Delphi on any machine other than this one (it is not built in CI); the C# and Rust
-APIs on macOS; the browser page beyond the single CC-03 hold state captured in one browser.
+APIs on macOS; the browser page beyond the single CC-25 hold state captured in one browser; the
+two demos in CI (they are run locally only).
 
 ## Later releases
 
-Not part of release 1, each to be added to the existing apps: an overdue-invoice rule, quantity
+Not part of releases 1 or 2, each to be added to the existing apps: quantity
 pricing, stock allocation, partial fulfilment and order amendments. Also out of scope for now:
 editing customers, invoices or payments, a database, authentication and deployment.
