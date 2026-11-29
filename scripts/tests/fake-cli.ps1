@@ -10,7 +10,7 @@ for ($i = 2; $i -lt $args.Count; $i++) {
 $CustomerId = $positional[0]
 $OrderTotal = $positional[1]
 $ErrorActionPreference = 'Stop'
-$casesPath = Join-Path $PSScriptRoot '../../spec/credit-check-cases.json'
+$casesPath = if ($env:FAKE_CASES_PATH) { $env:FAKE_CASES_PATH } else { Join-Path $PSScriptRoot '../../spec/credit-check-cases.json' }
 $cases = (Get-Content -LiteralPath $casesPath -Raw -Encoding UTF8 | ConvertFrom-Json).cases
 $case = $cases | Where-Object {
     $caseAsOf = $_.request.asOfDate
@@ -30,6 +30,8 @@ if ($case.expect.status -eq 200) {
     }
     # FAKE_REASONS = '<case id>' drops the second holdReasons entry.
     if ($env:FAKE_REASONS -and $env:FAKE_REASONS -eq $case.id) { $body.holdReasons = @($body.holdReasons[0]) }
+    # FAKE_SWAP = '<case id>' swaps the two holdReasons entries (same count).
+    if ($env:FAKE_SWAP -and $env:FAKE_SWAP -eq $case.id) { $body.holdReasons = @($body.holdReasons[1], $body.holdReasons[0]) }
     # FAKE_NULL = '<case id>' sets oldestOverdueInvoiceId to null.
     if ($env:FAKE_NULL -and $env:FAKE_NULL -eq $case.id) { $body.oldestOverdueInvoiceId = $null }
     if ($env:FAKE_EXTRA -and $env:FAKE_EXTRA -eq $case.id) { $body | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }

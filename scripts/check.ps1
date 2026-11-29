@@ -1,6 +1,6 @@
 #requires -Version 7
 <#
-Runs the frozen credit check cases (spec/credit-check-cases.json) against Delphi, C# and Rust.
+Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) against Delphi, C# and Rust.
 Exit code is 0 only if every selected target passes every case.
 #>
 [CmdletBinding()]
@@ -10,6 +10,7 @@ param(
     [string]$CSharpUrl = 'http://localhost:5101',
     [string]$RustUrl = 'http://localhost:5102',
     [string]$DataPath = 'data/customers.json',
+    [string]$CasesPath = 'spec/credit-check-cases.json',
     [int]$WaitSeconds = 0,
     [string]$ResultJson
 )
@@ -23,7 +24,7 @@ function Resolve-RepoPath([string]$p) {
 
 function ConvertTo-Compact($value) { return (ConvertTo-Json -InputObject $value -Compress -Depth 8) }
 
-$casesFile = Join-Path $repoRoot 'spec/credit-check-cases.json'
+$casesFile = Resolve-RepoPath $CasesPath
 $cases = @((Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases)
 $failures = New-Object System.Collections.Generic.List[object]
 $anyFailure = $false

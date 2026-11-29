@@ -639,7 +639,7 @@
           "creditLimitCents": 100000,
           "balanceOwedCents": 120000,
           "pendingPaymentsCents": 0,
-          "availableCreditCents": "-20000",
+          "availableCreditCents": -20000,
           "orderTotalCents": 1,
           "decision": "hold",
           "reasonCode": "OVERDUE_INVOICE",
