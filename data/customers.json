@@ -5,9 +5,9 @@
       "name": "Harbour Foods",
       "creditLimitCents": 500000,
       "invoices": [
-        { "id": "INV-1001", "amountCents": 320000, "status": "open" },
-        { "id": "INV-1002", "amountCents": 80000, "status": "open" },
-        { "id": "INV-1003", "amountCents": 100000, "status": "cancelled" }
+        { "id": "INV-1001", "amountCents": 320000, "status": "open", "dueDate": "2026-11-20" },
+        { "id": "INV-1002", "amountCents": 80000, "status": "open", "dueDate": "2026-11-10" },
+        { "id": "INV-1003", "amountCents": 100000, "status": "cancelled", "dueDate": "2026-11-05" }
       ],
       "payments": [
         { "id": "PAY-2001", "amountCents": 150000, "status": "cleared" },
@@ -33,7 +33,7 @@
       "name": "Northgate Grocers",
       "creditLimitCents": 200000,
       "invoices": [
-        { "id": "INV-4001", "amountCents": 50000, "status": "open" }
+        { "id": "INV-4001", "amountCents": 50000, "status": "open", "dueDate": "2026-11-15" }
       ],
       "payments": [
         { "id": "PAY-4001", "amountCents": 80000, "status": "cleared" }
@@ -44,7 +44,7 @@
       "name": "Lakeside Deli",
       "creditLimitCents": 100000,
       "invoices": [
-        { "id": "INV-5001", "amountCents": 100000, "status": "open" }
+        { "id": "INV-5001", "amountCents": 100000, "status": "open", "dueDate": "2026-11-25" }
       ],
       "payments": [
         { "id": "PAY-5001", "amountCents": 25000, "status": "pending" }
@@ -55,10 +55,22 @@
       "name": "Eastside Wholesale",
       "creditLimitCents": 100000,
       "invoices": [
-        { "id": "INV-6001", "amountCents": 70000, "status": "open" },
-        { "id": "INV-6002", "amountCents": 50000, "status": "open" }
+        { "id": "INV-6001", "amountCents": 70000, "status": "open", "dueDate": "2026-11-12" },
+        { "id": "INV-6002", "amountCents": 50000, "status": "open", "dueDate": "2026-11-28" }
       ],
       "payments": []
+    },
+    {
+      "id": "C007",
+      "name": "Westfield Provisions",
+      "creditLimitCents": 100000,
+      "invoices": [
+        { "id": "INV-7001", "amountCents": 50000, "status": "open", "dueDate": "2026-10-01" },
+        { "id": "INV-7002", "amountCents": 30000, "status": "open", "dueDate": "2026-11-15" }
+      ],
+      "payments": [
+        { "id": "PAY-7001", "amountCents": 49999, "status": "cleared" }
+      ]
     }
   ]
 }

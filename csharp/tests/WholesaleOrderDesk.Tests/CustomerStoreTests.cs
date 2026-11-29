@@ -12,12 +12,12 @@ public class CustomerStoreTests
     }
 
     [Fact]
-    public void LoadsSixCustomersFromSharedFile()
+    public void LoadsSevenCustomersFromSharedFile()
     {
         var path = CustomerStore.FindDefaultDataPath(AppContext.BaseDirectory);
         Assert.NotNull(path);
         var customers = CustomerStore.Load(path);
-        Assert.Equal(6, customers.Count);
+        Assert.Equal(7, customers.Count);
         Assert.Equal("Copper Kettle Caf\u00E9", customers[2].Name);
         Assert.Equal(InvoiceStatus.Cancelled, customers[0].Invoices[2].Status);
         Assert.Equal(PaymentStatus.Pending, customers[0].Payments[1].Status);

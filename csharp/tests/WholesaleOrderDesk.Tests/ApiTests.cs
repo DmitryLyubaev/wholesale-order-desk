@@ -82,12 +82,12 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task CustomersListsSixInFileOrder()
+    public async Task CustomersListsSevenInFileOrder()
     {
         var resp = await _client.GetAsync("/api/customers");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-        Assert.Equal(6, doc.RootElement.GetArrayLength());
+        Assert.Equal(7, doc.RootElement.GetArrayLength());
         Assert.Equal(
             """{"id":"C001","name":"Harbour Foods","creditLimitCents":500000,"balanceOwedCents":250000,"pendingPaymentsCents":70000}""",
             doc.RootElement[0].GetRawText());

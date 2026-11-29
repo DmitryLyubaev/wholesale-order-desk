@@ -41,7 +41,7 @@ mod tests {
     fn loads_the_repo_data_file() {
         let path = find_default_data_path(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let customers = load_customers(&path).unwrap();
-        assert_eq!(customers.len(), 6);
+        assert_eq!(customers.len(), 7);
         assert_eq!(customers[2].name, "Copper Kettle Café");
     }
 

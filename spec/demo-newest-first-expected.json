@@ -1,0 +1,114 @@
+{
+  "failures": [
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "decision"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "overdueCents"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "oldestOverdueInvoiceId"
+    },
+    {
+      "target": "rust",
+      "case": "CC-22",
+      "field": "oldestOverdueDays"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "decision"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "overdueCents"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "oldestOverdueInvoiceId"
+    },
+    {
+      "target": "rust",
+      "case": "CC-23",
+      "field": "oldestOverdueDays"
+    },
+    {
+      "target": "rust",
+      "case": "CC-24",
+      "field": "oldestOverdueInvoiceId"
+    },
+    {
+      "target": "rust",
+      "case": "CC-24",
+      "field": "oldestOverdueDays"
+    },
+    {
+      "target": "rust",
+      "case": "CC-24",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-25",
+      "field": "oldestOverdueInvoiceId"
+    },
+    {
+      "target": "rust",
+      "case": "CC-25",
+      "field": "oldestOverdueDays"
+    },
+    {
+      "target": "rust",
+      "case": "CC-25",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-27",
+      "field": "overdueCents"
+    },
+    {
+      "target": "rust",
+      "case": "CC-27",
+      "field": "reasonText"
+    }
+  ]
+}

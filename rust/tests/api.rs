@@ -106,12 +106,12 @@ async fn non_json_content_type_is_still_invalid_request() {
 }
 
 #[tokio::test]
-async fn customers_lists_six_in_file_order() {
+async fn customers_lists_seven_in_file_order() {
     let (status, text, _) = send(Request::get("/api/customers").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     let items = v.as_array().unwrap();
-    assert_eq!(items.len(), 6);
+    assert_eq!(items.len(), 7);
     assert!(
         text.starts_with(
             r#"[{"id":"C001","name":"Harbour Foods","creditLimitCents":500000,"balanceOwedCents":250000,"pendingPaymentsCents":70000},"#

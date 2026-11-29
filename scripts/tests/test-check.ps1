@@ -12,7 +12,7 @@ try {
     $env:FAKE_MUTATE = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 21/21 passed')) "clean run should report 'delphi: 21/21 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 38/38 passed')) "clean run should report 'delphi: 38/38 passed'`n$out"
 
     # 2-4. Mutated CC-04 fails with the exact line and result file.
     $env:FAKE_MUTATE = 'CC-04'
@@ -32,7 +32,7 @@ try {
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 1) "extra-field run should exit 1, got $LASTEXITCODE`n$out"
     Assert-True ($out.Contains('FAIL delphi CC-02 surprise: unexpected field')) "output should flag the unexpected field`n$out"
-    Assert-True ($out.Contains('delphi: 20/21 passed')) "extra-field run should report 20/21`n$out"
+    Assert-True ($out.Contains('delphi: 37/38 passed')) "extra-field run should report 37/38`n$out"
 
     # 6. A wrong-cased field name is a missing field plus an unexpected field.
     $env:FAKE_EXTRA = $null
@@ -57,10 +57,28 @@ $out"
         $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
         Assert-True ($LASTEXITCODE -eq 1) "case-only mutation $($f.Flip) should exit 1, got $LASTEXITCODE`n$out"
         Assert-True ($out.Contains($f.Line)) "case-only mutation $($f.Flip) should report: $($f.Line)`n$out"
-        Assert-True ($out.Contains('delphi: 20/21 passed')) "case-only mutation $($f.Flip) should report 20/21`n$out"
+        Assert-True ($out.Contains('delphi: 37/38 passed')) "case-only mutation $($f.Flip) should report 37/38`n$out"
+    }
+
+    # 8. Arrays and nulls compare as JSON values, element by element.
+    $env:FAKE_CASEFLIP = $null
+    $jsonMutations = @(
+        @{ Name = 'FAKE_REASONS'; Case = 'CC-25'; Line = 'FAIL delphi CC-25 holdReasons: expected ["OVERDUE_INVOICE","EXCEEDS_AVAILABLE_CREDIT"], actual ["OVERDUE_INVOICE"]' },
+        @{ Name = 'FAKE_NULL'; Case = 'CC-24'; Line = 'FAIL delphi CC-24 oldestOverdueInvoiceId: expected "INV-1001", actual null' }
+    )
+    foreach ($m in $jsonMutations) {
+        Set-Item -Path "env:$($m.Name)" -Value $m.Case
+        $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 1) "$($m.Name) mutation should exit 1, got $LASTEXITCODE`n$out"
+        $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+        Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $m.Line) "$($m.Name) mutation should produce exactly: $($m.Line)`n$out"
+        Assert-True ($out.Contains('delphi: 37/38 passed')) "$($m.Name) mutation should report 37/38`n$out"
+        Remove-Item -Path "env:$($m.Name)"
     }
 }
 finally {
+    $env:FAKE_REASONS = $null
+    $env:FAKE_NULL = $null
     $env:FAKE_CASEFLIP = $null
     $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null

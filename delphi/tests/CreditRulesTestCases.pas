@@ -89,7 +89,7 @@ type
     function WriteTempFile(const Text: string): string;
   public
     [Test]
-    procedure LoadsSixCustomersFromSharedFile;
+    procedure LoadsSevenCustomersFromSharedFile;
     [Test]
     procedure UnknownInvoiceStatusRaises;
     [Test]
@@ -241,12 +241,12 @@ begin
   TFile.WriteAllText(Result, Text, TEncoding.UTF8);
 end;
 
-procedure TLoaderTests.LoadsSixCustomersFromSharedFile;
+procedure TLoaderTests.LoadsSevenCustomersFromSharedFile;
 var
   Customers: TArray<TCustomer>;
 begin
   Customers := LoadCustomers(ExtractFilePath(ParamStr(0)) + '..\..\data\customers.json');
-  Assert.AreEqual(6, Length(Customers));
+  Assert.AreEqual(7, Length(Customers));
   Assert.AreEqual('Copper Kettle Caf' + #$00E9, Customers[2].Name);
   Assert.AreEqual(Ord(isCancelled), Ord(Customers[0].Invoices[2].Status));
 end;

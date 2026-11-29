@@ -388,3 +388,10 @@ identity is set to `Dmitry Lyubaev <Dmitry.Lyubaev@gmail.com>`.
 - Exact visual styling of the form and the page, within the layout shown.
 - Exact free-text error messages.
 - Exact JSON indentation. The checks compare parsed values, not text.
+
+## Amendments
+
+- 29 November 2026 (release 2): `spec/credit-check-cases.json` gains a top-level `amendments`
+  array. CC-01 to CC-21 gain `asOfDate` 2026-12-01 and the four release 2 response fields,
+  with decisions, amounts and `reasonText` unchanged, and CC-22 to CC-38 are added. See
+  `docs/superpowers/specs/2026-11-29-overdue-hold-design.md`.
