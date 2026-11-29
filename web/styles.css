@@ -80,6 +80,25 @@ select, input {
 
 .summary { margin: 8px 0 16px; color: var(--muted); font-size: 0.95rem; min-height: 2.8em; white-space: pre-line; }
 
+.breaks { margin: 6px 0 12px; color: var(--muted); font-size: 0.9rem; min-height: 1.4em; }
+.row-add { margin-bottom: 12px; }
+.row-add .field { flex: 0 0 7rem; }
+
+.lines-wrap { overflow-x: auto; margin-bottom: 12px; }
+.lines { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.lines th, .lines td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.lines th:first-child, .lines td:first-child { text-align: left; }
+.lines th { color: var(--muted); font-weight: 600; }
+.lines td button {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
 .row { display: flex; gap: 8px; align-items: flex-end; }
 .row .field { flex: 1 1 0; min-width: 0; }
 .row .field-date { flex: 0 0 9.5rem; }
