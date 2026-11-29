@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use wholesale_order_desk::{api, find_default_data_path, load_customers};
+use wholesale_order_desk::{api, find_default_data_path, load_customers, load_products};
 
 struct Options {
     data: Option<PathBuf>,
+    products: Option<PathBuf>,
     web: Option<PathBuf>,
     port: u16,
 }
@@ -13,6 +14,7 @@ struct Options {
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut opts = Options {
         data: None,
+        products: None,
         web: None,
         port: 5102,
     };
@@ -24,6 +26,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
         };
         match flag.as_str() {
             "--data" => opts.data = Some(PathBuf::from(value()?)),
+            "--products" => opts.products = Some(PathBuf::from(value()?)),
             "--web" => opts.web = Some(PathBuf::from(value()?)),
             "--port" => {
                 let text = value()?;
@@ -65,6 +68,18 @@ async fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let products_path = opts.products.unwrap_or_else(|| {
+        std::path::absolute(&data_path)
+            .unwrap_or_else(|_| data_path.clone())
+            .with_file_name("products.json")
+    });
+    let products = match load_products(&products_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
     let web_dir = opts
         .web
         .or_else(|| find_up(&cwd, "web", true))
@@ -75,7 +90,7 @@ async fn main() -> ExitCode {
             web_dir.display()
         );
     }
-    let app = api::router(Arc::new(customers), web_dir);
+    let app = api::router(Arc::new(customers), Arc::new(products), web_dir);
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", opts.port)).await {
         Ok(l) => l,
         Err(e) => {
