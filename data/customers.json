@@ -1,0 +1,64 @@
+{
+  "customers": [
+    {
+      "id": "C001",
+      "name": "Harbour Foods",
+      "creditLimitCents": 500000,
+      "invoices": [
+        { "id": "INV-1001", "amountCents": 320000, "status": "open" },
+        { "id": "INV-1002", "amountCents": 80000, "status": "open" },
+        { "id": "INV-1003", "amountCents": 100000, "status": "cancelled" }
+      ],
+      "payments": [
+        { "id": "PAY-2001", "amountCents": 150000, "status": "cleared" },
+        { "id": "PAY-2002", "amountCents": 70000, "status": "pending" }
+      ]
+    },
+    {
+      "id": "C002",
+      "name": "Ridgeway Catering",
+      "creditLimitCents": 300000,
+      "invoices": [],
+      "payments": []
+    },
+    {
+      "id": "C003",
+      "name": "Copper Kettle Café",
+      "creditLimitCents": 0,
+      "invoices": [],
+      "payments": []
+    },
+    {
+      "id": "C004",
+      "name": "Northgate Grocers",
+      "creditLimitCents": 200000,
+      "invoices": [
+        { "id": "INV-4001", "amountCents": 50000, "status": "open" }
+      ],
+      "payments": [
+        { "id": "PAY-4001", "amountCents": 80000, "status": "cleared" }
+      ]
+    },
+    {
+      "id": "C005",
+      "name": "Lakeside Deli",
+      "creditLimitCents": 100000,
+      "invoices": [
+        { "id": "INV-5001", "amountCents": 100000, "status": "open" }
+      ],
+      "payments": [
+        { "id": "PAY-5001", "amountCents": 25000, "status": "pending" }
+      ]
+    },
+    {
+      "id": "C006",
+      "name": "Eastside Wholesale",
+      "creditLimitCents": 100000,
+      "invoices": [
+        { "id": "INV-6001", "amountCents": 70000, "status": "open" },
+        { "id": "INV-6002", "amountCents": 50000, "status": "open" }
+      ],
+      "payments": []
+    }
+  ]
+}

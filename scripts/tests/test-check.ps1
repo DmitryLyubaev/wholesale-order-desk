@@ -1,0 +1,33 @@
+# Self-test for check.ps1, using the fake CLI. Throws on the first failed assertion.
+$ErrorActionPreference = 'Stop'
+$check = Join-Path $PSScriptRoot '../check.ps1'
+$fake = Join-Path $PSScriptRoot 'fake-cli.ps1'
+$resultFile = Join-Path ([IO.Path]::GetTempPath()) ("check-selftest-{0}.json" -f [guid]::NewGuid())
+
+function Assert-True($condition, $message) { if (-not $condition) { throw "ASSERT FAILED: $message" } }
+
+try {
+    # 1. Clean run passes.
+    $env:FAKE_MUTATE = $null
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
+    Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
+    Assert-True ($out.Contains('delphi: 21/21 passed')) "clean run should report 'delphi: 21/21 passed'`n$out"
+
+    # 2-4. Mutated CC-04 fails with the exact line and result file.
+    $env:FAKE_MUTATE = 'CC-04'
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -ResultJson $resultFile 2>&1 | Out-String)
+    $code = $LASTEXITCODE
+    Assert-True ($code -eq 1) "mutated run should exit 1, got $code`n$out"
+    $expectedLine = 'FAIL delphi CC-04 decision: expected "hold", actual "approve"'
+    Assert-True ($out.Contains($expectedLine)) "output should contain: $expectedLine`n$out"
+    $result = Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
+    $failures = @($result.failures)
+    Assert-True ($failures.Count -eq 1) "result file should hold exactly one failure, got $($failures.Count)"
+    Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'CC-04' -and $failures[0].field -eq 'decision') `
+        "failure should be delphi/CC-04/decision, got $($failures[0] | ConvertTo-Json -Compress)"
+}
+finally {
+    $env:FAKE_MUTATE = $null
+    Remove-Item -LiteralPath $resultFile -ErrorAction SilentlyContinue
+}
+Write-Host 'check.ps1 self-test passed'
