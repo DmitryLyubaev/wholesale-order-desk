@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  csharp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Unit tests
+        run: dotnet test csharp
+      - name: Build API
+        run: dotnet build csharp/src/WholesaleOrderDesk.Api -c Release -o "$RUNNER_TEMP/api"
+      - name: Start API
+        run: nohup dotnet "$RUNNER_TEMP/api/WholesaleOrderDesk.Api.dll" > "$RUNNER_TEMP/api.log" 2>&1 &
+      - name: Shared cases against C#
+        run: pwsh scripts/check.ps1 -Target csharp -WaitSeconds 120
+      - name: API log on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log" || true
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit tests
+        run: cargo test --manifest-path rust/Cargo.toml --locked
+      - name: Build
+        run: cargo build --manifest-path rust/Cargo.toml --locked
+      - name: Start API
+        run: nohup rust/target/debug/wholesale_order_desk > "$RUNNER_TEMP/api.log" 2>&1 &
+      - name: Shared cases against Rust
+        run: pwsh scripts/check.ps1 -Target rust -WaitSeconds 120
+      - name: API log on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log" || true

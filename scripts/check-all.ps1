@@ -1,0 +1,70 @@
+#requires -Version 7
+<#
+One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
+Rust APIs, runs the shared cases against Delphi, C# and Rust, then stops the APIs it started.
+Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
+#>
+[CmdletBinding()]
+param(
+    [int]$CSharpPort = 5101,
+    [int]$RustPort = 5102
+)
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
+
+$cargoBin = Join-Path $env:USERPROFILE '.cargo/bin'
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path $cargoBin)) {
+    $env:PATH = $cargoBin + [IO.Path]::PathSeparator + $env:PATH
+}
+
+$started = New-Object System.Collections.Generic.List[object]
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-{0}" -f [guid]::NewGuid().ToString('N'))
+$exitCode = 1
+
+function Invoke-Step([string]$name, [scriptblock]$body) {
+    Write-Host "== $name"
+    & $body
+    if ($LASTEXITCODE -ne 0) { throw "$name failed (exit code $LASTEXITCODE)" }
+}
+
+try {
+    Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
+    Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
+    Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
+    Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
+
+    # Build both servers first, then start the built binaries directly (no wrapper process to leak).
+    Invoke-Step 'Build C# API' {
+        & dotnet build csharp/src/WholesaleOrderDesk.Api -c Release -o (Join-Path $scratch 'csharp') --nologo -v q
+    }
+    Invoke-Step 'Build Rust API' { & cargo build --manifest-path rust/Cargo.toml --locked }
+
+    Write-Host '== Start APIs'
+    $started.Add((Start-Process dotnet -PassThru -WindowStyle Hidden -ArgumentList @(
+        (Join-Path $scratch 'csharp/WholesaleOrderDesk.Api.dll'),
+        '--urls', "http://localhost:$CSharpPort",
+        '--data', (Join-Path $repoRoot 'data/customers.json'),
+        '--web', (Join-Path $repoRoot 'web'))))
+    $started.Add((Start-Process (Join-Path $repoRoot 'rust/target/debug/wholesale_order_desk.exe') -PassThru -WindowStyle Hidden -ArgumentList @(
+        '--port', "$RustPort",
+        '--data', (Join-Path $repoRoot 'data/customers.json'),
+        '--web', (Join-Path $repoRoot 'web'))))
+
+    Invoke-Step 'Shared cases (Delphi, C#, Rust)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') -Target all -WaitSeconds 120 `
+            -CSharpUrl "http://localhost:$CSharpPort" -RustUrl "http://localhost:$RustPort"
+    }
+    $exitCode = 0
+}
+catch {
+    Write-Host "check-all failed: $($_.Exception.Message)"
+}
+finally {
+    foreach ($p in $started) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        $null = $p.WaitForExit(10000)
+    }
+    Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit $exitCode
