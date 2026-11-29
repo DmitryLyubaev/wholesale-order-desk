@@ -83,10 +83,25 @@ type
     procedure C006AlreadyOverLimit;
   end;
 
+  [TestFixture]
+  TLoaderTests = class
+  private
+    function WriteTempFile(const Text: string): string;
+  public
+    [Test]
+    procedure LoadsSixCustomersFromSharedFile;
+    [Test]
+    procedure UnknownInvoiceStatusRaises;
+    [Test]
+    procedure NotJsonRaises;
+  end;
+
 implementation
 
 uses
-  System.SysUtils;
+  System.SysUtils,
+  System.IOUtils,
+  CustomerData;
 
 function MakeInvoice(const Id: string; Cents: Int64; Status: TInvoiceStatus): TInvoice;
 begin
@@ -220,11 +235,65 @@ begin
   Assert.AreEqual('hold', DecisionToString(dcHold));
 end;
 
+function TLoaderTests.WriteTempFile(const Text: string): string;
+begin
+  Result := TPath.GetTempFileName;
+  TFile.WriteAllText(Result, Text, TEncoding.UTF8);
+end;
+
+procedure TLoaderTests.LoadsSixCustomersFromSharedFile;
+var
+  Customers: TArray<TCustomer>;
+begin
+  Customers := LoadCustomers(ExtractFilePath(ParamStr(0)) + '..\..\data\customers.json');
+  Assert.AreEqual(6, Length(Customers));
+  Assert.AreEqual('Copper Kettle Caf' + #$00E9, Customers[2].Name);
+  Assert.AreEqual(Ord(isCancelled), Ord(Customers[0].Invoices[2].Status));
+end;
+
+procedure TLoaderTests.UnknownInvoiceStatusRaises;
+var
+  Path, Msg: string;
+begin
+  Path := WriteTempFile('{"customers":[{"id":"X","name":"X","creditLimitCents":0,' +
+    '"invoices":[{"id":"I","amountCents":1,"status":"paid"}],"payments":[]}]}');
+  Msg := '';
+  try
+    try
+      LoadCustomers(Path);
+    except
+      on E: ECustomerDataError do
+        Msg := E.Message;
+    end;
+  finally
+    TFile.Delete(Path);
+  end;
+  Assert.IsTrue(Pos('paid', Msg) > 0, 'expected ECustomerDataError mentioning paid, got: ' + Msg);
+end;
+
+procedure TLoaderTests.NotJsonRaises;
+var
+  Path: string;
+begin
+  Path := WriteTempFile('not json');
+  try
+    Assert.WillRaise(
+      procedure
+      begin
+        LoadCustomers(Path);
+      end,
+      ECustomerDataError);
+  finally
+    TFile.Delete(Path);
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TParseTests);
   TDUnitX.RegisterTestFixture(TFormatTests);
   TDUnitX.RegisterTestFixture(TBalanceTests);
   TDUnitX.RegisterTestFixture(TCheckTests);
   TDUnitX.RegisterTestFixture(TOverLimitTests);
+  TDUnitX.RegisterTestFixture(TLoaderTests);
 
 end.

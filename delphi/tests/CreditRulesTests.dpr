@@ -7,6 +7,7 @@ uses
   DUnitX.TestFramework,
   DUnitX.Loggers.Console,
   CreditRules in '..\src\CreditRules.pas',
+  CustomerData in '..\src\CustomerData.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas';
 
 var
