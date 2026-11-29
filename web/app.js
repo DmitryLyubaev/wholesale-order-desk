@@ -23,9 +23,30 @@
     return (negative ? "-" : "") + "$" + grouped + "." + (rest < 10 ? "0" : "") + rest;
   }
 
+  // Local calendar date as YYYY-MM-DD (not toISOString, which is UTC).
+  function localDateString(now) {
+    var d = now || new Date();
+    var y = String(d.getFullYear());
+    while (y.length < 4) y = "0" + y;
+    var m = d.getMonth() + 1;
+    var day = d.getDate();
+    return y + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day;
+  }
+
+  var INVALID_TOTAL_TEXT = "Enter an amount greater than zero, like 2500.00 (up to two decimals).";
+  var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
+
+  // Error text for a non-success response; err is body.error or undefined.
+  function errorText(status, err) {
+    if (status === 400 && err && err.code === "INVALID_ORDER_TOTAL") return INVALID_TOTAL_TEXT;
+    if (status === 400 && err && err.code === "INVALID_AS_OF_DATE") return INVALID_DATE_TEXT;
+    if (err && err.message) return err.message;
+    return "Request failed (HTTP " + status + ")";
+  }
+
   if (typeof document === "undefined") {
-    // Loaded by Node for an ad hoc check of the pure function.
-    module.exports = { formatMoney: formatMoney };
+    // Loaded by Node for an ad hoc check of the pure functions.
+    module.exports = { formatMoney: formatMoney, localDateString: localDateString, errorText: errorText };
     return;
   }
 
@@ -49,6 +70,7 @@
     customer: document.getElementById("customer"),
     summary: document.getElementById("summary"),
     total: document.getElementById("total"),
+    asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
     form: document.getElementById("form"),
     error: document.getElementById("error"),
@@ -97,7 +119,6 @@
       "\nPending payments " + formatMoney(c.pendingPaymentsCents) + " (not counted)";
   }
 
-  var INVALID_TOTAL_TEXT = "Enter an amount greater than zero, like 2500.00 (up to two decimals).";
   var busy = false;
 
   function updateCheck() {
@@ -146,6 +167,7 @@
     var token = loadToken;
     var used = backend;
     var customerId = els.customer.value;
+    var asOfDate = els.asOf.value;
     if (busy || !customerId) return;
     clearResult();
     busy = true;
@@ -154,7 +176,7 @@
     fetch(BACKENDS[used].base + "/api/credit-checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerId: customerId, orderTotal: els.total.value })
+      body: JSON.stringify({ customerId: customerId, orderTotal: els.total.value, asOfDate: asOfDate })
     })
       .then(function (r) {
         return r.json().catch(function () { return null; }).then(function (body) {
@@ -164,7 +186,7 @@
       .then(function (res) {
         busy = false;
         updateCheck();
-        if (token !== loadToken || customerId !== els.customer.value) return;
+        if (token !== loadToken || customerId !== els.customer.value || asOfDate !== els.asOf.value) return;
         var err = res.body && res.body.error;
         if (res.status === 200 && res.body && res.body.decision) {
           var d = res.body;
@@ -175,17 +197,13 @@
           els.answered.textContent =
             "Answered by " + BACKENDS[used].label + " (" + BACKENDS[used].host + ")";
           els.result.hidden = false;
-        } else if (res.status === 400 && err && err.code === "INVALID_ORDER_TOTAL") {
-          showError(INVALID_TOTAL_TEXT);
-        } else if (err && err.message) {
-          showError(err.message);
         } else {
-          showError("Request failed (HTTP " + res.status + ")");
+          showError(errorText(res.status, err));
         }
       }, function () {
         busy = false;
         updateCheck();
-        if (token !== loadToken || customerId !== els.customer.value) return;
+        if (token !== loadToken || customerId !== els.customer.value || asOfDate !== els.asOf.value) return;
         showError(notReachable(used));
       });
   }
@@ -201,8 +219,11 @@
   });
 
   els.customer.addEventListener("change", function () { renderSummary(); clearResult(); });
+  els.asOf.addEventListener("input", clearResult);
+  els.asOf.addEventListener("change", clearResult);
   els.form.addEventListener("submit", function (e) { e.preventDefault(); runCheck(); });
 
+  els.asOf.value = localDateString();
   renderSwitch();
   loadCustomers();
 })();

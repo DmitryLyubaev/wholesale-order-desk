@@ -22,9 +22,15 @@
 
       <p id="summary" class="summary"></p>
 
-      <label for="total">Order total</label>
       <div class="row">
-        <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
+        <div class="field">
+          <label for="total">Order total</label>
+          <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
+        </div>
+        <div class="field field-date">
+          <label for="asOf">As of</label>
+          <input id="asOf" type="date">
+        </div>
         <button type="submit" id="check">Check</button>
       </div>
       <p id="error" class="error" role="alert" hidden></p>
