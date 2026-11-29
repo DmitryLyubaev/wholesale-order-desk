@@ -97,7 +97,9 @@ lines of 6, which combine to 12 and are priced at $10.50 each (total 126.00, app
 
 ![Delphi desktop app showing two P001 lines of 6 priced as 12 at $10.50](docs/screenshots/delphi-lines.png)
 
-There is no release 3 capture of the browser page yet.
+The browser page (Rust backend) with the same order:
+
+![Browser page (Rust backend) showing the same two lines priced as 12 at $10.50](docs/screenshots/web-lines.jpg)
 
 ## Running it locally
 
