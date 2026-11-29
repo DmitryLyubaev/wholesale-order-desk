@@ -149,6 +149,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [InlineData("[]")]
     [InlineData("""{"customerId":"\ud800","orderTotal":"10.00"}""")]
     [InlineData("""{"customerId":"C001","orderTotal":"\ud800"}""")]
+    [InlineData("""{"customerId":"C001","orderTotal":"10.00","asOfDate":"\ud800"}""")]
     public async Task MalformedBodyIsInvalidRequest(string body)
     {
         var resp = await Post(body);
