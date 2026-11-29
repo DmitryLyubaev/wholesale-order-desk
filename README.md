@@ -13,8 +13,9 @@ an approve or hold decision, and the reason. Nothing is saved; release 1 only ch
   over the same rules for automated checks.
 - C# (ASP.NET Core minimal API, .NET 10) and Rust (Axum) JSON APIs with an identical contract.
 - One plain browser page (`web/`) served by both APIs, with a C# / Rust switch.
-- `spec/credit-check-cases.json`: 21 frozen cases, defined in that file (13 successful checks and
-  8 error cases), run against all three.
+- `spec/credit-check-cases.json`: release 1's original cases, CC-01 to CC-21 (13 successful checks
+  and 8 error cases), run against all three. The file has since been extended and amended; see
+  release 2 below for its current contents.
 - All money is whole cents in 64-bit integers. All data (`data/customers.json`) is synthetic.
 
 The rules, cases and API contract are in
@@ -95,8 +96,9 @@ is untested. CI builds with `--locked`.
 
 GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, the
 checker's own self-test, start the API, run the shared cases) and Rust (`cargo test`, build, start
-the API, run the shared cases). The failure demonstrations are not run in CI. **Delphi is built and checked locally only**, because hosted runners have no Delphi
-compiler. CI therefore says nothing about the Delphi implementation.
+the API, run the shared cases). The failure demonstrations are not run in CI. **Delphi is built and
+checked locally only**, because hosted runners have no Delphi compiler. CI therefore says nothing
+about the Delphi implementation.
 
 ## Failure demonstrations
 
@@ -134,9 +136,10 @@ toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0):
   - `overdueCents: expected 0, actual 80000`
   - `oldestOverdueInvoiceId: expected null, actual "INV-1002"`
 
-The release 1 hosted CI run (GitHub Actions run 46231835883 on commit a3a623c, 29 November 2026,
-`csharp: 21/21 passed` and `rust: 21/21 passed`) predates release 2 and says nothing about the 38
-cases; release 2 CI results are not recorded here.
+Hosted CI, release 2: GitHub Actions run 46241201263 on commit 7cac0de (29 November 2026) passed
+both jobs on ubuntu-latest, with `csharp: 38/38 passed`, `rust: 38/38 passed` and the checker
+self-test passing. That run does not cover Delphi or the two demos, which are local only.
+(Release 1's run, 46231835883 on commit a3a623c, showed 21/21 for each.)
 
 Not proven: Delphi on any machine other than this one (it is not built in CI); the C# and Rust
 APIs on macOS; the browser page beyond the single CC-25 hold state captured in one browser; the
