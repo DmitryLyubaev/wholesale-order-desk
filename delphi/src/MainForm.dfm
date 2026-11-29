@@ -62,7 +62,7 @@ object frmMain: TfrmMain
     Caption = 'Order total'
   end
   object lblAsOf: TLabel
-    Left = 356
+    Left = 252
     Top = 333
     Width = 32
     Height = 15
@@ -197,7 +197,7 @@ object frmMain: TfrmMain
     TabOrder = 6
   end
   object btnCheck: TButton
-    Left = 252
+    Left = 454
     Top = 329
     Width = 90
     Height = 25
@@ -207,7 +207,7 @@ object frmMain: TfrmMain
     OnClick = btnCheckClick
   end
   object dtAsOf: TDateTimePicker
-    Left = 396
+    Left = 296
     Top = 330
     Width = 148
     Height = 23
