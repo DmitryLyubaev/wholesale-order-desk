@@ -29,7 +29,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [Fact]
     public async Task OneCentOverIsHeld()
     {
-        var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01"}""");
+        var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-01"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;

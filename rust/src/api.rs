@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
-use crate::date::today_utc;
+use crate::date::{parse_iso_date, today_utc};
 use crate::money::parse_order_total;
 use crate::rules::{Customer, balance_owed_cents, check_credit, pending_payments_cents};
 
@@ -56,7 +56,7 @@ async fn create_credit_check(State(customers): State<Customers>, body: Bytes) ->
         error(
             StatusCode::BAD_REQUEST,
             "INVALID_REQUEST",
-            "Body must be a JSON object with string fields customerId and orderTotal.",
+            "Body must be a JSON object with string fields customerId and orderTotal, and an optional string asOfDate.",
         )
     };
     let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
@@ -67,12 +67,28 @@ async fn create_credit_check(State(customers): State<Customers>, body: Bytes) ->
     else {
         return invalid();
     };
+    if fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
+        return invalid();
+    }
     let Some(cents) = parse_order_total(order_total) else {
         return error(
             StatusCode::BAD_REQUEST,
             "INVALID_ORDER_TOTAL",
             "orderTotal must be an amount greater than zero with at most two decimals, e.g. 2500.00.",
         );
+    };
+    let as_of = match fields.get("asOfDate").and_then(Value::as_str) {
+        None => today_utc(),
+        Some(text) => match parse_iso_date(text) {
+            Some(date) => date,
+            None => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_AS_OF_DATE",
+                    "As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.",
+                );
+            }
+        },
     };
     let Some(customer) = customers.iter().find(|c| &c.id == customer_id) else {
         return error(
@@ -81,7 +97,7 @@ async fn create_credit_check(State(customers): State<Customers>, body: Bytes) ->
             &format!("No customer with id {customer_id}."),
         );
     };
-    axum::Json(check_credit(customer, cents, &today_utc())).into_response()
+    axum::Json(check_credit(customer, cents, &as_of)).into_response()
 }
 
 /// Builds the API router. Static files are served from `web_dir` only when it exists.
