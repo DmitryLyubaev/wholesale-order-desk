@@ -34,6 +34,8 @@ if ($case.expect.status -eq 200) {
     if ($env:FAKE_SWAP -and $env:FAKE_SWAP -eq $case.id) { $body.holdReasons = @($body.holdReasons[1], $body.holdReasons[0]) }
     # FAKE_NULL = '<case id>' sets oldestOverdueInvoiceId to null.
     if ($env:FAKE_NULL -and $env:FAKE_NULL -eq $case.id) { $body.oldestOverdueInvoiceId = $null }
+    # FAKE_DROP = '<case id>' removes oldestOverdueInvoiceId from the body (a missing field, not a null).
+    if ($env:FAKE_DROP -and $env:FAKE_DROP -eq $case.id) { $body.PSObject.Properties.Remove('oldestOverdueInvoiceId') }
     if ($env:FAKE_EXTRA -and $env:FAKE_EXTRA -eq $case.id) { $body | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }
     if ($env:FAKE_CASE -and $env:FAKE_CASE -eq $case.id) {
         $renamed = [ordered]@{}

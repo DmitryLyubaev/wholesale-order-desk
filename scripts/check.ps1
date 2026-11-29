@@ -160,7 +160,12 @@ function Test-Target([string]$target) {
             } elseif ($actualBody -isnot [pscustomobject]) {
                 Add-FailureLine $target $case.id 'body' 'not a JSON object'
             } else {
+                $actualNames = @($actualBody.PSObject.Properties.Name)
                 foreach ($prop in $case.expect.body.PSObject.Properties) {
+                    if ($actualNames -cnotcontains $prop.Name) {
+                        Add-FailureLine $target $case.id $prop.Name 'missing field'
+                        continue
+                    }
                     $actual = Get-Prop $actualBody $prop.Name
                     if (-not (Test-JsonEqual $prop.Value $actual)) {
                         Add-Failure $target $case.id $prop.Name $prop.Value $actual

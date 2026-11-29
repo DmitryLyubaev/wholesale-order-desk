@@ -84,7 +84,7 @@ try {
     $r = Invoke-Subset @('CC-01')
     $out = $r.Out
     Assert-True ($r.Code -eq 1) "wrong-case run should exit 1, got $($r.Code)`n$out"
-    Assert-True ($out.Contains('FAIL delphi CC-01 customerId: expected "C001", actual null')) "expected field customerId should be reported missing`n$out"
+    Assert-True ($out.Contains('FAIL delphi CC-01 customerId: missing field')) "expected field customerId should be reported missing`n$out"
     Assert-True ($out.Contains('FAIL delphi CC-01 CustomerId: unexpected field')) "CustomerId should be reported unexpected`n$out"
     $env:FAKE_CASE = $null
 
@@ -120,12 +120,24 @@ try {
         Assert-True ($out.Contains('delphi: 1/2 passed')) "$($m.Name) mutation should report 1/2`n$out"
         Remove-Item -Path "env:$($m.Name)"
     }
+
+    # 9. A field absent from the body is reported as missing, distinct from an explicit null.
+    $env:FAKE_DROP = 'CC-22'
+    $r = Invoke-Subset @('CC-22', 'CC-24')
+    $out = $r.Out
+    Assert-True ($r.Code -eq 1) "FAKE_DROP mutation should exit 1, got $($r.Code)`n$out"
+    $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+    $dropLine = 'FAIL delphi CC-22 oldestOverdueInvoiceId: missing field'
+    Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $dropLine) "FAKE_DROP mutation should produce exactly: $dropLine`n$out"
+    Assert-True ($out.Contains('delphi: 1/2 passed')) "FAKE_DROP mutation should report 1/2`n$out"
+    Remove-Item -Path 'env:FAKE_DROP'
 }
 finally {
     $env:FAKE_CASES_PATH = $null
     $env:FAKE_REASONS = $null
     $env:FAKE_SWAP = $null
     $env:FAKE_NULL = $null
+    $env:FAKE_DROP = $null
     $env:FAKE_CASEFLIP = $null
     $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null
