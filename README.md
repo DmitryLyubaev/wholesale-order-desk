@@ -8,14 +8,15 @@ which all three show identical answers. Every later feature is added to the same
 
 A clerk picks a fictional customer, enters a proposed order total, and sees the available credit,
 an approve or hold decision, and the reason. Nothing is saved; release 1 only checks credit.
+Release 3 adds order lines; see below.
 
 - Delphi 10.2 desktop app (VCL), with the rules in their own unit and a command-line entry point
-  over the same rules for automated checks.
+  over the same rules for automated checks (release 3 makes its `--products` option required).
 - C# (ASP.NET Core minimal API, .NET 10) and Rust (Axum) JSON APIs with an identical contract.
 - One plain browser page (`web/`) served by both APIs, with a C# / Rust switch.
 - `spec/credit-check-cases.json`: release 1's original cases, CC-01 to CC-21 (13 successful checks
   and 8 error cases), run against all three. The file has since been extended and amended; see
-  release 2 below for its current contents.
+  release 3 below for its current contents.
 - All money is whole cents in 64-bit integers. All data (`data/customers.json`) is synthetic.
 
 The rules, cases and API contract are in
@@ -33,14 +34,14 @@ clerk sees every reason that applies.
   allocated.
 - **Both reasons.** The response carries `holdReasons` (`OVERDUE_INVOICE`, then
   `EXCEEDS_AVAILABLE_CREDIT`), `overdueCents`, `oldestOverdueInvoiceId` and `oldestOverdueDays`
-  (15 fields in all). `reasonCode` is the first reason, so release 1 clients keep working.
+  (15 fields in all; release 3 adds a 16th, `lines`). `reasonCode` is the first reason, so release 1 clients keep working.
 - **As-of date.** Every check has an `asOfDate` (`YYYY-MM-DD`, real Gregorian date, year 1 to 9999).
   Both screens and the command line (`--as-of`) take it; a malformed date is `INVALID_AS_OF_DATE`.
   If it is omitted, all three implementations use the **UTC** calendar date (the original design
   said local date; Rust's standard library has no local time zone). The screens send the local date
   explicitly, so a clerk does not see the difference. Only the one shared case without a date
   (CC-28) uses the default, and its answer does not depend on the date.
-- **Cases.** `spec/credit-check-cases.json` now defines 38 cases (23 successful checks and 15 errors).
+- **Cases.** `spec/credit-check-cases.json` defined 38 cases as of release 2 (23 successful checks and 15 errors).
   CC-01 to CC-21 were amended on 29 November 2026 to carry `asOfDate` 2026-12-01 and the four new
   fields; their decisions, amounts and reason texts are unchanged. The amendment is recorded in the
   file's `amendments` entry.
