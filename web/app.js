@@ -124,10 +124,12 @@
     els.error.hidden = !text;
   }
 
+  var productsError = "";  // product-list load failure; stays visible until products load
+
   function clearResult() {
     changeToken++;
     els.result.hidden = true;
-    showError("");
+    showError(productsError);
     if (priced || computedTotal) {
       priced = null;
       computedTotal = "";
@@ -191,15 +193,17 @@
     var used = backend;
     var previous = els.product.value;
     products = [];
+    if (productsError && els.error.textContent === productsError) showError("");
+    productsError = "";
     els.product.textContent = "";
     renderBreaks();
 
     fetch(BACKENDS[used].base + "/api/products")
       .then(function (r) {
         if (token !== loadToken) return null;
-        if (!r.ok) { showError("Request failed (HTTP " + r.status + ")"); return null; }
+        if (!r.ok) { productsFailed("Request failed (HTTP " + r.status + ")"); return null; }
         return r.json().catch(function () {
-          showError("Request failed (HTTP " + r.status + ")");
+          productsFailed("Request failed (HTTP " + r.status + ")");
           return null;
         });
       })
@@ -217,8 +221,13 @@
         renderBreaks();
       }, function () {
         if (token !== loadToken) return;
-        showError(notReachable(used));
+        productsFailed(notReachable(used));
       });
+  }
+
+  function productsFailed(text) {
+    productsError = text;
+    showError(text);
   }
 
   function renderSwitch() {
@@ -361,6 +370,7 @@
   els.add.addEventListener("click", function () {
     var p = selectedProduct();
     if (!p) return;
+    if (lines.length >= 100) { showError("An order can have at most 100 lines."); return; }
     lines.push({ productId: p.id, name: p.name, quantity: els.qty.value });
     els.qty.value = "";
     clearResult();

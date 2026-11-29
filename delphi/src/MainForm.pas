@@ -201,6 +201,11 @@ var
 begin
   if cbProduct.ItemIndex < 0 then
     Exit;
+  if lvLines.Items.Count >= 100 then
+  begin
+    lblInputError.Caption := 'An order can have at most 100 lines.';
+    Exit;
+  end;
   Item := lvLines.Items.Add;
   Item.Caption := cbProduct.Items[cbProduct.ItemIndex];
   Item.Data := Pointer(cbProduct.ItemIndex);
@@ -208,6 +213,7 @@ begin
   for I := 1 to 4 do
     Item.SubItems.Add('');
   SetTotalReadOnly(True);
+  edQuantity.Text := '';
   ClearResult;
 end;
 

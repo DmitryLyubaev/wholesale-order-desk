@@ -58,6 +58,8 @@ overdue checks unchanged.
 
 - **Catalogue.** `data/products.json` holds five synthetic products (P001 to P005), each with
   quantity price breaks. P003 and P005 have a single break, so no discount ever applies.
+  Duplicate keys inside `data/products.json` (and `data/customers.json`) are not supported and
+  may be read differently by the three implementations.
 - **Whole-line break pricing.** Every unit gets the price of the highest break the quantity
   reaches, so 10 units can cost less than 9 (CC-40 and CC-41).
 - **Combined lines.** Quantities of the same product are added up first, and every line of that
@@ -143,7 +145,7 @@ about the Delphi implementation.
 ## Failure demonstrations
 
 Each copies one implementation to a scratch folder, changes one line, runs the shared cases against
-the modified API, and deletes the copy. By definition (the `spec/demo-*-expected.json` files) a demo
+the modified API or command-line program, and deletes the copy. By definition (the `spec/demo-*-expected.json` files) a demo
 passes only if exactly the expected set of failures occurs and nothing else fails. Each shows the
 shared cases detect that one mistake; none shows they detect every possible one.
 
