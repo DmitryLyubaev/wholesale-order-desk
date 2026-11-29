@@ -1,8 +1,8 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases proving that all three behave the
-same. Every later feature is added to the same three applications.
+ported to C# and Rust, with one frozen set of synthetic cases (21 of them) on which all three
+show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
 
@@ -32,15 +32,23 @@ Case CC-03 as defined in the cases file (customer C001, order 2500.01):
 
 ```powershell
 ./scripts/build-delphi.ps1        # dcc32 --no-config; exes to delphi/bin, dcus to delphi/dcu (both git-ignored)
-dotnet run --project csharp/src/WholesaleOrderDesk.Api   # :5101
-cargo run --manifest-path rust/Cargo.toml                # :5102
+dotnet run --project csharp/src/WholesaleOrderDesk.Api   # :5101, keeps running
+cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/check.ps1 -Target all
 ./scripts/demo-pending-bug.ps1
 ```
 
-`./scripts/check-all.ps1` does the lot in one go: it builds Delphi, runs the unit tests of all
-three stacks, starts both APIs, runs the shared cases, and stops the APIs again (also on
-failure). Open http://localhost:5101 or http://localhost:5102 for the browser page.
+`dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
+`check.ps1` and the demo from a third one.
+
+`./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
+Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
+stops the APIs again (also on failure). It refuses to start if port 5101 or 5102 is already in
+use, so stop any API you started manually first.
+
+To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
+`check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
+http://localhost:5102.
 
 Requirements: PowerShell 7, RAD Studio 10.2 (Delphi), the .NET 10 SDK and a Rust stable toolchain.
 
@@ -55,8 +63,8 @@ is untested. CI builds with `--locked`.
 
 ## Continuous integration
 
-GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, start
-the API, run the shared cases) and Rust (`cargo test`, build, start the API, run the shared
+GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, the
+checker's own self-test, start the API, run the shared cases) and Rust (`cargo test`, build, start the API, run the shared
 cases). **Delphi is built and checked locally only**, because hosted runners have no Delphi
 compiler. CI therefore says nothing about the Delphi implementation.
 
@@ -77,7 +85,7 @@ toolchain), 29 November 2026, `check-all.ps1` then the demo:
 - delphi: 21/21 passed
 - csharp: 21/21 passed
 - rust: 21/21 passed
-- `check-all.ps1` exit code 0; unit tests: DUnitX 39 passed, xUnit 52 passed, cargo 13 + 8 passed
+- `check-all.ps1` exit code 0; unit tests: DUnitX 39 passed, xUnit 54 passed, cargo 14 + 10 passed
 - `demo-pending-bug.ps1` printed `csharp: 13/21 passed` and
   `Demo passed: exactly the expected 8 cases failed`. For CC-04 it reported:
   - `balanceOwedCents: expected 250000, actual 180000`

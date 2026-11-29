@@ -1,3 +1,4 @@
+#requires -Version 7
 # Self-test for check.ps1, using the fake CLI. Throws on the first failed assertion.
 $ErrorActionPreference = 'Stop'
 $check = Join-Path $PSScriptRoot '../check.ps1'
@@ -43,8 +44,24 @@ $out"
 $out"
     Assert-True ($out.Contains('FAIL delphi CC-01 CustomerId: unexpected field')) "CustomerId should be reported unexpected`
 $out"
+
+    # 7. Case-only differences are failures: values are compared exactly.
+    $env:FAKE_CASE = $null
+    $flips = @(
+        @{ Flip = 'CC-04:decision'; Line = 'FAIL delphi CC-04 decision: expected "hold", actual "Hold"' },
+        @{ Flip = 'CC-01:reasonText'; Line = 'FAIL delphi CC-01 reasonText:' },
+        @{ Flip = 'CC-14:code'; Line = 'FAIL delphi CC-14 error.code: expected "INVALID_ORDER_TOTAL", actual "invalid_order_total"' }
+    )
+    foreach ($f in $flips) {
+        $env:FAKE_CASEFLIP = $f.Flip
+        $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
+        Assert-True ($LASTEXITCODE -eq 1) "case-only mutation $($f.Flip) should exit 1, got $LASTEXITCODE`n$out"
+        Assert-True ($out.Contains($f.Line)) "case-only mutation $($f.Flip) should report: $($f.Line)`n$out"
+        Assert-True ($out.Contains('delphi: 20/21 passed')) "case-only mutation $($f.Flip) should report 20/21`n$out"
+    }
 }
 finally {
+    $env:FAKE_CASEFLIP = $null
     $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null
     $env:FAKE_EXTRA = $null

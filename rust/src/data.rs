@@ -15,7 +15,7 @@ pub fn load_customers(path: &Path) -> Result<Vec<Customer>, String> {
         format!("Cannot load customer data from {}: {}", path.display(), e)
     };
     let text = std::fs::read_to_string(path).map_err(|e| fail(&e))?;
-    let file: CustomerFile = serde_json::from_str(&text).map_err(|e| fail(&e))?;
+    let file: CustomerFile = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|e| fail(&e))?;
     Ok(file.customers)
 }
 
@@ -43,6 +43,17 @@ mod tests {
         let customers = load_customers(&path).unwrap();
         assert_eq!(customers.len(), 6);
         assert_eq!(customers[2].name, "Copper Kettle Café");
+    }
+
+    #[test]
+    fn leading_utf8_bom_is_ignored() {
+        let path = write_temp(
+            "bom.json",
+            "\u{feff}{\"customers\":[{\"id\":\"C1\",\"name\":\"X\",\"creditLimitCents\":1,\"invoices\":[],\"payments\":[]}]}",
+        );
+        let customers = load_customers(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(customers.len(), 1);
     }
 
     #[test]

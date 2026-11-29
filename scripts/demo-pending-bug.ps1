@@ -1,3 +1,4 @@
+#requires -Version 7
 <#
 Failure demonstration: copies the C# solution to a scratch folder, makes the rules count pending
 payments as cleared, runs the shared cases against that copy and checks that exactly the expected
@@ -34,10 +35,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Building the modified copy failed" }
     $url = "http://localhost:$Port"
     $api = Start-Process dotnet -PassThru -WindowStyle Hidden -ArgumentList @(
-        (Join-Path $outDir 'WholesaleOrderDesk.Api.dll'),
+        "`"$(Join-Path $outDir 'WholesaleOrderDesk.Api.dll')`"",
         '--urls', $url,
-        '--data', (Join-Path $repoRoot 'data/customers.json'),
-        '--web', (Join-Path $repoRoot 'web'))
+        '--data', "`"$(Join-Path $repoRoot 'data/customers.json')`"",
+        '--web', "`"$(Join-Path $repoRoot 'web')`"")
 
     # 3. Run the shared cases against it.
     $lines = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') -Target csharp `

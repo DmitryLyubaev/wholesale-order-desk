@@ -45,7 +45,7 @@ public static class CreditCheckEndpoints
             if (!root.TryGetProperty("orderTotal", out var total) || total.ValueKind != JsonValueKind.String) return null;
             return new CheckRequest(id.GetString()!, total.GetString()!);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
             return null;
         }

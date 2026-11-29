@@ -28,7 +28,19 @@ function Invoke-Step([string]$name, [scriptblock]$body) {
     if ($LASTEXITCODE -ne 0) { throw "$name failed (exit code $LASTEXITCODE)" }
 }
 
+function Assert-PortFree([int]$port) {
+    $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($listener) {
+        throw "Port $port is already in use (listening, owning PID $($listener.OwningProcess)); stop that process first, otherwise the checks would test it instead of the freshly built API."
+    }
+}
+
+function Format-Arg([string]$value) { return '"' + $value + '"' }
+
 try {
+    Assert-PortFree $CSharpPort
+    Assert-PortFree $RustPort
+    Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
@@ -42,18 +54,21 @@ try {
 
     Write-Host '== Start APIs'
     $started.Add((Start-Process dotnet -PassThru -WindowStyle Hidden -ArgumentList @(
-        (Join-Path $scratch 'csharp/WholesaleOrderDesk.Api.dll'),
+        (Format-Arg (Join-Path $scratch 'csharp/WholesaleOrderDesk.Api.dll')),
         '--urls', "http://localhost:$CSharpPort",
-        '--data', (Join-Path $repoRoot 'data/customers.json'),
-        '--web', (Join-Path $repoRoot 'web'))))
+        '--data', (Format-Arg (Join-Path $repoRoot 'data/customers.json')),
+        '--web', (Format-Arg (Join-Path $repoRoot 'web')))))
     $started.Add((Start-Process (Join-Path $repoRoot 'rust/target/debug/wholesale_order_desk.exe') -PassThru -WindowStyle Hidden -ArgumentList @(
         '--port', "$RustPort",
-        '--data', (Join-Path $repoRoot 'data/customers.json'),
-        '--web', (Join-Path $repoRoot 'web'))))
+        '--data', (Format-Arg (Join-Path $repoRoot 'data/customers.json')),
+        '--web', (Format-Arg (Join-Path $repoRoot 'web')))))
 
     Invoke-Step 'Shared cases (Delphi, C#, Rust)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') -Target all -WaitSeconds 120 `
             -CSharpUrl "http://localhost:$CSharpPort" -RustUrl "http://localhost:$RustPort"
+    }
+    foreach ($p in $started) {
+        if ($p.HasExited) { throw "A started API process (PID $($p.Id)) is no longer running (exit code $($p.ExitCode)); the results above cannot be trusted." }
     }
     $exitCode = 0
 }

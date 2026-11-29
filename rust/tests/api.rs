@@ -80,6 +80,25 @@ async fn malformed_bodies_are_invalid_request() {
 }
 
 #[tokio::test]
+async fn leading_utf8_bom_in_body_is_ignored() {
+    let (status, v) = post("\u{feff}{\"customerId\":\"C001\",\"orderTotal\":\"2500.01\"}").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["decision"], "hold");
+}
+
+#[tokio::test]
+async fn lone_surrogate_escape_is_invalid_request() {
+    for body in [
+        r#"{"customerId":"\ud800","orderTotal":"10.00"}"#,
+        r#"{"customerId":"C001","orderTotal":"\ud800"}"#,
+    ] {
+        let (status, v) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(v["error"]["code"], "INVALID_REQUEST", "{body}");
+    }
+}
+
+#[tokio::test]
 async fn non_json_content_type_is_still_invalid_request() {
     let (status, v) = post_with("text/plain", "hello").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

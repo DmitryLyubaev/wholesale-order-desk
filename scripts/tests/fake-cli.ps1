@@ -12,6 +12,12 @@ if (-not $case) { [Console]::Error.WriteLine('fake-cli: no matching case'); exit
 if ($case.expect.status -eq 200) {
     $body = $case.expect.body
     if ($env:FAKE_MUTATE -and $env:FAKE_MUTATE -eq $case.id) { $body.decision = 'approve' }
+    # FAKE_CASEFLIP = '<case id>:<field>' changes only the letter case of that field's value.
+    if ($env:FAKE_CASEFLIP -and $env:FAKE_CASEFLIP.StartsWith($case.id + ':')) {
+        $flipField = $env:FAKE_CASEFLIP.Substring($case.id.Length + 1)
+        $v = [string]$body.$flipField
+        $body.$flipField = if ($flipField -eq 'reasonText') { $v.ToUpperInvariant() } else { $v.Substring(0, 1).ToUpperInvariant() + $v.Substring(1) }
+    }
     if ($env:FAKE_EXTRA -and $env:FAKE_EXTRA -eq $case.id) { $body | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }
     if ($env:FAKE_CASE -and $env:FAKE_CASE -eq $case.id) {
         $renamed = [ordered]@{}
@@ -21,7 +27,9 @@ if ($case.expect.status -eq 200) {
     $json = ConvertTo-Json -InputObject $body -Compress
     $exit = 0
 } else {
-    $json = ConvertTo-Json -InputObject ([ordered]@{ error = [ordered]@{ code = $case.expect.errorCode; message = 'fake' } }) -Compress
+    $code = $case.expect.errorCode
+    if ($env:FAKE_CASEFLIP -and $env:FAKE_CASEFLIP -ceq ($case.id + ':code')) { $code = $code.ToLowerInvariant() }
+    $json = ConvertTo-Json -InputObject ([ordered]@{ error = [ordered]@{ code = $code; message = 'fake' } }) -Compress
     $exit = if ($case.expect.status -eq 404) { 3 } else { 2 }
 }
 $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($json)

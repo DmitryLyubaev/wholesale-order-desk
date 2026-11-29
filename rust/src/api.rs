@@ -58,7 +58,7 @@ async fn create_credit_check(State(customers): State<Customers>, body: Bytes) ->
             "Body must be a JSON object with string fields customerId and orderTotal.",
         )
     };
-    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
         return invalid();
     };
     let (Some(Value::String(customer_id)), Some(Value::String(order_total))) =

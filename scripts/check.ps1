@@ -1,3 +1,4 @@
+#requires -Version 7
 <#
 Runs the frozen credit check cases (spec/credit-check-cases.json) against Delphi, C# and Rust.
 Exit code is 0 only if every selected target passes every case.
@@ -140,7 +141,7 @@ function Test-Target([string]$target) {
             } else {
                 foreach ($prop in $case.expect.body.PSObject.Properties) {
                     $actual = Get-Prop $actualBody $prop.Name
-                    if ((ConvertTo-Compact $prop.Value) -ne (ConvertTo-Compact $actual)) {
+                    if ((ConvertTo-Compact $prop.Value) -cne (ConvertTo-Compact $actual)) {
                         Add-Failure $target $case.id $prop.Name $prop.Value $actual
                     }
                 }
@@ -153,7 +154,7 @@ function Test-Target([string]$target) {
             }
         } else {
             $actualCode = Get-Prop (Get-Prop $actualBody 'error') 'code'
-            if ($case.expect.errorCode -ne $actualCode) {
+            if ($case.expect.errorCode -cne $actualCode) {
                 Add-Failure $target $case.id 'error.code' $case.expect.errorCode $actualCode
             }
         }
