@@ -3,15 +3,17 @@
 Builds the Delphi projects with the RAD Studio 10.2 command-line compiler.
 Uses --no-config so only the paths passed here are searched (nothing from the IDE).
   -Project app | cli | tests | all   (default all)
+  -Root <dir>   folder that contains delphi\ (default: the repository root)
 Exes go to delphi\bin, dcus to delphi\dcu. Exits non-zero if dcc32 fails.
 #>
 param(
     [ValidateSet('app', 'cli', 'tests', 'all')]
-    [string]$Project = 'all'
+    [string]$Project = 'all',
+    [string]$Root
 )
 
 $ErrorActionPreference = 'Stop'
-$root   = Split-Path -Parent $PSScriptRoot
+$root   = if ($Root) { $Root } else { Split-Path -Parent $PSScriptRoot }
 $studio = 'C:\Program Files (x86)\Embarcadero\Studio\19.0'
 $dcc    = Join-Path $studio 'bin\dcc32.exe'
 $lib    = Join-Path $studio 'lib\win32\release'

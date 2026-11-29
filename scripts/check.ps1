@@ -10,6 +10,7 @@ param(
     [string]$CSharpUrl = 'http://localhost:5101',
     [string]$RustUrl = 'http://localhost:5102',
     [string]$DataPath = 'data/customers.json',
+    [string]$ProductsPath = 'data/products.json',
     [string]$CasesPath = 'spec/credit-check-cases.json',
     [int]$WaitSeconds = 0,
     [string]$ResultJson
@@ -30,7 +31,7 @@ $failures = New-Object System.Collections.Generic.List[object]
 $anyFailure = $false
 
 # Returns @{ Status = <int or text>; Json = <parsed body or $null> }
-function Invoke-CliCase([string]$cli, [string]$data, $request) {
+function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($cli.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) {
         $psi.FileName = 'pwsh'
@@ -38,10 +39,17 @@ function Invoke-CliCase([string]$cli, [string]$data, $request) {
     } else {
         $psi.FileName = $cli
     }
-    $cliArgs = @('--data', $data)
+    $cliArgs = @('--data', $data, '--products', $products)
     # An empty asOfDate is forwarded as an empty --as-of value; an omitted one adds no option.
     if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
-    $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
+    $reqLines = Get-Prop $request 'lines'
+    if ($null -ne $reqLines) {
+        # Each line is forwarded as it is, an empty quantity included.
+        $cliArgs += @([string]$request.customerId)
+        foreach ($l in $reqLines) { $cliArgs += @('--line', [string]$l.productId, [string]$l.quantity) }
+    } else {
+        $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
+    }
     foreach ($a in $cliArgs) { $psi.ArgumentList.Add($a) }
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -57,9 +65,15 @@ function Invoke-CliCase([string]$cli, [string]$data, $request) {
 }
 
 function Invoke-ApiCase([string]$baseUrl, $request) {
-    $body = [ordered]@{ customerId = $request.customerId; orderTotal = $request.orderTotal }
+    $body = [ordered]@{ customerId = $request.customerId }
+    $reqLines = Get-Prop $request 'lines'
+    if ($null -ne $reqLines) {
+        $body['lines'] = @($reqLines | ForEach-Object { [ordered]@{ productId = [string]$_.productId; quantity = [string]$_.quantity } })
+    } else {
+        $body['orderTotal'] = $request.orderTotal
+    }
     if ($null -ne (Get-Prop $request 'asOfDate')) { $body['asOfDate'] = [string](Get-Prop $request 'asOfDate') }
-    $payload = ConvertTo-Json -InputObject $body -Compress
+    $payload = ConvertTo-Json -InputObject $body -Compress -Depth 5
     $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($payload)
     $resp = Invoke-WebRequest -Uri ($baseUrl.TrimEnd('/') + '/api/credit-checks') -Method Post -Body $bytes `
         -ContentType 'application/json' -SkipHttpErrorCheck
@@ -113,10 +127,38 @@ function Test-JsonEqual($expected, $actual) {
     return (ConvertTo-Compact $expected) -ceq (ConvertTo-Compact $actual)
 }
 
+# True for a parsed JSON object. [pscustomobject] alone would also match strings and numbers.
+function Test-JsonObject($v) { return $null -ne $v -and $v.GetType().FullName -ceq 'System.Management.Automation.PSCustomObject' }
+
+# Compares one expected field and reports differences. An array of objects (only 'lines' so far) is compared
+# element by element and field by field, reported as lines[<i>].<field>; a count difference, or null against an
+# array, is reported once as the array's own path. Anything else is compared and reported whole.
+function Compare-Field([string]$target, [string]$caseId, [string]$path, $expected, $actual) {
+    $objectArray = $expected -is [array] -and $expected.Count -gt 0 -and @($expected | Where-Object { -not (Test-JsonObject $_) }).Count -eq 0
+    if (-not $objectArray -or $actual -isnot [array] -or $actual.Count -ne $expected.Count) {
+        if (-not (Test-JsonEqual $expected $actual)) { Add-Failure $target $caseId $path $expected $actual }
+        return
+    }
+    for ($i = 0; $i -lt $expected.Count; $i++) {
+        $itemPath = "$path[$i]"
+        if (-not (Test-JsonObject $actual[$i])) { Add-Failure $target $caseId $itemPath $expected[$i] $actual[$i]; continue }
+        $actualNames = @($actual[$i].PSObject.Properties.Name)
+        foreach ($prop in $expected[$i].PSObject.Properties) {
+            if ($actualNames -cnotcontains $prop.Name) { Add-FailureLine $target $caseId "$itemPath.$($prop.Name)" 'missing field'; continue }
+            Compare-Field $target $caseId "$itemPath.$($prop.Name)" $prop.Value (Get-Prop $actual[$i] $prop.Name)
+        }
+        $expectedNames = @($expected[$i].PSObject.Properties.Name)
+        foreach ($prop in $actual[$i].PSObject.Properties) {
+            if ($expectedNames -cnotcontains $prop.Name) { Add-FailureLine $target $caseId "$itemPath.$($prop.Name)" 'unexpected field' }
+        }
+    }
+}
+
 function Test-Target([string]$target) {
     if ($target -eq 'delphi') {
         $cli = Resolve-RepoPath $CliPath
         $data = Resolve-RepoPath $DataPath
+        $products = Resolve-RepoPath $ProductsPath
         if (-not (Test-Path -LiteralPath $cli)) {
             $script:anyFailure = $true
             $failures.Add([ordered]@{ target = $target; case = $null; field = 'unreachable' })
@@ -137,7 +179,7 @@ function Test-Target([string]$target) {
     foreach ($case in $cases) {
         $before = $failures.Count
         try {
-            $res = if ($target -eq 'delphi') { Invoke-CliCase $cli $data $case.request } else { Invoke-ApiCase $url $case.request }
+            $res = if ($target -eq 'delphi') { Invoke-CliCase $cli $data $products $case.request } else { Invoke-ApiCase $url $case.request }
         } catch {
             $short = (([string]$_.Exception.Message) -split "`r?`n")[0].Trim()
             Add-FailureLine $target $case.id 'request' $short
@@ -166,10 +208,7 @@ function Test-Target([string]$target) {
                         Add-FailureLine $target $case.id $prop.Name 'missing field'
                         continue
                     }
-                    $actual = Get-Prop $actualBody $prop.Name
-                    if (-not (Test-JsonEqual $prop.Value $actual)) {
-                        Add-Failure $target $case.id $prop.Name $prop.Value $actual
-                    }
+                    Compare-Field $target $case.id $prop.Name $prop.Value (Get-Prop $actualBody $prop.Name)
                 }
                 $expectedNames = @($case.expect.body.PSObject.Properties.Name)
                 foreach ($prop in $actualBody.PSObject.Properties) {

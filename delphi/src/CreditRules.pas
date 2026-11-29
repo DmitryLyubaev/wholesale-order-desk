@@ -5,7 +5,8 @@ unit CreditRules;
 interface
 
 uses
-  IsoDates;
+  IsoDates,
+  PricingRules;
 
 type
   TInvoiceStatus = (isOpen, isCancelled);
@@ -44,6 +45,8 @@ type
     HasOldestOverdue: Boolean;
     OldestOverdueInvoiceId: string;
     OldestOverdueDays: Integer;
+    HasLines: Boolean;
+    Lines: TArray<TPricedLine>;
   end;
 
 /// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
@@ -55,6 +58,9 @@ function ClearedPaymentsCents(const Customer: TCustomer): Int64;
 function BalanceOwedCents(const Customer: TCustomer): Int64;
 function PendingPaymentsCents(const Customer: TCustomer): Int64;
 function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
+  const AsOf: TIsoDate): TCreditCheckResult;
+/// CheckCredit on the priced order's total, with the priced lines attached to the result.
+function CheckPricedOrder(const Customer: TCustomer; const Priced: TPricingResult;
   const AsOf: TIsoDate): TCreditCheckResult;
 function DecisionToString(D: TDecision): string;
 
@@ -200,6 +206,8 @@ begin
   Result.HasOldestOverdue := Overdue.HasOldest;
   Result.OldestOverdueInvoiceId := Overdue.OldestInvoiceId;
   Result.OldestOverdueDays := Overdue.OldestDays;
+  Result.HasLines := False;
+  Result.Lines := nil;
 
   Exceeds := OrderTotalCents > Result.AvailableCreditCents;
   if Exceeds then
@@ -247,6 +255,14 @@ begin
   if Result.PendingPaymentsCents > 0 then
     Result.ReasonText := Result.ReasonText + ' ' +
       FormatMoney(Result.PendingPaymentsCents) + ' in pending payments not yet counted.';
+end;
+
+function CheckPricedOrder(const Customer: TCustomer; const Priced: TPricingResult;
+  const AsOf: TIsoDate): TCreditCheckResult;
+begin
+  Result := CheckCredit(Customer, Priced.OrderTotalCents, AsOf);
+  Result.HasLines := True;
+  Result.Lines := Priced.Lines;
 end;
 
 end.

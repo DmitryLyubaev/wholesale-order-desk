@@ -1,7 +1,7 @@
 unit MainForm;
 
-{ The credit check form. All rules, parsing and formatting live in CreditRules and
-  CustomerData; this unit only wires them to controls. }
+{ The credit check form. All rules, pricing, parsing and formatting live in CreditRules,
+  PricingRules, CustomerData and ProductData; this unit only wires them to controls. }
 
 interface
 
@@ -11,7 +11,8 @@ uses
   Vcl.Controls,
   Vcl.Forms,
   Vcl.StdCtrls,
-  CreditRules;
+  CreditRules,
+  PricingRules;
 
 type
   TfrmMain = class(TForm)
@@ -28,14 +29,30 @@ type
     lblAvailable: TLabel;
     lblDecision: TLabel;
     lblReason: TLabel;
+    lblProduct: TLabel;
+    cbProduct: TComboBox;
+    lblBreaks: TLabel;
+    lblQuantity: TLabel;
+    edQuantity: TEdit;
+    btnAddLine: TButton;
+    lvLines: TListView;
+    btnRemoveLine: TButton;
     procedure FormCreate(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
     procedure dtAsOfChange(Sender: TObject);
+    procedure cbProductChange(Sender: TObject);
+    procedure btnAddLineClick(Sender: TObject);
+    procedure btnRemoveLineClick(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
+    FProducts: TArray<TProduct>;
+    FTotalIsComputed: Boolean;
     procedure ClearResult;
     procedure ShowSummary;
+    procedure ShowBreaks;
+    procedure SetTotalReadOnly(ReadOnly: Boolean);
+    procedure ShowPriced(const Priced: TPricingResult);
   end;
 
 var
@@ -51,10 +68,19 @@ uses
   Vcl.Dialogs,
   Vcl.Graphics,
   IsoDates,
-  CustomerData;
+  CustomerData,
+  ProductData;
 
 const
   InvalidTotalMessage = 'Enter an amount greater than zero, like 2500.00 (up to two decimals).';
+  InvalidQuantityMessage = 'Enter a whole quantity from 1 to 9999. ' +
+    'Lines for the same product must add up to 9999 or less.';
+  BreakSeparator = ' ' + #$00B7 + ' ';
+
+function PlainTotal(Cents: Int64): string;
+begin
+  Result := IntToStr(Cents div 100) + '.' + Format('%.2d', [Integer(Cents mod 100)]);
+end;
 
 function DataPathFromCommandLine: string;
 var
@@ -70,12 +96,17 @@ end;
 procedure TfrmMain.FormCreate(Sender: TObject);
 var
   I: Integer;
+  DataPath: string;
 begin
   try
-    FCustomers := LoadCustomers(DataPathFromCommandLine);
+    DataPath := DataPathFromCommandLine;
+    FCustomers := LoadCustomers(DataPath);
+    FProducts := LoadProducts(ExtractFilePath(DataPath) + 'products.json');
   except
-    on E: ECustomerDataError do
+    on E: Exception do
     begin
+      if not ((E is ECustomerDataError) or (E is EProductDataError)) then
+        raise;
       MessageDlg(E.Message, mtError, [mbOK], 0);
       Application.ShowMainForm := False;
       Application.Terminate;
@@ -86,13 +117,28 @@ begin
     cbCustomer.Items.Add(FCustomers[I].Name + ' (' + FCustomers[I].Id + ')');
   if cbCustomer.Items.Count > 0 then
     cbCustomer.ItemIndex := 0;
+  for I := 0 to High(FProducts) do
+    cbProduct.Items.Add(FProducts[I].Id + ' ' + FProducts[I].Name);
+  if cbProduct.Items.Count > 0 then
+    cbProduct.ItemIndex := 0;
   dtAsOf.Date := Date;
+  ShowBreaks;
   ShowSummary;
   ClearResult;
 end;
 
 procedure TfrmMain.ClearResult;
+var
+  I, J: Integer;
 begin
+  for I := 0 to lvLines.Items.Count - 1 do
+    for J := 1 to 4 do
+      lvLines.Items[I].SubItems[J] := '';
+  if FTotalIsComputed then
+  begin
+    edOrderTotal.Text := '';
+    FTotalIsComputed := False;
+  end;
   lblInputError.Caption := '';
   lblAvailable.Caption := '';
   lblDecision.Caption := '';
@@ -116,6 +162,93 @@ begin
     ' (not counted)';
 end;
 
+procedure TfrmMain.ShowBreaks;
+var
+  P: TProduct;
+  I: Integer;
+  S: string;
+begin
+  if cbProduct.ItemIndex < 0 then
+  begin
+    lblBreaks.Caption := '';
+    Exit;
+  end;
+  P := FProducts[cbProduct.ItemIndex];
+  S := '';
+  for I := 0 to High(P.Breaks) do
+  begin
+    if I > 0 then
+      S := S + BreakSeparator + IntToStr(P.Breaks[I].MinQuantity) + '+ ';
+    S := S + FormatMoney(P.Breaks[I].UnitPriceCents);
+  end;
+  lblBreaks.Caption := S;
+end;
+
+procedure TfrmMain.SetTotalReadOnly(ReadOnly: Boolean);
+begin
+  edOrderTotal.ReadOnly := ReadOnly;
+end;
+
+procedure TfrmMain.cbProductChange(Sender: TObject);
+begin
+  ShowBreaks;
+end;
+
+procedure TfrmMain.btnAddLineClick(Sender: TObject);
+var
+  Item: TListItem;
+  I: Integer;
+begin
+  if cbProduct.ItemIndex < 0 then
+    Exit;
+  if lvLines.Items.Count >= 100 then
+  begin
+    lblInputError.Caption := 'An order can have at most 100 lines.';
+    Exit;
+  end;
+  Item := lvLines.Items.Add;
+  Item.Caption := cbProduct.Items[cbProduct.ItemIndex];
+  Item.Data := Pointer(cbProduct.ItemIndex);
+  Item.SubItems.Add(edQuantity.Text);
+  for I := 1 to 4 do
+    Item.SubItems.Add('');
+  SetTotalReadOnly(True);
+  edQuantity.Text := '';
+  ClearResult;
+end;
+
+procedure TfrmMain.btnRemoveLineClick(Sender: TObject);
+begin
+  if lvLines.Selected = nil then
+    Exit;
+  lvLines.Selected.Delete;
+  if lvLines.Items.Count = 0 then
+  begin
+    SetTotalReadOnly(False);
+    edOrderTotal.Text := '';
+    FTotalIsComputed := False;
+  end;
+  ClearResult;
+end;
+
+procedure TfrmMain.ShowPriced(const Priced: TPricingResult);
+var
+  I: Integer;
+  L: TPricedLine;
+begin
+  for I := 0 to High(Priced.Lines) do
+  begin
+    L := Priced.Lines[I];
+    with lvLines.Items[I].SubItems do
+    begin
+      Strings[1] := IntToStr(L.PricedQuantity);
+      Strings[2] := FormatMoney(L.UnitPriceCents);
+      Strings[3] := IntToStr(L.BreakMinQuantity) + '+';
+      Strings[4] := FormatMoney(L.LineTotalCents);
+    end;
+  end;
+end;
+
 procedure TfrmMain.cbCustomerChange(Sender: TObject);
 begin
   ShowSummary;
@@ -131,16 +264,55 @@ procedure TfrmMain.btnCheckClick(Sender: TObject);
 var
   TotalCents: Int64;
   R: TCreditCheckResult;
+  Inputs: TArray<TOrderLineInput>;
+  Priced: TPricingResult;
+  I: Integer;
 begin
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
     Exit;
-  if not TryParseOrderTotal(edOrderTotal.Text, TotalCents) then
+  if lvLines.Items.Count > 0 then
   begin
-    lblInputError.Caption := InvalidTotalMessage;
-    Exit;
+    SetLength(Inputs, lvLines.Items.Count);
+    for I := 0 to High(Inputs) do
+    begin
+      Inputs[I].ProductId := FProducts[Integer(lvLines.Items[I].Data)].Id;
+      Inputs[I].QuantityText := lvLines.Items[I].SubItems[0];
+    end;
+    Priced := PriceOrder(FProducts, Inputs);
+    case Priced.Error of
+      peInvalidQuantity:
+        begin
+          lblInputError.Caption := InvalidQuantityMessage;
+          Exit;
+        end;
+      peUnknownProduct:
+        begin
+          lblInputError.Caption := 'Unknown product on line ' + IntToStr(Priced.ErrorLine) + '.';
+          Exit;
+        end;
+      peOrderTotalTooLarge:
+        begin
+          lblInputError.Caption := 'The order total is too large.';
+          Exit;
+        end;
+    end;
+    ShowPriced(Priced);
+    edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
+    FTotalIsComputed := True;
+    R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], Priced,
+      IsoDateFromDateTime(dtAsOf.Date));
+  end
+  else
+  begin
+    if not TryParseOrderTotal(edOrderTotal.Text, TotalCents) then
+    begin
+      lblInputError.Caption := InvalidTotalMessage;
+      Exit;
+    end;
+    R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents,
+      IsoDateFromDateTime(dtAsOf.Date));
   end;
-  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents, IsoDateFromDateTime(dtAsOf.Date));
   lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
   if R.Decision = dcApprove then
   begin

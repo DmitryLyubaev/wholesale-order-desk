@@ -396,3 +396,9 @@ for C# and Rust on 38 out of 38.
 - The date-parsing implementation in each language. No locale-dependent parsing. Leap-year
   rules must be Gregorian.
 - Visual placement of the As of field within the existing layouts.
+
+## Amendments
+
+- 30 November 2026 (release 3): CC-01 to CC-38 gain `"lines": null` in every 200 body, with
+  decisions, amounts and `reasonText` unchanged. See
+  `docs/superpowers/specs/2026-11-30-quantity-pricing-design.md`.

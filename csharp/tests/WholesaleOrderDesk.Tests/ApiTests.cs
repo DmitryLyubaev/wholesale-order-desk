@@ -11,11 +11,18 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
 {
     public sealed class Factory : WebApplicationFactory<Program>
     {
+        private readonly string? _products;
+
+        public Factory() { }
+
+        internal Factory(string products) => _products = products;
+
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
             var data = CustomerStore.FindDefaultDataPath(AppContext.BaseDirectory)
                 ?? throw new InvalidOperationException("data/customers.json not found");
             builder.UseSetting("data", data);
+            if (_products is not null) builder.UseSetting("products", _products);
         }
     }
 
@@ -45,13 +52,13 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task OverdueAndOverLimitGivesFifteenFieldsAndBothReasons()
+    public async Task OverdueAndOverLimitGivesSixteenFieldsAndBothReasons()
     {
         var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(16, root.EnumerateObject().Count());
         Assert.Equal(new[] { "OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT" },
             root.GetProperty("holdReasons").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
@@ -63,7 +70,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(16, root.EnumerateObject().Count());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
@@ -188,5 +195,115 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         req.Headers.Add("Access-Control-Request-Headers", "content-type");
         var resp = await _client.SendAsync(req);
         Assert.Equal("http://localhost:5102", resp.Headers.GetValues("Access-Control-Allow-Origin").Single());
+    }
+
+    private static string TwoP001Lines =>
+        """{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"},{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}""";
+
+    [Fact]
+    public async Task LinesOrderGivesSixteenFieldsAndSevenFieldLines()
+    {
+        var resp = await Post(TwoP001Lines);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        Assert.Equal(16, root.EnumerateObject().Count());
+        Assert.Equal(12600, root.GetProperty("orderTotalCents").GetInt64());
+        var lines = root.GetProperty("lines");
+        Assert.Equal(2, lines.GetArrayLength());
+        foreach (var line in lines.EnumerateArray())
+        {
+            Assert.Equal(7, line.EnumerateObject().Count());
+            Assert.Equal(6, line.GetProperty("quantity").GetInt32());
+            Assert.Equal(12, line.GetProperty("pricedQuantity").GetInt32());
+            Assert.Equal(1050, line.GetProperty("unitPriceCents").GetInt64());
+            Assert.Equal(10, line.GetProperty("breakMinQuantity").GetInt32());
+            Assert.Equal(6300, line.GetProperty("lineTotalCents").GetInt64());
+        }
+    }
+
+    [Fact]
+    public async Task TypedTotalWritesExplicitNullLines()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"10.00","asOfDate":"2026-12-01"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Contains("\"lines\":null", await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ProductsListsFiveInFileOrder()
+    {
+        var resp = await _client.GetAsync("/api/products");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Equal(5, doc.RootElement.GetArrayLength());
+        Assert.Equal(
+            """{"id":"P001","name":"Crushed tomatoes, carton of 12","breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
+            doc.RootElement[0].GetRawText());
+    }
+
+    public static TheoryData<string> BadLineShapes() => new()
+    {
+        """{"customerId":"C002","orderTotal":"10.00","lines":[{"productId":"P001","quantity":"1"}]}""",
+        """{"customerId":"C002"}""",
+        """{"customerId":"C002","lines":null}""",
+        """{"customerId":"C002","lines":[]}""",
+        """{"customerId":"C002","lines":"x"}""",
+        """{"customerId":"C002","lines":["x"]}""",
+        """{"customerId":"C002","lines":[{"productId":"P001","quantity":10}]}""",
+        """{"customerId":"C002","lines":[{"quantity":"1"}]}""",
+        """{"customerId":"C002","lines":[{"productId":"P001"}]}""",
+        """{"customerId":"C002","orderTotal":null,"lines":[{"productId":"P001","quantity":"1"}]}""",
+        """{"customerId":"C002","lines":[{"productId":"\ud800","quantity":"1"}]}""",
+        """{"customerId":"C002","lines":[{"productId":"P001","quantity":"\ud800"}]}""",
+        "{\"customerId\":\"C002\",\"lines\":[" + string.Join(",", Enumerable.Repeat("""{"productId":"P003","quantity":"1"}""", 101)) + "]}",
+    };
+
+    [Theory]
+    [MemberData(nameof(BadLineShapes))]
+    public async Task BadLinesShapeIsInvalidRequest(string body)
+    {
+        var resp = await Post(body);
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_REQUEST", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task HundredLinesArePriced()
+    {
+        var body = "{\"customerId\":\"C002\",\"lines\":[" +
+            string.Join(",", Enumerable.Repeat("""{"productId":"P003","quantity":"1"}""", 100)) + "],\"asOfDate\":\"2026-12-01\"}";
+        var resp = await Post(body);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var lines = doc.RootElement.GetProperty("lines");
+        Assert.Equal(100, lines.GetArrayLength());
+        Assert.Equal(100, lines[0].GetProperty("pricedQuantity").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P999","quantity":"1"},{"productId":"P001","quantity":"0"}],"asOfDate":"2026-12-01"}""", "UNKNOWN_PRODUCT")]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"0"}],"asOfDate":"2026-02-30"}""", "INVALID_QUANTITY")]
+    [InlineData("""{"customerId":"C999","lines":[{"productId":"P999","quantity":"1"}],"asOfDate":"2026-12-01"}""", "UNKNOWN_PRODUCT")]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"9999"},{"productId":"P001","quantity":"1"}]}""", "INVALID_QUANTITY")]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P005","quantity":"9999"},{"productId":"P005","quantity":"9999"}]}""", "INVALID_QUANTITY")]
+    public async Task LineErrorsComeBeforeDateAndCustomer(string body, string code)
+    {
+        var resp = await Post(body);
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal(code, ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public void BadCatalogueStopsStartUp()
+    {
+        var bad = Path.Combine(Path.GetTempPath(), "bad-products-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(bad, """{"products":[{"id":"","name":"x","breaks":[]}]}""");
+        try
+        {
+            using var factory = new Factory(bad);
+            Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+        }
+        finally { File.Delete(bad); }
     }
 }

@@ -34,19 +34,40 @@
   }
 
   var INVALID_TOTAL_TEXT = "Enter an amount greater than zero, like 2500.00 (up to two decimals).";
+  // Integer cents -> "126.00" (no symbol, no separators). Integer arithmetic only.
+  function plainMoney(cents) {
+    var negative = cents < 0;
+    var abs = Math.abs(cents);
+    var rest = abs % 100;
+    return (negative ? "-" : "") + String(Math.floor(abs / 100)) + "." + (rest < 10 ? "0" : "") + rest;
+  }
+
+  // Catalogue breaks line: "$12.00 \u00b7 10+ $10.50 \u00b7 50+ $9.00" (first break shows only its price).
+  function formatBreaks(breaks) {
+    return breaks.map(function (b, i) {
+      return (i === 0 ? "" : b.minQuantity + "+ ") + formatMoney(b.unitPriceCents);
+    }).join(" \u00b7 ");
+  }
+
+  var INVALID_QUANTITY_TEXT =
+    "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
 
   // Error text for a non-success response; err is body.error or undefined.
   function errorText(status, err) {
     if (status === 400 && err && err.code === "INVALID_ORDER_TOTAL") return INVALID_TOTAL_TEXT;
     if (status === 400 && err && err.code === "INVALID_AS_OF_DATE") return INVALID_DATE_TEXT;
+    if (status === 400 && err && err.code === "INVALID_QUANTITY") return INVALID_QUANTITY_TEXT;
     if (err && err.message) return err.message;
     return "Request failed (HTTP " + status + ")";
   }
 
   if (typeof document === "undefined") {
     // Loaded by Node for an ad hoc check of the pure functions.
-    module.exports = { formatMoney: formatMoney, localDateString: localDateString, errorText: errorText };
+    module.exports = {
+      formatMoney: formatMoney, plainMoney: plainMoney, formatBreaks: formatBreaks,
+      localDateString: localDateString, errorText: errorText
+    };
     return;
   }
 
@@ -64,11 +85,22 @@
 
   var backend = loadBackend();
   var customers = [];
+  var products = [];
+  var lines = [];      // { productId, name, quantity } - quantity exactly as typed
+  var priced = null;   // response lines from the last Check, or null
+  var computedTotal = "";
+  var changeToken = 0; // bumped whenever the result is cleared
   var loadToken = 0;
 
   var els = {
     customer: document.getElementById("customer"),
     summary: document.getElementById("summary"),
+    product: document.getElementById("product"),
+    breaks: document.getElementById("breaks"),
+    qty: document.getElementById("qty"),
+    add: document.getElementById("add"),
+    linesTable: document.getElementById("lines"),
+    linesBody: document.getElementById("lines-body"),
     total: document.getElementById("total"),
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
@@ -92,9 +124,110 @@
     els.error.hidden = !text;
   }
 
+  var productsError = "";  // product-list load failure; stays visible until products load
+
   function clearResult() {
+    changeToken++;
     els.result.hidden = true;
-    showError("");
+    showError(productsError);
+    if (priced || computedTotal) {
+      priced = null;
+      computedTotal = "";
+      renderLines();
+    }
+  }
+
+  function cell(tr, text) {
+    var td = document.createElement("td");
+    td.textContent = text;
+    tr.appendChild(td);
+  }
+
+  function renderLines() {
+    els.linesBody.textContent = "";
+    lines.forEach(function (l, i) {
+      var tr = document.createElement("tr");
+      var p = priced && priced[i];
+      cell(tr, l.productId + " " + l.name);
+      cell(tr, l.quantity);
+      cell(tr, p ? String(p.pricedQuantity) : "");
+      cell(tr, p ? formatMoney(p.unitPriceCents) : "");
+      cell(tr, p ? p.breakMinQuantity + "+" : "");
+      cell(tr, p ? formatMoney(p.lineTotalCents) : "");
+      var td = document.createElement("td");
+      var rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "Remove";
+      rm.setAttribute("aria-label", "Remove line " + (i + 1));
+      rm.addEventListener("click", function () {
+        lines.splice(i, 1);
+        clearResult();
+        renderLines();
+      });
+      td.appendChild(rm);
+      tr.appendChild(td);
+      els.linesBody.appendChild(tr);
+    });
+    els.linesTable.hidden = lines.length === 0;
+    var wasReadOnly = els.total.readOnly;
+    els.total.readOnly = lines.length > 0;
+    if (lines.length > 0) els.total.value = computedTotal;
+    else if (wasReadOnly) els.total.value = "";
+  }
+
+  function selectedProduct() {
+    for (var i = 0; i < products.length; i++) {
+      if (products[i].id === els.product.value) return products[i];
+    }
+    return null;
+  }
+
+  function renderBreaks() {
+    var p = selectedProduct();
+    els.breaks.textContent = p ? formatBreaks(p.breaks) : "";
+    els.add.disabled = !p;
+  }
+
+  function loadProducts() {
+    var token = loadToken;
+    var used = backend;
+    var previous = els.product.value;
+    products = [];
+    if (productsError && els.error.textContent === productsError) showError("");
+    productsError = "";
+    els.product.textContent = "";
+    renderBreaks();
+
+    fetch(BACKENDS[used].base + "/api/products")
+      .then(function (r) {
+        if (token !== loadToken) return null;
+        if (!r.ok) { productsFailed("Request failed (HTTP " + r.status + ")"); return null; }
+        return r.json().catch(function () {
+          productsFailed("Request failed (HTTP " + r.status + ")");
+          return null;
+        });
+      })
+      .then(function (list) {
+        if (token !== loadToken || !Array.isArray(list)) return;
+        products = list;
+        list.forEach(function (p) {
+          var opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = p.id + " " + p.name;
+          els.product.appendChild(opt);
+        });
+        if (previous) els.product.value = previous;
+        if (!els.product.value && list.length) els.product.value = list[0].id;
+        renderBreaks();
+      }, function () {
+        if (token !== loadToken) return;
+        productsFailed(notReachable(used));
+      });
+  }
+
+  function productsFailed(text) {
+    productsError = text;
+    showError(text);
   }
 
   function renderSwitch() {
@@ -134,6 +267,7 @@
     els.customer.textContent = "";
     els.summary.textContent = "";
     updateCheck();
+    loadProducts();
 
     fetch(BACKENDS[used].base + "/api/customers")
       .then(function (r) {
@@ -168,15 +302,24 @@
     var used = backend;
     var customerId = els.customer.value;
     var asOfDate = els.asOf.value;
+    var sentChange;
     if (busy || !customerId) return;
     clearResult();
+    sentChange = changeToken;
     busy = true;
     updateCheck();
+
+    var payload = { customerId: customerId, asOfDate: asOfDate };
+    if (lines.length > 0) {
+      payload.lines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
+    } else {
+      payload.orderTotal = els.total.value;
+    }
 
     fetch(BACKENDS[used].base + "/api/credit-checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerId: customerId, orderTotal: els.total.value, asOfDate: asOfDate })
+      body: JSON.stringify(payload)
     })
       .then(function (r) {
         return r.json().catch(function () { return null; }).then(function (body) {
@@ -186,7 +329,7 @@
       .then(function (res) {
         busy = false;
         updateCheck();
-        if (token !== loadToken || customerId !== els.customer.value || asOfDate !== els.asOf.value) return;
+        if (token !== loadToken || sentChange !== changeToken) return;
         var err = res.body && res.body.error;
         if (res.status === 200 && res.body && res.body.decision) {
           var d = res.body;
@@ -194,6 +337,11 @@
           els.decision.textContent = d.decision.toUpperCase();
           els.decision.className = "decision " + (d.decision === "approve" ? "approve" : "hold");
           els.reason.textContent = d.reasonText;
+          if (Array.isArray(d.lines) && d.lines.length === lines.length) {
+            priced = d.lines;
+            computedTotal = plainMoney(d.orderTotalCents);
+            renderLines();
+          }
           els.answered.textContent =
             "Answered by " + BACKENDS[used].label + " (" + BACKENDS[used].host + ")";
           els.result.hidden = false;
@@ -203,7 +351,7 @@
       }, function () {
         busy = false;
         updateCheck();
-        if (token !== loadToken || customerId !== els.customer.value || asOfDate !== els.asOf.value) return;
+        if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
       });
   }
@@ -218,6 +366,21 @@
     });
   });
 
+  els.product.addEventListener("change", renderBreaks);
+  els.add.addEventListener("click", function () {
+    var p = selectedProduct();
+    if (!p) return;
+    if (lines.length >= 100) { showError("An order can have at most 100 lines."); return; }
+    lines.push({ productId: p.id, name: p.name, quantity: els.qty.value });
+    els.qty.value = "";
+    clearResult();
+    renderLines();
+    els.qty.focus();
+  });
+  els.qty.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); els.add.click(); }
+  });
+
   els.customer.addEventListener("change", function () { renderSummary(); clearResult(); });
   els.asOf.addEventListener("input", clearResult);
   els.asOf.addEventListener("change", clearResult);
@@ -225,5 +388,6 @@
 
   els.asOf.value = localDateString();
   renderSwitch();
+  renderLines();
   loadCustomers();
 })();

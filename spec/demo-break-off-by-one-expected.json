@@ -1,0 +1,174 @@
+{
+  "failures": [
+    {
+      "target": "delphi",
+      "case": "CC-41",
+      "field": "lines[0].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-41",
+      "field": "lines[0].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-41",
+      "field": "lines[0].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-41",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-43",
+      "field": "lines[0].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-43",
+      "field": "lines[0].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-43",
+      "field": "lines[0].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-43",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[0].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[0].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[0].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[2].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[2].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "lines[2].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-47",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "lines[1].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "lines[1].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "lines[1].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-48",
+      "field": "reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "lines[1].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "lines[1].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "lines[1].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "decision"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "reasonCode"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-49",
+      "field": "holdReasons"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-51",
+      "field": "lines[0].unitPriceCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-51",
+      "field": "lines[0].breakMinQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-51",
+      "field": "lines[0].lineTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-51",
+      "field": "orderTotalCents"
+    }
+  ]
+}

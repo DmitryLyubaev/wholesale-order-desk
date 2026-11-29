@@ -15,7 +15,14 @@ public static class CreditRules
     public static long PendingPaymentsCents(Customer c) =>
         c.Payments.Where(p => p.Status == PaymentStatus.Pending).Sum(p => p.AmountCents);
 
-    public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf)
+    public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf) =>
+        Evaluate(c, orderTotalCents, asOf, null);
+
+    public static CreditCheckResult CheckPricedOrder(Customer c, PricingResult priced, DateOnly asOf) =>
+        Evaluate(c, priced.OrderTotalCents, asOf, priced.Lines);
+
+    private static CreditCheckResult Evaluate(Customer c, long orderTotalCents, DateOnly asOf,
+        IReadOnlyList<PricedLine>? lines)
     {
         var owed = BalanceOwedCents(c);
         var pending = PendingPaymentsCents(c);
@@ -49,6 +56,6 @@ public static class CreditRules
         var code = reasons.Count == 0 ? "WITHIN_AVAILABLE_CREDIT" : reasons[0];
         return new CreditCheckResult(c.Id, c.Name, c.CreditLimitCents, owed, pending,
             available, orderTotalCents, decision, code, string.Join(' ', sentences), shortfall,
-            reasons, overdue.OverdueCents, overdue.OldestInvoiceId, overdue.OldestDays);
+            reasons, overdue.OverdueCents, overdue.OldestInvoiceId, overdue.OldestDays, lines);
     }
 }

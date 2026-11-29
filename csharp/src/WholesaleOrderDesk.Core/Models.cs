@@ -16,6 +16,23 @@ public sealed record CreditCheckResult(string CustomerId, string CustomerName,
     long AvailableCreditCents, long OrderTotalCents, string Decision,
     string ReasonCode, string ReasonText, long ShortfallCents,
     IReadOnlyList<string> HoldReasons, long OverdueCents,
-    string? OldestOverdueInvoiceId, int? OldestOverdueDays);
+    string? OldestOverdueInvoiceId, int? OldestOverdueDays,
+    IReadOnlyList<PricedLine>? Lines);
 
 public sealed class CustomerDataException(string message) : Exception(message);
+
+public sealed record PriceBreak(int MinQuantity, long UnitPriceCents);
+
+public sealed record Product(string Id, string Name, IReadOnlyList<PriceBreak> Breaks);
+
+public sealed record OrderLineInput(string ProductId, string Quantity);
+
+public sealed record PricedLine(string ProductId, string ProductName, int Quantity, int PricedQuantity,
+    long UnitPriceCents, int BreakMinQuantity, long LineTotalCents);
+
+public enum PricingError { None, InvalidQuantity, UnknownProduct, OrderTotalTooLarge }
+
+public sealed record PricingResult(PricingError Error, int ErrorLine,
+    IReadOnlyList<PricedLine> Lines, long OrderTotalCents);
+
+public sealed class ProductDataException(string message) : Exception(message);

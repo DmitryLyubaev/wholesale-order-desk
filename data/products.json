@@ -1,0 +1,44 @@
+{
+  "products": [
+    {
+      "id": "P001",
+      "name": "Crushed tomatoes, carton of 12",
+      "breaks": [
+        { "minQuantity": 1, "unitPriceCents": 1200 },
+        { "minQuantity": 10, "unitPriceCents": 1050 },
+        { "minQuantity": 50, "unitPriceCents": 900 }
+      ]
+    },
+    {
+      "id": "P002",
+      "name": "Basmati rice, 10 kg sack",
+      "breaks": [
+        { "minQuantity": 1, "unitPriceCents": 2850 },
+        { "minQuantity": 5, "unitPriceCents": 2700 },
+        { "minQuantity": 25, "unitPriceCents": 2000 }
+      ]
+    },
+    {
+      "id": "P003",
+      "name": "Paper napkins, case of 2000",
+      "breaks": [
+        { "minQuantity": 1, "unitPriceCents": 1999 }
+      ]
+    },
+    {
+      "id": "P004",
+      "name": "Cool-room shelving unit",
+      "breaks": [
+        { "minQuantity": 1, "unitPriceCents": 250000 },
+        { "minQuantity": 5, "unitPriceCents": 230000 }
+      ]
+    },
+    {
+      "id": "P005",
+      "name": "Walk-in cool room, prefabricated",
+      "breaks": [
+        { "minQuantity": 1, "unitPriceCents": 500000 }
+      ]
+    }
+  ]
+}

@@ -1,21 +1,22 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (38 of them) on which all three
-show identical answers. Every later feature is added to the same three applications.
+ported to C# and Rust, with one frozen set of synthetic cases (66 of them, as of release 3) on
+which all three show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
 
 A clerk picks a fictional customer, enters a proposed order total, and sees the available credit,
 an approve or hold decision, and the reason. Nothing is saved; release 1 only checks credit.
+Release 3 adds order lines; see below.
 
 - Delphi 10.2 desktop app (VCL), with the rules in their own unit and a command-line entry point
-  over the same rules for automated checks.
+  over the same rules for automated checks (release 3 makes its `--products` option required).
 - C# (ASP.NET Core minimal API, .NET 10) and Rust (Axum) JSON APIs with an identical contract.
 - One plain browser page (`web/`) served by both APIs, with a C# / Rust switch.
 - `spec/credit-check-cases.json`: release 1's original cases, CC-01 to CC-21 (13 successful checks
   and 8 error cases), run against all three. The file has since been extended and amended; see
-  release 2 below for its current contents.
+  release 3 below for its current contents.
 - All money is whole cents in 64-bit integers. All data (`data/customers.json`) is synthetic.
 
 The rules, cases and API contract are in
@@ -33,14 +34,14 @@ clerk sees every reason that applies.
   allocated.
 - **Both reasons.** The response carries `holdReasons` (`OVERDUE_INVOICE`, then
   `EXCEEDS_AVAILABLE_CREDIT`), `overdueCents`, `oldestOverdueInvoiceId` and `oldestOverdueDays`
-  (15 fields in all). `reasonCode` is the first reason, so release 1 clients keep working.
+  (15 fields in all; release 3 adds a 16th, `lines`). `reasonCode` is the first reason, so release 1 clients keep working.
 - **As-of date.** Every check has an `asOfDate` (`YYYY-MM-DD`, real Gregorian date, year 1 to 9999).
   Both screens and the command line (`--as-of`) take it; a malformed date is `INVALID_AS_OF_DATE`.
   If it is omitted, all three implementations use the **UTC** calendar date (the original design
   said local date; Rust's standard library has no local time zone). The screens send the local date
   explicitly, so a clerk does not see the difference. Only the one shared case without a date
   (CC-28) uses the default, and its answer does not depend on the date.
-- **Cases.** `spec/credit-check-cases.json` now defines 38 cases (23 successful checks and 15 errors).
+- **Cases.** `spec/credit-check-cases.json` defined 38 cases as of release 2 (23 successful checks and 15 errors).
   CC-01 to CC-21 were amended on 29 November 2026 to carry `asOfDate` 2026-12-01 and the four new
   fields; their decisions, amounts and reason texts are unchanged. The amendment is recorded in the
   file's `amendments` entry.
@@ -48,6 +49,39 @@ clerk sees every reason that applies.
 
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-11-29-overdue-hold-design.md](docs/superpowers/specs/2026-11-29-overdue-hold-design.md).
+
+## Release 3: quantity pricing
+
+The clerk can build the order from products and quantities instead of typing a total. Each
+product has quantity price breaks, and the priced total goes through the existing credit and
+overdue checks unchanged.
+
+- **Catalogue.** `data/products.json` holds five synthetic products (P001 to P005), each with
+  quantity price breaks. P003 and P005 have a single break, so no discount ever applies.
+  Duplicate keys inside `data/products.json` (and `data/customers.json`) are not supported and
+  may be read differently by the three implementations.
+- **Whole-line break pricing.** Every unit gets the price of the highest break the quantity
+  reaches, so 10 units can cost less than 9 (CC-40 and CC-41).
+- **Combined lines.** Quantities of the same product are added up first, and every line of that
+  product gets the price the combined quantity reaches, so the price does not depend on how the
+  clerk split the order (CC-46, CC-47). The lines stay as entered.
+- **Contract.** The request may carry `lines` (`productId`, `quantity` as a string of 1 to 4 ASCII
+  digits, 1 to 9999) instead of `orderTotal`; the response carries `lines` with the priced
+  quantity, unit price, break and line total, or `null` for a typed total. `GET /api/products`
+  (C# and Rust) lists the catalogue. New errors: `INVALID_QUANTITY` and `UNKNOWN_PRODUCT`.
+- **Typed total still accepted.** The API and both screens still take a typed order total, so no
+  release 1 or 2 client breaks.
+- **Command line.** The Delphi command line gains a required `--products` option and a
+  repeatable `--line <productId> <quantity>`. Its only caller is the checker.
+- **Screens.** The Delphi form and the browser page both have lines controls. The browser page
+  never computes a price; it shows what the API returns.
+- **Cases.** `spec/credit-check-cases.json` now defines 66 cases (36 successful checks and 30
+  errors). CC-01 to CC-38 gained `"lines": null` in a second dated amendment (30 November 2026,
+  recorded in the file's `amendments` entry); their decisions, amounts and reason texts are
+  unchanged. CC-39 to CC-66 are new.
+
+The rules, cases and API contract are in
+[docs/superpowers/specs/2026-11-30-quantity-pricing-design.md](docs/superpowers/specs/2026-11-30-quantity-pricing-design.md).
 
 ## Screenshots
 
@@ -58,6 +92,15 @@ overdue and over the credit limit):
 
 ![Browser page (Rust backend) showing the same hold](docs/screenshots/web-overdue.jpg)
 
+These two are from release 2. For release 3, the Delphi form with customer C002 and two P001
+lines of 6, which combine to 12 and are priced at $10.50 each (total 126.00, approve):
+
+![Delphi desktop app showing two P001 lines of 6 priced as 12 at $10.50](docs/screenshots/delphi-lines.png)
+
+The browser page (Rust backend) with the same order:
+
+![Browser page (Rust backend) showing the same two lines priced as 12 at $10.50](docs/screenshots/web-lines.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -67,6 +110,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/check.ps1 -Target all
 ./scripts/demo-pending-bug.ps1
 ./scripts/demo-newest-first-bug.ps1
+./scripts/demo-break-off-by-one-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -74,7 +118,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs both failure demonstrations. It refuses to start
+stops the APIs again (also on failure), then runs all three failure demonstrations. It refuses to start
 if port 5101, 5102, 5198 or 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
@@ -103,22 +147,50 @@ about the Delphi implementation.
 ## Failure demonstrations
 
 Each copies one implementation to a scratch folder, changes one line, runs the shared cases against
-the modified API, and deletes the copy. By definition (the `spec/demo-*-expected.json` files) a demo
+the modified API or command-line program, and deletes the copy. By definition (the `spec/demo-*-expected.json` files) a demo
 passes only if exactly the expected set of failures occurs and nothing else fails. Each shows the
-shared cases detect that one mistake; neither shows they detect every possible one.
+shared cases detect that one mistake; none shows they detect every possible one.
 
 - **Demo 1, `./scripts/demo-pending-bug.ps1` (C#, port 5199):** the cleared-payments filter counts
-  pending payments as cleared. 13 of the 38 cases are expected to fail. The headline case is CC-04
+  pending payments as cleared. 13 of the 66 cases are expected to fail. The headline case is CC-04
   (C001, order 3000.00): the hold becomes an approve.
 - **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
   reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
   (CC-22, CC-23, CC-24, CC-25, CC-27). The headline case is CC-22: an invoice that is 31 days past
   due but fully paid is wrongly reported as overdue.
+- **Demo 3, `./scripts/demo-break-off-by-one-bug.ps1` (Delphi, no port):** the price-break
+  comparison `>=` becomes `>`, so a quantity exactly at a break gets the previous break's price.
+  6 cases are expected to fail (CC-41, CC-43, CC-47, CC-48, CC-49, CC-51). The headline case is
+  CC-41 (C002, 10 units of P001): the unit price stays at $12.00 instead of $10.50.
 
 ## Measured results
 
-Local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU host
-toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0):
+Release 3, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 30 November 2026, one `check-all.ps1` run (exit code 0) on commit e7bf91e (the
+branch head before this README commit; the script change that adds demo 3 was uncommitted at the
+time):
+
+- delphi: 66/66 passed
+- csharp: 66/66 passed
+- rust: 66/66 passed
+- unit tests: DUnitX 123 passed, xUnit 198 passed, cargo 52 + 23 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 53/66 passed` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 61/66 passed` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 60/66 passed` and
+  `Demo passed: exactly the expected 6 cases failed`. For CC-41 it reported:
+  - `orderTotalCents: expected 10500, actual 12000`
+  - `lines[0].unitPriceCents: expected 1050, actual 1200`
+  - `lines[0].breakMinQuantity: expected 10, actual 1`
+  - `lines[0].lineTotalCents: expected 10500, actual 12000`
+- Nothing was left listening on ports 5101, 5102, 5198 or 5199 afterwards.
+
+There is no hosted CI result for release 3 in this section yet.
+
+Release 2, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU host
+toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0). These are historical
+numbers, when the cases file defined 38 cases:
 
 - delphi: 38/38 passed
 - csharp: 38/38 passed
@@ -143,10 +215,15 @@ self-test passing. That run does not cover Delphi or the two demos, which are lo
 
 Not proven: Delphi on any machine other than this one (it is not built in CI); the C# and Rust
 APIs on macOS; the browser page beyond the single CC-25 hold state captured in one browser; the
-two demos in CI (they are run locally only).
+demos in CI (they are run locally only).
+
+Not proven for release 3: Delphi was built and run on this machine only, and demo 3 is local
+only. The browser page's lines controls were checked by hand only for CC-46 on both backends and
+CC-57 on C#; the other cases reach the page only through the API checks. The Delphi form's
+read-only toggle, clearing and tab order are code-reviewed, not driven.
 
 ## Later releases
 
-Not part of releases 1 or 2, each to be added to the existing apps: quantity
-pricing, stock allocation, partial fulfilment and order amendments. Also out of scope for now:
+Not part of releases 1 to 3, each to be added to the existing apps: stock
+allocation, partial fulfilment and order amendments. Also out of scope for now:
 editing customers, invoices or payments, a database, authentication and deployment.

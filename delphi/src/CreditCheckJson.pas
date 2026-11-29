@@ -6,7 +6,8 @@ unit CreditCheckJson;
 interface
 
 uses
-  CreditRules;
+  CreditRules,
+  PricingRules;
 
 function ResultToJson(const R: TCreditCheckResult): string;
 function ErrorToJson(const Code, Message: string): string;
@@ -19,7 +20,9 @@ uses
 function ResultToJson(const R: TCreditCheckResult): string;
 var
   Obj: TJSONObject;
-  Reasons: TJSONArray;
+  Reasons, LineArray: TJSONArray;
+  LineObj: TJSONObject;
+  Line: TPricedLine;
   Code: string;
 begin
   Obj := TJSONObject.Create;
@@ -50,6 +53,25 @@ begin
       Obj.AddPair('oldestOverdueInvoiceId', TJSONNull.Create);
       Obj.AddPair('oldestOverdueDays', TJSONNull.Create);
     end;
+    if R.HasLines then
+    begin
+      LineArray := TJSONArray.Create;
+      Obj.AddPair('lines', LineArray);
+      for Line in R.Lines do
+      begin
+        LineObj := TJSONObject.Create;
+        LineArray.AddElement(LineObj);
+        LineObj.AddPair('productId', Line.ProductId);
+        LineObj.AddPair('productName', Line.ProductName);
+        LineObj.AddPair('quantity', TJSONNumber.Create(Line.Quantity));
+        LineObj.AddPair('pricedQuantity', TJSONNumber.Create(Line.PricedQuantity));
+        LineObj.AddPair('unitPriceCents', TJSONNumber.Create(Line.UnitPriceCents));
+        LineObj.AddPair('breakMinQuantity', TJSONNumber.Create(Line.BreakMinQuantity));
+        LineObj.AddPair('lineTotalCents', TJSONNumber.Create(Line.LineTotalCents));
+      end;
+    end
+    else
+      Obj.AddPair('lines', TJSONNull.Create);
     Result := Obj.ToString;
   finally
     Obj.Free;

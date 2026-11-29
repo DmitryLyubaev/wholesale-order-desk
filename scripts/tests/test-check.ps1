@@ -45,16 +45,32 @@ try {
                 foreach ($r in $v) { Assert-True ($r -is [string]) "$($c.id) holdReasons entries must be strings" }
             } elseif ($n -ceq 'oldestOverdueInvoiceId') {
                 Assert-True (($null -eq $v) -or ($v -is [string])) "$($c.id) oldestOverdueInvoiceId must be a string or null"
+            } elseif ($n -ceq 'lines') {
+                Assert-True (($null -eq $v) -or ($v -is [array])) "$($c.id) lines must be an array or null"
+                if ($null -ne $v) {
+                    foreach ($l in $v) {
+                        Assert-True (@($l.PSObject.Properties).Count -eq 7) "$($c.id) every priced line must hold 7 fields"
+                        foreach ($q in @('quantity', 'pricedQuantity', 'unitPriceCents', 'breakMinQuantity', 'lineTotalCents')) {
+                            Assert-True (Test-IsInteger $l.$q) "$($c.id) line $q must be a JSON integer"
+                        }
+                    }
+                }
             }
         }
     }
-    Assert-True ($guarded -eq 23) "type guard should cover 23 success bodies, covered $guarded"
+    Assert-True ($guarded -eq 36) "type guard should cover 36 success bodies, covered $guarded"
 
-    # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of).
+    # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of,
+    #    CC-55's empty quantity and CC-66's full-width digits).
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 38/38 passed')) "clean run should report 'delphi: 38/38 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 66/66 passed')) "clean run should report 'delphi: 66/66 passed'`n$out"
+
+    # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
+    $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')
+    Assert-True ($r.Code -eq 0) "clean subset should exit 0, got $($r.Code)`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 3/3 passed')) "clean subset should report 'delphi: 3/3 passed'`n$($r.Out)"
 
     # 2-4. Mutated CC-04 fails with the exact line and result file.
     $env:FAKE_MUTATE = 'CC-04'
@@ -131,6 +147,27 @@ try {
     Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $dropLine) "FAKE_DROP mutation should produce exactly: $dropLine`n$out"
     Assert-True ($out.Contains('delphi: 1/2 passed')) "FAKE_DROP mutation should report 1/2`n$out"
     Remove-Item -Path 'env:FAKE_DROP'
+
+    # 10. Nested line mismatches are reported by path; a count difference is reported once as 'lines'.
+    $lineMutations = @(
+        @{ Name = 'FAKE_LINEPRICE'; Case = 'CC-46'; Line = 'FAIL delphi CC-46 lines[1].unitPriceCents: expected 1050, actual 1051' },
+        @{ Name = 'FAKE_LINEEXTRA'; Case = 'CC-41'; Line = 'FAIL delphi CC-41 lines[0].surprise: unexpected field' },
+        @{ Name = 'FAKE_LINEDROP'; Case = 'CC-41'; Line = 'FAIL delphi CC-41 lines[0].breakMinQuantity: missing field' },
+        @{ Name = 'FAKE_LINECOUNT'; Case = 'CC-47'; Line = 'FAIL delphi CC-47 lines: expected [' }
+    )
+    foreach ($m in $lineMutations) {
+        Set-Item -Path "env:$($m.Name)" -Value $m.Case
+        $r = Invoke-Subset @('CC-02', $m.Case) @('-ResultJson', $resultFile)
+        $out = $r.Out
+        Assert-True ($r.Code -eq 1) "$($m.Name) mutation should exit 1, got $($r.Code)`n$out"
+        $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+        Assert-True ($failLines.Count -eq 1) "$($m.Name) mutation should produce exactly one FAIL line`n$out"
+        Assert-True ($failLines[0].StartsWith($m.Line)) "$($m.Name) mutation should produce: $($m.Line)`n$out"
+        Assert-True ($out.Contains('delphi: 1/2 passed')) "$($m.Name) mutation should report 1/2`n$out"
+        $failures = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures)
+        Assert-True ($failures.Count -eq 1 -and $failures[0].case -eq $m.Case) "$($m.Name) mutation should record one failure for $($m.Case)"
+        Remove-Item -Path "env:$($m.Name)"
+    }
 }
 finally {
     $env:FAKE_CASES_PATH = $null
@@ -142,6 +179,10 @@ finally {
     $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null
     $env:FAKE_EXTRA = $null
+    $env:FAKE_LINEPRICE = $null
+    $env:FAKE_LINEEXTRA = $null
+    $env:FAKE_LINEDROP = $null
+    $env:FAKE_LINECOUNT = $null
     Remove-Item -LiteralPath $tempDir -Recurse -ErrorAction SilentlyContinue
 }
 Write-Host 'check.ps1 self-test passed'
