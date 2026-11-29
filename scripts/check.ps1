@@ -87,8 +87,7 @@ function Add-FailureLine([string]$target, [string]$caseId, [string]$field, [stri
 
 function Get-Prop($obj, [string]$name) {
     if ($null -eq $obj -or $obj -isnot [pscustomobject]) { return $null }
-    $p = $obj.PSObject.Properties[$name]
-    if ($p) { return $p.Value }
+    foreach ($p in $obj.PSObject.Properties) { if ($p.Name -ceq $name) { return $p.Value } }
     return $null
 }
 
@@ -136,6 +135,8 @@ function Test-Target([string]$target) {
         if ($case.expect.status -eq 200) {
             if ($null -eq $actualBody) {
                 Add-Failure $target $case.id 'body' 'JSON object' $res.Text
+            } elseif ($actualBody -isnot [pscustomobject]) {
+                Add-FailureLine $target $case.id 'body' 'not a JSON object'
             } else {
                 foreach ($prop in $case.expect.body.PSObject.Properties) {
                     $actual = Get-Prop $actualBody $prop.Name
@@ -143,8 +144,9 @@ function Test-Target([string]$target) {
                         Add-Failure $target $case.id $prop.Name $prop.Value $actual
                     }
                 }
+                $expectedNames = @($case.expect.body.PSObject.Properties.Name)
                 foreach ($prop in $actualBody.PSObject.Properties) {
-                    if (-not $case.expect.body.PSObject.Properties[$prop.Name]) {
+                    if ($expectedNames -cnotcontains $prop.Name) {
                         Add-FailureLine $target $case.id $prop.Name 'unexpected field'
                     }
                 }

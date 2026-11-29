@@ -32,8 +32,20 @@ try {
     Assert-True ($LASTEXITCODE -eq 1) "extra-field run should exit 1, got $LASTEXITCODE`n$out"
     Assert-True ($out.Contains('FAIL delphi CC-02 surprise: unexpected field')) "output should flag the unexpected field`n$out"
     Assert-True ($out.Contains('delphi: 20/21 passed')) "extra-field run should report 20/21`n$out"
+
+    # 6. A wrong-cased field name is a missing field plus an unexpected field.
+    $env:FAKE_EXTRA = $null
+    $env:FAKE_CASE = 'CC-01'
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
+    Assert-True ($LASTEXITCODE -eq 1) "wrong-case run should exit 1, got $LASTEXITCODE`
+$out"
+    Assert-True ($out.Contains('FAIL delphi CC-01 customerId: expected "C001", actual null')) "expected field customerId should be reported missing`
+$out"
+    Assert-True ($out.Contains('FAIL delphi CC-01 CustomerId: unexpected field')) "CustomerId should be reported unexpected`
+$out"
 }
 finally {
+    $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null
     $env:FAKE_EXTRA = $null
     Remove-Item -LiteralPath $resultFile -ErrorAction SilentlyContinue
