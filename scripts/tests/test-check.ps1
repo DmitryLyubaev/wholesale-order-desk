@@ -25,9 +25,17 @@ try {
     Assert-True ($failures.Count -eq 1) "result file should hold exactly one failure, got $($failures.Count)"
     Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'CC-04' -and $failures[0].field -eq 'decision') `
         "failure should be delphi/CC-04/decision, got $($failures[0] | ConvertTo-Json -Compress)"
+    # 5. An extra field in a 200 body fails that case.
+    $env:FAKE_MUTATE = $null
+    $env:FAKE_EXTRA = 'CC-02'
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
+    Assert-True ($LASTEXITCODE -eq 1) "extra-field run should exit 1, got $LASTEXITCODE`n$out"
+    Assert-True ($out.Contains('FAIL delphi CC-02 surprise: unexpected field')) "output should flag the unexpected field`n$out"
+    Assert-True ($out.Contains('delphi: 20/21 passed')) "extra-field run should report 20/21`n$out"
 }
 finally {
     $env:FAKE_MUTATE = $null
+    $env:FAKE_EXTRA = $null
     Remove-Item -LiteralPath $resultFile -ErrorAction SilentlyContinue
 }
 Write-Host 'check.ps1 self-test passed'

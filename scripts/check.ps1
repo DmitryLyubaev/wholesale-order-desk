@@ -45,9 +45,9 @@ function Invoke-CliCase([string]$cli, [string]$data, $request) {
     $errTask = $proc.StandardError.ReadToEndAsync()
     $stdout = $proc.StandardOutput.ReadToEnd()
     $proc.WaitForExit()
-    $null = $errTask.Result
+    $stderr = ([string]$errTask.Result).Trim()
     $status = switch ($proc.ExitCode) { 0 { 200 } 2 { 400 } 3 { 404 } default { "exit $($proc.ExitCode)" } }
-    return @{ Status = $status; Text = $stdout }
+    return @{ Status = $status; Text = $stdout; Stderr = $stderr }
 }
 
 function Invoke-ApiCase([string]$baseUrl, $request) {
@@ -77,6 +77,12 @@ function Add-Failure([string]$target, [string]$caseId, [string]$field, $expected
     $script:anyFailure = $true
     $failures.Add([ordered]@{ target = $target; case = $caseId; field = $field })
     Write-Host ("FAIL {0} {1} {2}: expected {3}, actual {4}" -f $target, $caseId, $field, (ConvertTo-Compact $expected), (ConvertTo-Compact $actual))
+}
+
+function Add-FailureLine([string]$target, [string]$caseId, [string]$field, [string]$message) {
+    $script:anyFailure = $true
+    $failures.Add([ordered]@{ target = $target; case = $caseId; field = $field })
+    Write-Host ("FAIL {0} {1} {2}: {3}" -f $target, $caseId, $field, $message)
 }
 
 function Get-Prop($obj, [string]$name) {
@@ -109,12 +115,23 @@ function Test-Target([string]$target) {
     $passed = 0
     foreach ($case in $cases) {
         $before = $failures.Count
-        $res = if ($target -eq 'delphi') { Invoke-CliCase $cli $data $case.request } else { Invoke-ApiCase $url $case.request }
+        try {
+            $res = if ($target -eq 'delphi') { Invoke-CliCase $cli $data $case.request } else { Invoke-ApiCase $url $case.request }
+        } catch {
+            $short = (([string]$_.Exception.Message) -split "`r?`n")[0].Trim()
+            Add-FailureLine $target $case.id 'request' $short
+            continue
+        }
         $actualBody = $null
         try { $actualBody = $res.Text | ConvertFrom-Json -Depth 8 } catch { }
 
         if ($res.Status -ne $case.expect.status) {
-            Add-Failure $target $case.id 'status' $case.expect.status $res.Status
+            $firstErr = (([string]$res.Stderr) -split "`r?`n")[0].Trim()
+            if ($firstErr) {
+                Add-FailureLine $target $case.id 'status' ("expected {0}, actual {1} (stderr: {2})" -f (ConvertTo-Compact $case.expect.status), (ConvertTo-Compact $res.Status), $firstErr)
+            } else {
+                Add-Failure $target $case.id 'status' $case.expect.status $res.Status
+            }
         }
         if ($case.expect.status -eq 200) {
             if ($null -eq $actualBody) {
@@ -124,6 +141,11 @@ function Test-Target([string]$target) {
                     $actual = Get-Prop $actualBody $prop.Name
                     if ((ConvertTo-Compact $prop.Value) -ne (ConvertTo-Compact $actual)) {
                         Add-Failure $target $case.id $prop.Name $prop.Value $actual
+                    }
+                }
+                foreach ($prop in $actualBody.PSObject.Properties) {
+                    if (-not $case.expect.body.PSObject.Properties[$prop.Name]) {
+                        Add-FailureLine $target $case.id $prop.Name 'unexpected field'
                     }
                 }
             }

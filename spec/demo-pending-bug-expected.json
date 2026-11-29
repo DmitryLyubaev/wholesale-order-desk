@@ -1,0 +1,184 @@
+{
+  "failures": [
+    {
+      "target": "csharp",
+      "case": "CC-01",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-01",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-01",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-02",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-02",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-02",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-03",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-04",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-05",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-05",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-05",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-06",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-06",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-06",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-07",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "balanceOwedCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-12",
+      "field": "shortfallCents"
+    }
+  ]
+}

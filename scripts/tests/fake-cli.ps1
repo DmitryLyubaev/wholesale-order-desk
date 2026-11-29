@@ -12,6 +12,7 @@ if (-not $case) { [Console]::Error.WriteLine('fake-cli: no matching case'); exit
 if ($case.expect.status -eq 200) {
     $body = $case.expect.body
     if ($env:FAKE_MUTATE -and $env:FAKE_MUTATE -eq $case.id) { $body.decision = 'approve' }
+    if ($env:FAKE_EXTRA -and $env:FAKE_EXTRA -eq $case.id) { $body | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }
     $json = ConvertTo-Json -InputObject $body -Compress
     $exit = 0
 } else {
