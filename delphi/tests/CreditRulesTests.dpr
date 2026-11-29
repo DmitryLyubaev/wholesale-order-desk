@@ -6,6 +6,8 @@ uses
   System.SysUtils,
   DUnitX.TestFramework,
   DUnitX.Loggers.Console,
+  IsoDates in '..\src\IsoDates.pas',
+  OverdueRules in '..\src\OverdueRules.pas',
   CreditRules in '..\src\CreditRules.pas',
   CustomerData in '..\src\CustomerData.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas';

@@ -19,6 +19,8 @@ uses
 function ResultToJson(const R: TCreditCheckResult): string;
 var
   Obj: TJSONObject;
+  Reasons: TJSONArray;
+  Code: string;
 begin
   Obj := TJSONObject.Create;
   try
@@ -33,6 +35,21 @@ begin
     Obj.AddPair('reasonCode', R.ReasonCode);
     Obj.AddPair('reasonText', R.ReasonText);
     Obj.AddPair('shortfallCents', TJSONNumber.Create(R.ShortfallCents));
+    Reasons := TJSONArray.Create;
+    Obj.AddPair('holdReasons', Reasons);
+    for Code in R.HoldReasons do
+      Reasons.Add(Code);
+    Obj.AddPair('overdueCents', TJSONNumber.Create(R.OverdueCents));
+    if R.HasOldestOverdue then
+    begin
+      Obj.AddPair('oldestOverdueInvoiceId', R.OldestOverdueInvoiceId);
+      Obj.AddPair('oldestOverdueDays', TJSONNumber.Create(R.OldestOverdueDays));
+    end
+    else
+    begin
+      Obj.AddPair('oldestOverdueInvoiceId', TJSONNull.Create);
+      Obj.AddPair('oldestOverdueDays', TJSONNull.Create);
+    end;
     Result := Obj.ToString;
   finally
     Obj.Free;

@@ -1,6 +1,6 @@
 #requires -Version 7
 <#
-Runs the frozen credit check cases (spec/credit-check-cases.json) against Delphi, C# and Rust.
+Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) against Delphi, C# and Rust.
 Exit code is 0 only if every selected target passes every case.
 #>
 [CmdletBinding()]
@@ -10,6 +10,7 @@ param(
     [string]$CSharpUrl = 'http://localhost:5101',
     [string]$RustUrl = 'http://localhost:5102',
     [string]$DataPath = 'data/customers.json',
+    [string]$CasesPath = 'spec/credit-check-cases.json',
     [int]$WaitSeconds = 0,
     [string]$ResultJson
 )
@@ -23,7 +24,7 @@ function Resolve-RepoPath([string]$p) {
 
 function ConvertTo-Compact($value) { return (ConvertTo-Json -InputObject $value -Compress -Depth 8) }
 
-$casesFile = Join-Path $repoRoot 'spec/credit-check-cases.json'
+$casesFile = Resolve-RepoPath $CasesPath
 $cases = @((Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases)
 $failures = New-Object System.Collections.Generic.List[object]
 $anyFailure = $false
@@ -37,7 +38,11 @@ function Invoke-CliCase([string]$cli, [string]$data, $request) {
     } else {
         $psi.FileName = $cli
     }
-    foreach ($a in @('--data', $data, [string]$request.customerId, [string]$request.orderTotal)) { $psi.ArgumentList.Add($a) }
+    $cliArgs = @('--data', $data)
+    # An empty asOfDate is forwarded as an empty --as-of value; an omitted one adds no option.
+    if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
+    $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
+    foreach ($a in $cliArgs) { $psi.ArgumentList.Add($a) }
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
@@ -52,7 +57,9 @@ function Invoke-CliCase([string]$cli, [string]$data, $request) {
 }
 
 function Invoke-ApiCase([string]$baseUrl, $request) {
-    $payload = ConvertTo-Json -InputObject ([ordered]@{ customerId = $request.customerId; orderTotal = $request.orderTotal }) -Compress
+    $body = [ordered]@{ customerId = $request.customerId; orderTotal = $request.orderTotal }
+    if ($null -ne (Get-Prop $request 'asOfDate')) { $body['asOfDate'] = [string](Get-Prop $request 'asOfDate') }
+    $payload = ConvertTo-Json -InputObject $body -Compress
     $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($payload)
     $resp = Invoke-WebRequest -Uri ($baseUrl.TrimEnd('/') + '/api/credit-checks') -Method Post -Body $bytes `
         -ContentType 'application/json' -SkipHttpErrorCheck
@@ -88,8 +95,22 @@ function Add-FailureLine([string]$target, [string]$caseId, [string]$field, [stri
 
 function Get-Prop($obj, [string]$name) {
     if ($null -eq $obj -or $obj -isnot [pscustomobject]) { return $null }
-    foreach ($p in $obj.PSObject.Properties) { if ($p.Name -ceq $name) { return $p.Value } }
+    # The leading comma keeps arrays intact: without it PowerShell unrolls [] to nothing.
+    foreach ($p in $obj.PSObject.Properties) { if ($p.Name -ceq $name) { return ,$p.Value } }
     return $null
+}
+
+# Exact JSON-value comparison: arrays by count then element by element, everything else by compact JSON.
+function Test-JsonEqual($expected, $actual) {
+    if ($expected -is [array] -or $actual -is [array]) {
+        if ($expected -isnot [array] -or $actual -isnot [array]) { return $false }
+        if ($expected.Count -ne $actual.Count) { return $false }
+        for ($i = 0; $i -lt $expected.Count; $i++) {
+            if (-not (Test-JsonEqual $expected[$i] $actual[$i])) { return $false }
+        }
+        return $true
+    }
+    return (ConvertTo-Compact $expected) -ceq (ConvertTo-Compact $actual)
 }
 
 function Test-Target([string]$target) {
@@ -139,9 +160,14 @@ function Test-Target([string]$target) {
             } elseif ($actualBody -isnot [pscustomobject]) {
                 Add-FailureLine $target $case.id 'body' 'not a JSON object'
             } else {
+                $actualNames = @($actualBody.PSObject.Properties.Name)
                 foreach ($prop in $case.expect.body.PSObject.Properties) {
+                    if ($actualNames -cnotcontains $prop.Name) {
+                        Add-FailureLine $target $case.id $prop.Name 'missing field'
+                        continue
+                    }
                     $actual = Get-Prop $actualBody $prop.Name
-                    if ((ConvertTo-Compact $prop.Value) -cne (ConvertTo-Compact $actual)) {
+                    if (-not (Test-JsonEqual $prop.Value $actual)) {
                         Add-Failure $target $case.id $prop.Name $prop.Value $actual
                     }
                 }

@@ -1,24 +1,66 @@
 #requires -Version 7
 # Self-test for check.ps1, using the fake CLI. Throws on the first failed assertion.
+# One full run covers the real cases file; every mutation pass runs against a small subset file.
 $ErrorActionPreference = 'Stop'
 $check = Join-Path $PSScriptRoot '../check.ps1'
 $fake = Join-Path $PSScriptRoot 'fake-cli.ps1'
-$resultFile = Join-Path ([IO.Path]::GetTempPath()) ("check-selftest-{0}.json" -f [guid]::NewGuid())
+$casesFile = Join-Path $PSScriptRoot '../../spec/credit-check-cases.json'
+$tempDir = Join-Path ([IO.Path]::GetTempPath()) ("check-selftest-{0}" -f [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tempDir | Out-Null
+$resultFile = Join-Path $tempDir 'result.json'
 
 function Assert-True($condition, $message) { if (-not $condition) { throw "ASSERT FAILED: $message" } }
 
+function Test-IsInteger($v) { return ($v -is [int] -or $v -is [long]) }
+
+# Runs check.ps1 and the fake CLI against a subset of the cases file holding only $ids.
+# Returns @{ Out; Code }.
+function Invoke-Subset([string[]]$ids, [string[]]$extra = @()) {
+    $all = (Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases
+    $subset = @($all | Where-Object { $ids -contains $_.id })
+    Assert-True ($subset.Count -eq $ids.Count) "subset should hold $($ids.Count) cases, found $($subset.Count)"
+    $path = Join-Path $tempDir 'subset.json'
+    $json = ConvertTo-Json -InputObject ([ordered]@{ cases = $subset }) -Depth 10
+    [IO.File]::WriteAllText($path, $json, (New-Object Text.UTF8Encoding($false)))
+    $env:FAKE_CASES_PATH = $path
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -CasesPath $path @extra 2>&1 | Out-String)
+    return @{ Out = $out; Code = $LASTEXITCODE }
+}
+
 try {
-    # 1. Clean run passes.
-    $env:FAKE_MUTATE = $null
+    # 0. Type guard: every 200 body holds JSON values of the right types (a string "-20000" must not slip in).
+    $guardCases = (Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases
+    $guarded = 0
+    foreach ($c in $guardCases) {
+        if ($c.expect.status -ne 200) { continue }
+        $guarded++
+        foreach ($p in $c.expect.body.PSObject.Properties) {
+            $n = $p.Name; $v = $p.Value
+            if ($n -like '*Cents') {
+                Assert-True (Test-IsInteger $v) "$($c.id) $n must be a JSON integer, got $(ConvertTo-Json -InputObject $v -Compress)"
+            } elseif ($n -ceq 'oldestOverdueDays') {
+                Assert-True (($null -eq $v) -or (Test-IsInteger $v)) "$($c.id) oldestOverdueDays must be an integer or null"
+            } elseif ($n -ceq 'holdReasons') {
+                Assert-True ($v -is [array]) "$($c.id) holdReasons must be an array"
+                foreach ($r in $v) { Assert-True ($r -is [string]) "$($c.id) holdReasons entries must be strings" }
+            } elseif ($n -ceq 'oldestOverdueInvoiceId') {
+                Assert-True (($null -eq $v) -or ($v -is [string])) "$($c.id) oldestOverdueInvoiceId must be a string or null"
+            }
+        }
+    }
+    Assert-True ($guarded -eq 23) "type guard should cover 23 success bodies, covered $guarded"
+
+    # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of).
+    $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 21/21 passed')) "clean run should report 'delphi: 21/21 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 38/38 passed')) "clean run should report 'delphi: 38/38 passed'`n$out"
 
     # 2-4. Mutated CC-04 fails with the exact line and result file.
     $env:FAKE_MUTATE = 'CC-04'
-    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -ResultJson $resultFile 2>&1 | Out-String)
-    $code = $LASTEXITCODE
-    Assert-True ($code -eq 1) "mutated run should exit 1, got $code`n$out"
+    $r = Invoke-Subset @('CC-01', 'CC-04') @('-ResultJson', $resultFile)
+    $out = $r.Out
+    Assert-True ($r.Code -eq 1) "mutated run should exit 1, got $($r.Code)`n$out"
     $expectedLine = 'FAIL delphi CC-04 decision: expected "hold", actual "approve"'
     Assert-True ($out.Contains($expectedLine)) "output should contain: $expectedLine`n$out"
     $result = Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
@@ -26,27 +68,27 @@ try {
     Assert-True ($failures.Count -eq 1) "result file should hold exactly one failure, got $($failures.Count)"
     Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'CC-04' -and $failures[0].field -eq 'decision') `
         "failure should be delphi/CC-04/decision, got $($failures[0] | ConvertTo-Json -Compress)"
-    # 5. An extra field in a 200 body fails that case.
     $env:FAKE_MUTATE = $null
+
+    # 5. An extra field in a 200 body fails that case.
     $env:FAKE_EXTRA = 'CC-02'
-    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
-    Assert-True ($LASTEXITCODE -eq 1) "extra-field run should exit 1, got $LASTEXITCODE`n$out"
+    $r = Invoke-Subset @('CC-01', 'CC-02')
+    $out = $r.Out
+    Assert-True ($r.Code -eq 1) "extra-field run should exit 1, got $($r.Code)`n$out"
     Assert-True ($out.Contains('FAIL delphi CC-02 surprise: unexpected field')) "output should flag the unexpected field`n$out"
-    Assert-True ($out.Contains('delphi: 20/21 passed')) "extra-field run should report 20/21`n$out"
+    Assert-True ($out.Contains('delphi: 1/2 passed')) "extra-field run should report 1/2`n$out"
+    $env:FAKE_EXTRA = $null
 
     # 6. A wrong-cased field name is a missing field plus an unexpected field.
-    $env:FAKE_EXTRA = $null
     $env:FAKE_CASE = 'CC-01'
-    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
-    Assert-True ($LASTEXITCODE -eq 1) "wrong-case run should exit 1, got $LASTEXITCODE`
-$out"
-    Assert-True ($out.Contains('FAIL delphi CC-01 customerId: expected "C001", actual null')) "expected field customerId should be reported missing`
-$out"
-    Assert-True ($out.Contains('FAIL delphi CC-01 CustomerId: unexpected field')) "CustomerId should be reported unexpected`
-$out"
+    $r = Invoke-Subset @('CC-01')
+    $out = $r.Out
+    Assert-True ($r.Code -eq 1) "wrong-case run should exit 1, got $($r.Code)`n$out"
+    Assert-True ($out.Contains('FAIL delphi CC-01 customerId: missing field')) "expected field customerId should be reported missing`n$out"
+    Assert-True ($out.Contains('FAIL delphi CC-01 CustomerId: unexpected field')) "CustomerId should be reported unexpected`n$out"
+    $env:FAKE_CASE = $null
 
     # 7. Case-only differences are failures: values are compared exactly.
-    $env:FAKE_CASE = $null
     $flips = @(
         @{ Flip = 'CC-04:decision'; Line = 'FAIL delphi CC-04 decision: expected "hold", actual "Hold"' },
         @{ Flip = 'CC-01:reasonText'; Line = 'FAIL delphi CC-01 reasonText:' },
@@ -54,17 +96,52 @@ $out"
     )
     foreach ($f in $flips) {
         $env:FAKE_CASEFLIP = $f.Flip
-        $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
-        Assert-True ($LASTEXITCODE -eq 1) "case-only mutation $($f.Flip) should exit 1, got $LASTEXITCODE`n$out"
+        $r = Invoke-Subset @('CC-01', 'CC-04', 'CC-14')
+        $out = $r.Out
+        Assert-True ($r.Code -eq 1) "case-only mutation $($f.Flip) should exit 1, got $($r.Code)`n$out"
         Assert-True ($out.Contains($f.Line)) "case-only mutation $($f.Flip) should report: $($f.Line)`n$out"
-        Assert-True ($out.Contains('delphi: 20/21 passed')) "case-only mutation $($f.Flip) should report 20/21`n$out"
+        Assert-True ($out.Contains('delphi: 2/3 passed')) "case-only mutation $($f.Flip) should report 2/3`n$out"
     }
+    $env:FAKE_CASEFLIP = $null
+
+    # 8. Arrays and nulls compare as JSON values, element by element and in order.
+    $jsonMutations = @(
+        @{ Name = 'FAKE_REASONS'; Case = 'CC-25'; Line = 'FAIL delphi CC-25 holdReasons: expected ["OVERDUE_INVOICE","EXCEEDS_AVAILABLE_CREDIT"], actual ["OVERDUE_INVOICE"]' },
+        @{ Name = 'FAKE_SWAP'; Case = 'CC-25'; Line = 'FAIL delphi CC-25 holdReasons: expected ["OVERDUE_INVOICE","EXCEEDS_AVAILABLE_CREDIT"], actual ["EXCEEDS_AVAILABLE_CREDIT","OVERDUE_INVOICE"]' },
+        @{ Name = 'FAKE_NULL'; Case = 'CC-24'; Line = 'FAIL delphi CC-24 oldestOverdueInvoiceId: expected "INV-1001", actual null' }
+    )
+    foreach ($m in $jsonMutations) {
+        Set-Item -Path "env:$($m.Name)" -Value $m.Case
+        $r = Invoke-Subset @('CC-24', 'CC-25')
+        $out = $r.Out
+        Assert-True ($r.Code -eq 1) "$($m.Name) mutation should exit 1, got $($r.Code)`n$out"
+        $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+        Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $m.Line) "$($m.Name) mutation should produce exactly: $($m.Line)`n$out"
+        Assert-True ($out.Contains('delphi: 1/2 passed')) "$($m.Name) mutation should report 1/2`n$out"
+        Remove-Item -Path "env:$($m.Name)"
+    }
+
+    # 9. A field absent from the body is reported as missing, distinct from an explicit null.
+    $env:FAKE_DROP = 'CC-22'
+    $r = Invoke-Subset @('CC-22', 'CC-24')
+    $out = $r.Out
+    Assert-True ($r.Code -eq 1) "FAKE_DROP mutation should exit 1, got $($r.Code)`n$out"
+    $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+    $dropLine = 'FAIL delphi CC-22 oldestOverdueInvoiceId: missing field'
+    Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $dropLine) "FAKE_DROP mutation should produce exactly: $dropLine`n$out"
+    Assert-True ($out.Contains('delphi: 1/2 passed')) "FAKE_DROP mutation should report 1/2`n$out"
+    Remove-Item -Path 'env:FAKE_DROP'
 }
 finally {
+    $env:FAKE_CASES_PATH = $null
+    $env:FAKE_REASONS = $null
+    $env:FAKE_SWAP = $null
+    $env:FAKE_NULL = $null
+    $env:FAKE_DROP = $null
     $env:FAKE_CASEFLIP = $null
     $env:FAKE_CASE = $null
     $env:FAKE_MUTATE = $null
     $env:FAKE_EXTRA = $null
-    Remove-Item -LiteralPath $resultFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tempDir -Recurse -ErrorAction SilentlyContinue
 }
 Write-Host 'check.ps1 self-test passed'

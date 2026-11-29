@@ -4,6 +4,9 @@ unit CreditRules;
 
 interface
 
+uses
+  IsoDates;
+
 type
   TInvoiceStatus = (isOpen, isCancelled);
   TPaymentStatus = (psCleared, psPending);
@@ -12,6 +15,7 @@ type
     Id: string;
     AmountCents: Int64;
     Status: TInvoiceStatus;
+    DueDate: TIsoDate;
   end;
 
   TPayment = record
@@ -35,21 +39,30 @@ type
     AvailableCreditCents, OrderTotalCents, ShortfallCents: Int64;
     Decision: TDecision;
     ReasonCode, ReasonText: string;
+    HoldReasons: TArray<string>;
+    OverdueCents: Int64;
+    HasOldestOverdue: Boolean;
+    OldestOverdueInvoiceId: string;
+    OldestOverdueDays: Integer;
   end;
 
 /// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
 function TryParseOrderTotal(const Text: string; out Cents: Int64): Boolean;
 /// '$' + comma thousands + '.' + 2 decimals; negatives read '-$200.00'.
 function FormatMoney(Cents: Int64): string;
+/// Sum of the cleared payments: the one place that total is computed.
+function ClearedPaymentsCents(const Customer: TCustomer): Int64;
 function BalanceOwedCents(const Customer: TCustomer): Int64;
 function PendingPaymentsCents(const Customer: TCustomer): Int64;
-function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64): TCreditCheckResult;
+function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
+  const AsOf: TIsoDate): TCreditCheckResult;
 function DecisionToString(D: TDecision): string;
 
 implementation
 
 uses
-  System.SysUtils;
+  System.SysUtils,
+  OverdueRules;
 
 function TryParseOrderTotal(const Text: string; out Cents: Int64): Boolean;
 var
@@ -130,18 +143,25 @@ begin
     Result := '-' + Result;
 end;
 
+function ClearedPaymentsCents(const Customer: TCustomer): Int64;
+var
+  Pay: TPayment;
+begin
+  Result := 0;
+  for Pay in Customer.Payments do
+    if Pay.Status = psCleared then
+      Inc(Result, Pay.AmountCents);
+end;
+
 function BalanceOwedCents(const Customer: TCustomer): Int64;
 var
   Inv: TInvoice;
-  Pay: TPayment;
 begin
   Result := 0;
   for Inv in Customer.Invoices do
     if Inv.Status = isOpen then
       Inc(Result, Inv.AmountCents);
-  for Pay in Customer.Payments do
-    if Pay.Status = psCleared then
-      Dec(Result, Pay.AmountCents);
+  Dec(Result, ClearedPaymentsCents(Customer));
 end;
 
 function PendingPaymentsCents(const Customer: TCustomer): Int64;
@@ -162,8 +182,13 @@ begin
     Result := 'hold';
 end;
 
-function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64): TCreditCheckResult;
+function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
+  const AsOf: TIsoDate): TCreditCheckResult;
+var
+  Overdue: TOverdueSummary;
+  Exceeds: Boolean;
 begin
+  Overdue := SummariseOverdue(Customer, AsOf);
   Result.CustomerId := Customer.Id;
   Result.CustomerName := Customer.Name;
   Result.CreditLimitCents := Customer.CreditLimitCents;
@@ -171,26 +196,57 @@ begin
   Result.PendingPaymentsCents := PendingPaymentsCents(Customer);
   Result.AvailableCreditCents := Result.CreditLimitCents - Result.BalanceOwedCents;
   Result.OrderTotalCents := OrderTotalCents;
-  if OrderTotalCents <= Result.AvailableCreditCents then
+  Result.OverdueCents := Overdue.OverdueCents;
+  Result.HasOldestOverdue := Overdue.HasOldest;
+  Result.OldestOverdueInvoiceId := Overdue.OldestInvoiceId;
+  Result.OldestOverdueDays := Overdue.OldestDays;
+
+  Exceeds := OrderTotalCents > Result.AvailableCreditCents;
+  if Exceeds then
+    Result.ShortfallCents := OrderTotalCents - Result.AvailableCreditCents
+  else
+    Result.ShortfallCents := 0;
+
+  SetLength(Result.HoldReasons, 0);
+  if Overdue.OverdueCents > 0 then
+  begin
+    SetLength(Result.HoldReasons, Length(Result.HoldReasons) + 1);
+    Result.HoldReasons[High(Result.HoldReasons)] := 'OVERDUE_INVOICE';
+  end;
+  if Exceeds then
+  begin
+    SetLength(Result.HoldReasons, Length(Result.HoldReasons) + 1);
+    Result.HoldReasons[High(Result.HoldReasons)] := 'EXCEEDS_AVAILABLE_CREDIT';
+  end;
+
+  if Length(Result.HoldReasons) = 0 then
   begin
     Result.Decision := dcApprove;
-    Result.ShortfallCents := 0;
     Result.ReasonCode := 'WITHIN_AVAILABLE_CREDIT';
     Result.ReasonText := 'Approved: order is within available credit of ' +
       FormatMoney(Result.AvailableCreditCents) + '.';
+    Exit;
+  end;
+
+  Result.Decision := dcHold;
+  Result.ReasonCode := Result.HoldReasons[0];
+  if Overdue.OverdueCents > 0 then
+  begin
+    Result.ReasonText := 'Held: ' + FormatMoney(Overdue.OverdueCents) +
+      ' overdue; oldest unpaid invoice ' + Overdue.OldestInvoiceId + ' is ' +
+      IntToStr(Overdue.OldestDays) + ' days past due.';
+    if Exceeds then
+      Result.ReasonText := Result.ReasonText + ' It also exceeds available credit of ' +
+        FormatMoney(Result.AvailableCreditCents) + ' by ' +
+        FormatMoney(Result.ShortfallCents) + '.';
   end
   else
-  begin
-    Result.Decision := dcHold;
-    Result.ShortfallCents := OrderTotalCents - Result.AvailableCreditCents;
-    Result.ReasonCode := 'EXCEEDS_AVAILABLE_CREDIT';
     Result.ReasonText := 'Held: order exceeds available credit of ' +
       FormatMoney(Result.AvailableCreditCents) + ' by ' +
       FormatMoney(Result.ShortfallCents) + '.';
-    if Result.PendingPaymentsCents > 0 then
-      Result.ReasonText := Result.ReasonText + ' ' +
-        FormatMoney(Result.PendingPaymentsCents) + ' in pending payments not yet counted.';
-  end;
+  if Result.PendingPaymentsCents > 0 then
+    Result.ReasonText := Result.ReasonText + ' ' +
+      FormatMoney(Result.PendingPaymentsCents) + ' in pending payments not yet counted.';
 end;
 
 end.

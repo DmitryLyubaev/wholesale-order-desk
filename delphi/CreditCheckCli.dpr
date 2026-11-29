@@ -1,9 +1,9 @@
 program CreditCheckCli;
 
 { Console entry point for the shared credit check cases.
-  Usage: CreditCheckCli.exe --data <customers.json> <customerId> <orderTotal>
+  Usage: CreditCheckCli.exe --data <customers.json> [--as-of <YYYY-MM-DD>] <customerId> <orderTotal>
   Writes one UTF-8 JSON document (no BOM) to stdout.
-  Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, 3 CUSTOMER_NOT_FOUND, 1 anything else. }
+  Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL or INVALID_AS_OF_DATE, 3 CUSTOMER_NOT_FOUND, 1 anything else. }
 
 {$APPTYPE CONSOLE}
 
@@ -12,6 +12,8 @@ uses
   System.Classes,
   Winapi.Windows,
   Winapi.ShellAPI,
+  IsoDates in 'src\IsoDates.pas',
+  OverdueRules in 'src\OverdueRules.pas',
   CreditRules in 'src\CreditRules.pas',
   CustomerData in 'src\CustomerData.pas',
   CreditCheckJson in 'src\CreditCheckJson.pas';
@@ -68,20 +70,35 @@ end;
 function Run: Integer;
 var
   Args: TArray<string>;
-  DataPath, CustomerId, TotalText: string;
+  DataPath, CustomerId, TotalText, AsOfText: string;
+  HasAsOf: Boolean;
+  AsOf: TIsoDate;
   Customers: TArray<TCustomer>;
   Customer: TCustomer;
   TotalCents: Int64;
 begin
   Args := GetArguments;
-  if (Length(Args) <> 5) or (Args[1] <> '--data') then
+  HasAsOf := False;
+  AsOfText := '';
+  if (Length(Args) = 5) and (Args[1] = '--data') then
   begin
-    WriteErr('Usage: CreditCheckCli.exe --data <customers.json> <customerId> <orderTotal>');
+    DataPath := Args[2];
+    CustomerId := Args[3];
+    TotalText := Args[4];
+  end
+  else if (Length(Args) = 7) and (Args[1] = '--data') and (Args[3] = '--as-of') then
+  begin
+    DataPath := Args[2];
+    HasAsOf := True;
+    AsOfText := Args[4];
+    CustomerId := Args[5];
+    TotalText := Args[6];
+  end
+  else
+  begin
+    WriteErr('Usage: CreditCheckCli.exe --data <customers.json> [--as-of <YYYY-MM-DD>] <customerId> <orderTotal>');
     Exit(1);
   end;
-  DataPath := Args[2];
-  CustomerId := Args[3];
-  TotalText := Args[4];
 
   try
     Customers := LoadCustomers(DataPath);
@@ -100,13 +117,25 @@ begin
     Exit(2);
   end;
 
+  if HasAsOf then
+  begin
+    if not TryParseIsoDate(AsOfText, AsOf) then
+    begin
+      WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
+        'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
+      Exit(2);
+    end;
+  end
+  else
+    AsOf := TodayUtc;
+
   if not TryFindCustomer(Customers, CustomerId, Customer) then
   begin
     WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + CustomerId + '".'));
     Exit(3);
   end;
 
-  WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents)));
+  WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
   Result := 0;
 end;
 

@@ -2,8 +2,8 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'Credit check'
-  ClientHeight = 300
-  ClientWidth = 500
+  ClientHeight = 320
+  ClientWidth = 560
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -41,6 +41,13 @@ object frmMain: TfrmMain
     Height = 15
     Caption = 'Order total'
   end
+  object lblAsOf: TLabel
+    Left = 356
+    Top = 103
+    Width = 32
+    Height = 15
+    Caption = 'As of'
+  end
   object lblInputError: TLabel
     Left = 100
     Top = 130
@@ -74,15 +81,15 @@ object frmMain: TfrmMain
   object lblReason: TLabel
     Left = 16
     Top = 235
-    Width = 468
-    Height = 50
+    Width = 528
+    Height = 70
     AutoSize = False
     WordWrap = True
   end
   object cbCustomer: TComboBox
     Left = 100
     Top = 16
-    Width = 384
+    Width = 444
     Height = 23
     Style = csDropDownList
     TabOrder = 0
@@ -102,7 +109,17 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Check'
     Default = True
-    TabOrder = 2
+    TabOrder = 3
     OnClick = btnCheckClick
+  end
+  object dtAsOf: TDateTimePicker
+    Left = 396
+    Top = 100
+    Width = 148
+    Height = 23
+    Date = 46000.000000000000000000
+    Time = 46000.000000000000000000
+    TabOrder = 2
+    OnChange = dtAsOfChange
   end
 end

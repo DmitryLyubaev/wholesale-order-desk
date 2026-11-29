@@ -80,7 +80,9 @@ select, input {
 
 .summary { margin: 8px 0 16px; color: var(--muted); font-size: 0.95rem; min-height: 2.8em; white-space: pre-line; }
 
-.row { display: flex; gap: 8px; }
+.row { display: flex; gap: 8px; align-items: flex-end; }
+.row .field { flex: 1 1 0; min-width: 0; }
+.row .field-date { flex: 0 0 9.5rem; }
 .row button {
   padding: 8px 18px;
   border: 0;

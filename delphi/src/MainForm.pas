@@ -7,6 +7,7 @@ interface
 
 uses
   System.Classes,
+  Vcl.ComCtrls,
   Vcl.Controls,
   Vcl.Forms,
   Vcl.StdCtrls,
@@ -21,6 +22,8 @@ type
     lblOrderTotal: TLabel;
     edOrderTotal: TEdit;
     btnCheck: TButton;
+    lblAsOf: TLabel;
+    dtAsOf: TDateTimePicker;
     lblInputError: TLabel;
     lblAvailable: TLabel;
     lblDecision: TLabel;
@@ -28,6 +31,7 @@ type
     procedure FormCreate(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
+    procedure dtAsOfChange(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     procedure ClearResult;
@@ -46,6 +50,7 @@ uses
   System.UITypes,
   Vcl.Dialogs,
   Vcl.Graphics,
+  IsoDates,
   CustomerData;
 
 const
@@ -81,6 +86,7 @@ begin
     cbCustomer.Items.Add(FCustomers[I].Name + ' (' + FCustomers[I].Id + ')');
   if cbCustomer.Items.Count > 0 then
     cbCustomer.ItemIndex := 0;
+  dtAsOf.Date := Date;
   ShowSummary;
   ClearResult;
 end;
@@ -116,6 +122,11 @@ begin
   ClearResult;
 end;
 
+procedure TfrmMain.dtAsOfChange(Sender: TObject);
+begin
+  ClearResult;
+end;
+
 procedure TfrmMain.btnCheckClick(Sender: TObject);
 var
   TotalCents: Int64;
@@ -129,7 +140,7 @@ begin
     lblInputError.Caption := InvalidTotalMessage;
     Exit;
   end;
-  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents);
+  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents, IsoDateFromDateTime(dtAsOf.Date));
   lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
   if R.Decision = dcApprove then
   begin

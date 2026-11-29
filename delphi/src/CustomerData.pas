@@ -23,7 +23,8 @@ implementation
 uses
   System.Classes,
   System.IOUtils,
-  System.JSON;
+  System.JSON,
+  IsoDates;
 
 procedure Fail(const Path, Reason: string);
 begin
@@ -78,11 +79,17 @@ end;
 
 function ReadInvoice(const Path, Where: string; Obj: TJSONObject): TInvoice;
 var
-  Status: string;
+  Status, DueText: string;
 begin
   Result.Id := RequireString(Path, Where, Obj, 'id');
   Result.AmountCents := RequireCents(Path, Where, Obj, 'amountCents');
+  if Result.AmountCents < 0 then
+    Fail(Path, Where + ' (' + Result.Id + ') has a negative "amountCents"');
   Status := RequireString(Path, Where, Obj, 'status');
+  DueText := RequireString(Path, Where + ' (' + Result.Id + ')', Obj, 'dueDate');
+  if not TryParseIsoDate(DueText, Result.DueDate) then
+    Fail(Path, Where + ' (' + Result.Id + ') has an invalid "dueDate" "' + DueText +
+      '" (expected YYYY-MM-DD)');
   if Status = 'open' then
     Result.Status := isOpen
   else if Status = 'cancelled' then
@@ -97,6 +104,8 @@ var
 begin
   Result.Id := RequireString(Path, Where, Obj, 'id');
   Result.AmountCents := RequireCents(Path, Where, Obj, 'amountCents');
+  if Result.AmountCents < 0 then
+    Fail(Path, Where + ' (' + Result.Id + ') has a negative "amountCents"');
   Status := RequireString(Path, Where, Obj, 'status');
   if Status = 'cleared' then
     Result.Status := psCleared

@@ -29,13 +29,98 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [Fact]
     public async Task OneCentOverIsHeld()
     {
-        var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01"}""");
+        var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-01"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
         Assert.Equal("hold", root.GetProperty("decision").GetString());
         Assert.Equal(1, root.GetProperty("shortfallCents").GetInt64());
         Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", root.GetProperty("reasonCode").GetString());
+    }
+
+    private static string ErrorCode(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.GetProperty("error").GetProperty("code").GetString()!;
+    }
+
+    [Fact]
+    public async Task OverdueAndOverLimitGivesFifteenFieldsAndBothReasons()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(new[] { "OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT" },
+            root.GetProperty("holdReasons").EnumerateArray().Select(e => e.GetString()).ToArray());
+    }
+
+    [Fact]
+    public async Task ApproveWritesExplicitNullOldestOverdueInvoice()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"10.00","asOfDate":"2026-12-20"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
+        Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ImpossibleAsOfDateIsInvalidAsOfDate()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"10.00","asOfDate":"2027-02-29"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_AS_OF_DATE", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("20261201")]
+    [InlineData("true")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    public async Task NonStringAsOfDateIsInvalidRequest(string value)
+    {
+        var resp = await Post("{\"customerId\":\"C001\",\"orderTotal\":\"10.00\",\"asOfDate\":" + value + "}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_REQUEST", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task BadOrderTotalBeatsBadAsOfDate()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"abc","asOfDate":"2027-02-29"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_ORDER_TOTAL", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task EmptyAsOfDateIsInvalidAsOfDate()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"10.00","asOfDate":""}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_AS_OF_DATE", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task OmittedAsOfDateUsesDefaultAndApproves()
+    {
+        var resp = await Post("""{"customerId":"C002","orderTotal":"100.00"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Equal("approve", doc.RootElement.GetProperty("decision").GetString());
+    }
+
+    [Fact]
+    public async Task BadAsOfDateBeatsUnknownCustomer()
+    {
+        var resp = await Post("""{"customerId":"C999","orderTotal":"10.00","asOfDate":"2027-02-29"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_AS_OF_DATE", ErrorCode(await resp.Content.ReadAsStringAsync()));
     }
 
     [Fact]
@@ -64,6 +149,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [InlineData("[]")]
     [InlineData("""{"customerId":"\ud800","orderTotal":"10.00"}""")]
     [InlineData("""{"customerId":"C001","orderTotal":"\ud800"}""")]
+    [InlineData("""{"customerId":"C001","orderTotal":"10.00","asOfDate":"\ud800"}""")]
     public async Task MalformedBodyIsInvalidRequest(string body)
     {
         var resp = await Post(body);
@@ -82,12 +168,12 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task CustomersListsSixInFileOrder()
+    public async Task CustomersListsSevenInFileOrder()
     {
         var resp = await _client.GetAsync("/api/customers");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-        Assert.Equal(6, doc.RootElement.GetArrayLength());
+        Assert.Equal(7, doc.RootElement.GetArrayLength());
         Assert.Equal(
             """{"id":"C001","name":"Harbour Foods","creditLimitCents":500000,"balanceOwedCents":250000,"pendingPaymentsCents":70000}""",
             doc.RootElement[0].GetRawText());
