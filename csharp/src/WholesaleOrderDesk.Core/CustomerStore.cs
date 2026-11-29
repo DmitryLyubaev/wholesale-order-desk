@@ -25,13 +25,16 @@ public static class CustomerStore
                 foreach (var i in Prop(c, "invoices", id).EnumerateArray())
                 {
                     var invId = Str(i, "id", "invoice");
-                    invoices.Add(new Invoice(invId, Long(i, "amountCents", "invoice"),
+                    invoices.Add(new Invoice(invId, NonNegativeCents(i, $"invoice {invId}"),
                         InvoiceStatusOf(Str(i, "status", "invoice")), DueDateOf(i, invId)));
                 }
                 var payments = new List<Payment>();
                 foreach (var p in Prop(c, "payments", id).EnumerateArray())
-                    payments.Add(new Payment(Str(p, "id", "payment"), Long(p, "amountCents", "payment"),
+                {
+                    var payId = Str(p, "id", "payment");
+                    payments.Add(new Payment(payId, NonNegativeCents(p, $"payment {payId}"),
                         PaymentStatusOf(Str(p, "status", "payment"))));
+                }
                 customers.Add(new Customer(id, Str(c, "name", id), Long(c, "creditLimitCents", id),
                     invoices, payments));
             }
@@ -76,6 +79,14 @@ public static class CustomerStore
         var v = Prop(e, name, where);
         if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n))
             throw new CustomerDataException($"'{name}' in {where} must be an integer.");
+        return n;
+    }
+
+    private static long NonNegativeCents(JsonElement e, string where)
+    {
+        var n = Long(e, "amountCents", where);
+        if (n < 0)
+            throw new CustomerDataException($"'amountCents' in {where} must not be negative.");
         return n;
     }
 

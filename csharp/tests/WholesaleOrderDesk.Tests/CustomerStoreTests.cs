@@ -61,6 +61,21 @@ public class CustomerStoreTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData("[{\"id\":\"INV-NEG\",\"amountCents\":-1,\"status\":\"open\",\"dueDate\":\"2026-01-01\"}]", "[]", "INV-NEG")]
+    [InlineData("[]", "[{\"id\":\"PAY-NEG\",\"amountCents\":-1,\"status\":\"cleared\"}]", "PAY-NEG")]
+    public void NegativeAmountThrowsNamingItem(string invoices, string payments, string id)
+    {
+        var path = WriteTemp("{\"customers\":[{\"id\":\"X\",\"name\":\"X\",\"creditLimitCents\":0," +
+            "\"invoices\":" + invoices + ",\"payments\":" + payments + "}]}");
+        try
+        {
+            var ex = Assert.Throws<CustomerDataException>(() => CustomerStore.Load(path));
+            Assert.Contains(id, ex.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void NotJsonThrows()
     {

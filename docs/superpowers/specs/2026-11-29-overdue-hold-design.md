@@ -97,7 +97,8 @@ available credit, money formatting). The following is added or changed.
    for balance owed, and it is computed in one place in each implementation, so the
    balance-owed rule and allocation can never disagree. Pending payments are not included.
 2. Take the `open` invoices. Cancelled invoices are ignored, as before. Sort them by
-   `dueDate` ascending, then by `id` ascending (ordinal string comparison).
+   `dueDate` ascending, then by `id` ascending (ordinal string comparison). Invoice ids are
+   ASCII in this release; the tie-break order for non-ASCII ids is unspecified.
 3. Walk the sorted list. Each invoice absorbs `min(remaining cleared, amount)`, and the
    remainder carries on to the next invoice.
 4. An invoice's **unpaid amount** is its amount minus what it absorbed.
@@ -148,6 +149,8 @@ text.
 ## Synthetic data (`data/customers.json`)
 
 The existing invoices gain due dates, and one customer is added. Payments are unchanged.
+
+`amountCents` must be ≥ 0 on every invoice and payment; a negative amount is a load error (ruled during the final review, 29 November 2026; credit notes are out of scope).
 
 | Invoice | Customer | Amount | Status | dueDate |
 |---|---|---|---|---|

@@ -161,6 +161,10 @@ type
     procedure MissingDueDateRaisesNamingInvoice;
     [Test]
     procedure NotJsonRaises;
+    [Test]
+    procedure NegativeInvoiceAmountRaisesNamingInvoice;
+    [Test]
+    procedure NegativePaymentAmountRaisesNamingPayment;
   end;
 
 implementation
@@ -539,6 +543,46 @@ begin
   finally
     TFile.Delete(Path);
   end;
+end;
+
+procedure TLoaderTests.NegativeInvoiceAmountRaisesNamingInvoice;
+var
+  Path, Msg: string;
+begin
+  Path := WriteTempFile('{"customers":[{"id":"X","name":"X","creditLimitCents":0,' +
+    '"invoices":[{"id":"INV-NEG","amountCents":-1,"status":"open","dueDate":"2026-01-01"}],"payments":[]}]}');
+  Msg := '';
+  try
+    try
+      LoadCustomers(Path);
+    except
+      on E: ECustomerDataError do
+        Msg := E.Message;
+    end;
+  finally
+    TFile.Delete(Path);
+  end;
+  Assert.IsTrue(Pos('INV-NEG', Msg) > 0, 'expected message naming INV-NEG, got: ' + Msg);
+end;
+
+procedure TLoaderTests.NegativePaymentAmountRaisesNamingPayment;
+var
+  Path, Msg: string;
+begin
+  Path := WriteTempFile('{"customers":[{"id":"X","name":"X","creditLimitCents":0,' +
+    '"invoices":[],"payments":[{"id":"PAY-NEG","amountCents":-1,"status":"cleared"}]}]}');
+  Msg := '';
+  try
+    try
+      LoadCustomers(Path);
+    except
+      on E: ECustomerDataError do
+        Msg := E.Message;
+    end;
+  finally
+    TFile.Delete(Path);
+  end;
+  Assert.IsTrue(Pos('PAY-NEG', Msg) > 0, 'expected message naming PAY-NEG, got: ' + Msg);
 end;
 
 initialization

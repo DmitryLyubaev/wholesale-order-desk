@@ -83,6 +83,8 @@ var
 begin
   Result.Id := RequireString(Path, Where, Obj, 'id');
   Result.AmountCents := RequireCents(Path, Where, Obj, 'amountCents');
+  if Result.AmountCents < 0 then
+    Fail(Path, Where + ' (' + Result.Id + ') has a negative "amountCents"');
   Status := RequireString(Path, Where, Obj, 'status');
   DueText := RequireString(Path, Where + ' (' + Result.Id + ')', Obj, 'dueDate');
   if not TryParseIsoDate(DueText, Result.DueDate) then
@@ -102,6 +104,8 @@ var
 begin
   Result.Id := RequireString(Path, Where, Obj, 'id');
   Result.AmountCents := RequireCents(Path, Where, Obj, 'amountCents');
+  if Result.AmountCents < 0 then
+    Fail(Path, Where + ' (' + Result.Id + ') has a negative "amountCents"');
   Status := RequireString(Path, Where, Obj, 'status');
   if Status = 'cleared' then
     Result.Status := psCleared

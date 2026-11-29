@@ -16,6 +16,18 @@ pub fn load_customers(path: &Path) -> Result<Vec<Customer>, String> {
     };
     let text = std::fs::read_to_string(path).map_err(|e| fail(&e))?;
     let file: CustomerFile = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|e| fail(&e))?;
+    for customer in &file.customers {
+        for invoice in &customer.invoices {
+            if invoice.amount_cents < 0 {
+                return Err(fail(&format!("invoice {} has a negative amountCents", invoice.id)));
+            }
+        }
+        for payment in &customer.payments {
+            if payment.amount_cents < 0 {
+                return Err(fail(&format!("payment {} has a negative amountCents", payment.id)));
+            }
+        }
+    }
     Ok(file.customers)
 }
 
@@ -97,6 +109,30 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert!(err.contains("INV-9"), "{err}");
         assert!(err.starts_with("Cannot load customer data from "), "{err}");
+    }
+
+    #[test]
+    fn negative_invoice_amount_is_an_error_naming_it() {
+        let path = write_temp(
+            "neginv.json",
+            r#"{"customers":[{"id":"C1","name":"X","creditLimitCents":1,
+            "invoices":[{"id":"INV-NEG","amountCents":-1,"status":"open","dueDate":"2026-01-01"}],"payments":[]}]}"#,
+        );
+        let err = load_customers(&path).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(err.contains("INV-NEG"), "{err}");
+    }
+
+    #[test]
+    fn negative_payment_amount_is_an_error_naming_it() {
+        let path = write_temp(
+            "negpay.json",
+            r#"{"customers":[{"id":"C1","name":"X","creditLimitCents":1,
+            "invoices":[],"payments":[{"id":"PAY-NEG","amountCents":-1,"status":"cleared"}]}]}"#,
+        );
+        let err = load_customers(&path).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(err.contains("PAY-NEG"), "{err}");
     }
 
     #[test]

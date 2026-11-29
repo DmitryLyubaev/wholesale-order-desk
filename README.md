@@ -123,7 +123,7 @@ toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0):
 - delphi: 38/38 passed
 - csharp: 38/38 passed
 - rust: 38/38 passed
-- unit tests: DUnitX 75 passed, xUnit 116 passed, cargo 34 + 16 passed (two test targets)
+- unit tests: DUnitX 77 passed, xUnit 118 passed, cargo 36 + 16 passed (two test targets)
 - `demo-pending-bug.ps1` printed `csharp: 25/38 passed` and
   `Demo passed: exactly the expected 13 cases failed`. For CC-04 it reported:
   - `balanceOwedCents: expected 250000, actual 180000`
