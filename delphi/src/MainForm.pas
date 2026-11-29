@@ -31,6 +31,7 @@ type
     procedure FormCreate(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
+    procedure dtAsOfChange(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     procedure ClearResult;
@@ -118,6 +119,11 @@ end;
 procedure TfrmMain.cbCustomerChange(Sender: TObject);
 begin
   ShowSummary;
+  ClearResult;
+end;
+
+procedure TfrmMain.dtAsOfChange(Sender: TObject);
+begin
   ClearResult;
 end;
 

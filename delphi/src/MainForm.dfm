@@ -109,7 +109,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Check'
     Default = True
-    TabOrder = 2
+    TabOrder = 3
     OnClick = btnCheckClick
   end
   object dtAsOf: TDateTimePicker
@@ -119,6 +119,7 @@ object frmMain: TfrmMain
     Height = 23
     Date = 46000.000000000000000000
     Time = 46000.000000000000000000
-    TabOrder = 3
+    TabOrder = 2
+    OnChange = dtAsOfChange
   end
 end
