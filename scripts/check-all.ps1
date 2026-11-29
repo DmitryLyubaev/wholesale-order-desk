@@ -2,7 +2,8 @@
 <#
 One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-both failure demonstrations (demo-pending-bug.ps1 on port 5199, demo-newest-first-bug.ps1 on 5198).
+the three failure demonstrations (demo-pending-bug.ps1 on port 5199, demo-newest-first-bug.ps1 on 5198,
+demo-break-off-by-one-bug.ps1 on Delphi, no port).
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
@@ -86,6 +87,9 @@ try {
     }
     Invoke-Step 'Demo 2: payments allocated newest first (Rust)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-newest-first-bug.ps1') -Port $Demo2Port
+    }
+    Invoke-Step 'Demo 3: break off by one (Delphi)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-break-off-by-one-bug.ps1')
     }
     $exitCode = 0
 }
