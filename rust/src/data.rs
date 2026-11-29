@@ -61,7 +61,7 @@ mod tests {
         let path = write_temp(
             "paid.json",
             r#"{"customers":[{"id":"C1","name":"X","creditLimitCents":1,
-            "invoices":[{"id":"I","amountCents":1,"status":"paid"}],"payments":[]}]}"#,
+            "invoices":[{"id":"I","amountCents":1,"status":"paid","dueDate":"2026-01-01"}],"payments":[]}]}"#,
         );
         let err = load_customers(&path).unwrap_err();
         std::fs::remove_file(&path).ok();
@@ -84,5 +84,30 @@ mod tests {
             err.contains("no/such/customers.json") || err.contains("no\\such"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn missing_due_date_is_an_error_naming_the_invoice() {
+        let path = write_temp(
+            "nodue.json",
+            r#"{"customers":[{"id":"C1","name":"X","creditLimitCents":1,
+            "invoices":[{"id":"INV-9","amountCents":1,"status":"open"}],"payments":[]}]}"#,
+        );
+        let err = load_customers(&path).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(err.contains("INV-9"), "{err}");
+        assert!(err.starts_with("Cannot load customer data from "), "{err}");
+    }
+
+    #[test]
+    fn invalid_due_date_is_an_error_naming_the_invoice() {
+        let path = write_temp(
+            "baddue.json",
+            r#"{"customers":[{"id":"C1","name":"X","creditLimitCents":1,
+            "invoices":[{"id":"INV-8","amountCents":1,"status":"open","dueDate":"2027-02-29"}],"payments":[]}]}"#,
+        );
+        let err = load_customers(&path).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(err.contains("INV-8"), "{err}");
     }
 }

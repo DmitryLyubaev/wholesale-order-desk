@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
+use crate::date::today_utc;
 use crate::money::parse_order_total;
 use crate::rules::{Customer, balance_owed_cents, check_credit, pending_payments_cents};
 
@@ -80,7 +81,7 @@ async fn create_credit_check(State(customers): State<Customers>, body: Bytes) ->
             &format!("No customer with id {customer_id}."),
         );
     };
-    axum::Json(check_credit(customer, cents)).into_response()
+    axum::Json(check_credit(customer, cents, &today_utc())).into_response()
 }
 
 /// Builds the API router. Static files are served from `web_dir` only when it exists.
