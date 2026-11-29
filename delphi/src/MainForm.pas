@@ -46,6 +46,7 @@ uses
   System.UITypes,
   Vcl.Dialogs,
   Vcl.Graphics,
+  IsoDates,
   CustomerData;
 
 const
@@ -129,7 +130,7 @@ begin
     lblInputError.Caption := InvalidTotalMessage;
     Exit;
   end;
-  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents);
+  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents, IsoDateFromDateTime(Date));
   lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
   if R.Decision = dcApprove then
   begin

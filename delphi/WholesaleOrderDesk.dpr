@@ -4,6 +4,8 @@ program WholesaleOrderDesk;
 
 uses
   Vcl.Forms,
+  IsoDates in 'src\IsoDates.pas',
+  OverdueRules in 'src\OverdueRules.pas',
   CreditRules in 'src\CreditRules.pas',
   CustomerData in 'src\CustomerData.pas',
   MainForm in 'src\MainForm.pas' {frmMain};
