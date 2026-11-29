@@ -2,7 +2,7 @@ using Microsoft.Extensions.FileProviders;
 using WholesaleOrderDesk.Api;
 using WholesaleOrderDesk.Core;
 
-// Options: --data <path>, --web <dir>, --urls <url> (command-line args feed the configuration).
+// Options: --data <path>, --products <path>, --web <dir>, --urls <url> (command-line args feed the configuration).
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://localhost:5101");
@@ -27,6 +27,20 @@ catch (CustomerDataException ex)
     return 1;
 }
 
+var productsPath = builder.Configuration["products"]
+    ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataPath))!, "products.json");
+
+IReadOnlyList<Product> products;
+try
+{
+    products = ProductStore.Load(productsPath);
+}
+catch (ProductDataException ex)
+{
+    Console.Error.WriteLine($"Cannot load product data from {productsPath}: {ex.Message}");
+    return 1;
+}
+
 var app = builder.Build();
 app.UseCors();
 
@@ -42,7 +56,7 @@ else
     app.Logger.LogWarning("Web directory '{WebDir}' not found; static files are not served.", webDir ?? "web");
 }
 
-CreditCheckEndpoints.Map(app, customers);
+CreditCheckEndpoints.Map(app, customers, products);
 app.Run();
 return 0;
 
