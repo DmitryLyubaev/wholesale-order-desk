@@ -97,6 +97,13 @@
       "\nPending payments " + formatMoney(c.pendingPaymentsCents) + " (not counted)";
   }
 
+  var INVALID_TOTAL_TEXT = "Enter an amount greater than zero, like 2500.00 (up to two decimals).";
+  var busy = false;
+
+  function updateCheck() {
+    els.check.disabled = busy || customers.length === 0;
+  }
+
   function loadCustomers() {
     var token = ++loadToken;
     var used = backend;
@@ -105,14 +112,19 @@
     customers = [];
     els.customer.textContent = "";
     els.summary.textContent = "";
+    updateCheck();
 
     fetch(BACKENDS[used].base + "/api/customers")
       .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
+        if (token !== loadToken) return null;
+        if (!r.ok) { showError("Request failed (HTTP " + r.status + ")"); return null; }
+        return r.json().catch(function () {
+          showError("Request failed (HTTP " + r.status + ")");
+          return null;
+        });
       })
       .then(function (list) {
-        if (token !== loadToken) return;
+        if (token !== loadToken || !Array.isArray(list)) return;
         customers = list;
         list.forEach(function (c) {
           var opt = document.createElement("option");
@@ -123,8 +135,8 @@
         if (previous) els.customer.value = previous;
         if (!els.customer.value && list.length) els.customer.value = list[0].id;
         renderSummary();
-      })
-      .catch(function () {
+        updateCheck();
+      }, function () {
         if (token !== loadToken) return;
         showError(notReachable(used));
       });
@@ -133,20 +145,28 @@
   function runCheck() {
     var token = loadToken;
     var used = backend;
+    var customerId = els.customer.value;
+    if (busy || !customerId) return;
     clearResult();
-    els.check.disabled = true;
+    busy = true;
+    updateCheck();
 
     fetch(BACKENDS[used].base + "/api/credit-checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customerId: els.customer.value, orderTotal: els.total.value })
+      body: JSON.stringify({ customerId: customerId, orderTotal: els.total.value })
     })
       .then(function (r) {
-        return r.json().then(function (body) { return { status: r.status, body: body }; });
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
       })
       .then(function (res) {
-        if (token !== loadToken) return;
-        if (res.status === 200) {
+        busy = false;
+        updateCheck();
+        if (token !== loadToken || customerId !== els.customer.value) return;
+        var err = res.body && res.body.error;
+        if (res.status === 200 && res.body && res.body.decision) {
           var d = res.body;
           els.available.textContent = formatMoney(d.availableCreditCents);
           els.decision.textContent = d.decision.toUpperCase();
@@ -155,16 +175,19 @@
           els.answered.textContent =
             "Answered by " + BACKENDS[used].label + " (" + BACKENDS[used].host + ")";
           els.result.hidden = false;
+        } else if (res.status === 400 && err && err.code === "INVALID_ORDER_TOTAL") {
+          showError(INVALID_TOTAL_TEXT);
+        } else if (err && err.message) {
+          showError(err.message);
         } else {
-          var msg = res.body && res.body.error && res.body.error.message;
-          showError(msg || "Request failed (HTTP " + res.status + ")");
+          showError("Request failed (HTTP " + res.status + ")");
         }
-      })
-      .catch(function () {
-        if (token !== loadToken) return;
+      }, function () {
+        busy = false;
+        updateCheck();
+        if (token !== loadToken || customerId !== els.customer.value) return;
         showError(notReachable(used));
-      })
-      .then(function () { els.check.disabled = false; });
+      });
   }
 
   Array.prototype.forEach.call(els.buttons, function (btn) {
