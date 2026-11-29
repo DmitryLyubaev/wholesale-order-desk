@@ -1,0 +1,31 @@
+program CreditRulesTests;
+
+{$APPTYPE CONSOLE}
+
+uses
+  System.SysUtils,
+  DUnitX.TestFramework,
+  DUnitX.Loggers.Console,
+  CreditRules in '..\src\CreditRules.pas',
+  CreditRulesTestCases in 'CreditRulesTestCases.pas';
+
+var
+  Runner: ITestRunner;
+  Results: IRunResults;
+  Logger: ITestLogger;
+begin
+  ExitCode := 1;
+  try
+    TDUnitX.CheckCommandLine;
+    Runner := TDUnitX.CreateRunner;
+    Runner.UseRTTI := True;
+    Logger := TDUnitXConsoleLogger.Create(True);
+    Runner.AddLogger(Logger);
+    Results := Runner.Execute;
+    if Results.AllPassed then
+      ExitCode := 0;
+  except
+    on E: Exception do
+      Writeln(E.ClassName, ': ', E.Message);
+  end;
+end.
