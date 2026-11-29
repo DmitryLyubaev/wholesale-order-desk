@@ -51,11 +51,12 @@ try {
     $key = { param($f) "{0} {1} {2}" -f $f.target, $f.case, $f.field }
     $expected = @((Get-Content -LiteralPath (Join-Path $repoRoot 'spec/demo-pending-bug-expected.json') -Raw | ConvertFrom-Json).failures | ForEach-Object { & $key $_ })
     $actual = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures | ForEach-Object { & $key $_ })
+    $expectedCases = @((Get-Content -LiteralPath (Join-Path $repoRoot 'spec/demo-pending-bug-expected.json') -Raw | ConvertFrom-Json).failures | ForEach-Object { $_.case } | Sort-Object -Unique)
     $missing = @($expected | Where-Object { $_ -notin $actual })
     $extra = @($actual | Where-Object { $_ -notin $expected })
 
     if ($missing.Count -eq 0 -and $extra.Count -eq 0) {
-        Write-Host 'Demo passed: exactly the expected 8 cases failed'
+        Write-Host "Demo passed: exactly the expected $(@($expectedCases).Count) cases failed"
         $exitCode = 0
     } else {
         Write-Host 'Demo FAILED: the failing set differs from spec/demo-pending-bug-expected.json'
