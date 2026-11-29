@@ -1,9 +1,11 @@
 program CreditCheckCli;
 
 { Console entry point for the shared credit check cases.
-  Usage: CreditCheckCli.exe --data <customers.json> [--as-of <YYYY-MM-DD>] <customerId> <orderTotal>
+  Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> [--as-of <YYYY-MM-DD>]
+    <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])
   Writes one UTF-8 JSON document (no BOM) to stdout.
-  Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL or INVALID_AS_OF_DATE, 3 CUSTOMER_NOT_FOUND, 1 anything else. }
+  Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
+  3 CUSTOMER_NOT_FOUND, 1 anything else. }
 
 {$APPTYPE CONSOLE}
 
@@ -15,6 +17,8 @@ uses
   IsoDates in 'src\IsoDates.pas',
   OverdueRules in 'src\OverdueRules.pas',
   CreditRules in 'src\CreditRules.pas',
+  PricingRules in 'src\PricingRules.pas',
+  ProductData in 'src\ProductData.pas',
   CustomerData in 'src\CustomerData.pas',
   CreditCheckJson in 'src\CreditCheckJson.pas';
 
@@ -67,41 +71,98 @@ begin
   end;
 end;
 
+const
+  Usage = 'Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> ' +
+    '[--as-of <YYYY-MM-DD>] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])';
+  MaxLines = 100;
+
+type
+  TCliRequest = record
+    DataPath, ProductsPath, AsOfText, CustomerId, TotalText: string;
+    HasAsOf, HasLines: Boolean;
+    Lines: TArray<TOrderLineInput>;
+  end;
+
+// Positional parse. Each --line takes the next two arguments verbatim, even '' or '-1'.
+function TryParseArguments(const Args: TArray<string>; out Req: TCliRequest): Boolean;
+var
+  I, N: Integer;
+begin
+  Result := False;
+  Req := Default(TCliRequest);
+  N := Length(Args);
+  I := 1;
+  if (N < I + 4) or (Args[I] <> '--data') or (Args[I + 2] <> '--products') then
+    Exit;
+  Req.DataPath := Args[I + 1];
+  Req.ProductsPath := Args[I + 3];
+  Inc(I, 4);
+  if (N >= I + 2) and (Args[I] = '--as-of') then
+  begin
+    Req.HasAsOf := True;
+    Req.AsOfText := Args[I + 1];
+    Inc(I, 2);
+  end;
+  if N < I + 2 then
+    Exit;
+  Req.CustomerId := Args[I];
+  Inc(I);
+  if Args[I] <> '--line' then
+  begin
+    if N <> I + 1 then
+      Exit;
+    Req.TotalText := Args[I];
+    Exit(True);
+  end;
+  Req.HasLines := True;
+  while I < N do
+  begin
+    if (Args[I] <> '--line') or (N < I + 3) or (Length(Req.Lines) >= MaxLines) then
+      Exit(False);
+    SetLength(Req.Lines, Length(Req.Lines) + 1);
+    Req.Lines[High(Req.Lines)].ProductId := Args[I + 1];
+    Req.Lines[High(Req.Lines)].QuantityText := Args[I + 2];
+    Inc(I, 3);
+  end;
+  Result := True;
+end;
+
+function PricingErrorOutput(const Priced: TPricingResult): Integer;
+begin
+  case Priced.Error of
+    peInvalidQuantity:
+      WriteUtf8(ErrorToJson('INVALID_QUANTITY', 'Line ' + IntToStr(Priced.ErrorLine) +
+        ': quantity must be a whole number from 1 to 9999, and lines for the same product ' +
+        'must add up to 9999 or less.'));
+    peUnknownProduct:
+      WriteUtf8(ErrorToJson('UNKNOWN_PRODUCT', 'Line ' + IntToStr(Priced.ErrorLine) +
+        ': no product with that id.'));
+  else
+    WriteUtf8(ErrorToJson('INVALID_ORDER_TOTAL',
+      'Order total must not be more than $999,999,999.99.'));
+  end;
+  Result := 2;
+end;
+
 function Run: Integer;
 var
-  Args: TArray<string>;
-  DataPath, CustomerId, TotalText, AsOfText: string;
-  HasAsOf: Boolean;
+  Req: TCliRequest;
   AsOf: TIsoDate;
   Customers: TArray<TCustomer>;
+  Products: TArray<TProduct>;
   Customer: TCustomer;
   TotalCents: Int64;
+  Priced: TPricingResult;
 begin
-  Args := GetArguments;
-  HasAsOf := False;
-  AsOfText := '';
-  if (Length(Args) = 5) and (Args[1] = '--data') then
+  if not TryParseArguments(GetArguments, Req) then
   begin
-    DataPath := Args[2];
-    CustomerId := Args[3];
-    TotalText := Args[4];
-  end
-  else if (Length(Args) = 7) and (Args[1] = '--data') and (Args[3] = '--as-of') then
-  begin
-    DataPath := Args[2];
-    HasAsOf := True;
-    AsOfText := Args[4];
-    CustomerId := Args[5];
-    TotalText := Args[6];
-  end
-  else
-  begin
-    WriteErr('Usage: CreditCheckCli.exe --data <customers.json> [--as-of <YYYY-MM-DD>] <customerId> <orderTotal>');
+    WriteErr(Usage);
     Exit(1);
   end;
 
   try
-    Customers := LoadCustomers(DataPath);
+    Customers := LoadCustomers(Req.DataPath);
+    Products := LoadProducts(Req.ProductsPath);
   except
     on E: Exception do
     begin
@@ -110,16 +171,23 @@ begin
     end;
   end;
 
-  if not TryParseOrderTotal(TotalText, TotalCents) then
+  TotalCents := 0;
+  if Req.HasLines then
+  begin
+    Priced := PriceOrder(Products, Req.Lines);
+    if Priced.Error <> peNone then
+      Exit(PricingErrorOutput(Priced));
+  end
+  else if not TryParseOrderTotal(Req.TotalText, TotalCents) then
   begin
     WriteUtf8(ErrorToJson('INVALID_ORDER_TOTAL',
       'Order total must be a positive amount with at most 9 digits and 2 decimals, for example 2500.01.'));
     Exit(2);
   end;
 
-  if HasAsOf then
+  if Req.HasAsOf then
   begin
-    if not TryParseIsoDate(AsOfText, AsOf) then
+    if not TryParseIsoDate(Req.AsOfText, AsOf) then
     begin
       WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
         'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
@@ -129,13 +197,16 @@ begin
   else
     AsOf := TodayUtc;
 
-  if not TryFindCustomer(Customers, CustomerId, Customer) then
+  if not TryFindCustomer(Customers, Req.CustomerId, Customer) then
   begin
-    WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + CustomerId + '".'));
+    WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + Req.CustomerId + '".'));
     Exit(3);
   end;
 
-  WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
+  if Req.HasLines then
+    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Priced, AsOf)))
+  else
+    WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
   Result := 0;
 end;
 

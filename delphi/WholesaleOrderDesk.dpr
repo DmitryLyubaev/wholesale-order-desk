@@ -8,6 +8,8 @@ uses
   OverdueRules in 'src\OverdueRules.pas',
   CreditRules in 'src\CreditRules.pas',
   CustomerData in 'src\CustomerData.pas',
+  PricingRules in 'src\PricingRules.pas',
+  ProductData in 'src\ProductData.pas',
   MainForm in 'src\MainForm.pas' {frmMain};
 
 begin

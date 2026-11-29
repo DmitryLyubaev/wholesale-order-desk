@@ -5,7 +5,8 @@ interface
 uses
   DUnitX.TestFramework,
   IsoDates,
-  CreditRules;
+  CreditRules,
+  PricingRules;
 
 type
   [TestFixture]
@@ -139,6 +140,14 @@ type
     procedure OverdueAndOverLimitGiveBothReasons;
     [Test]
     procedure DecisionStrings;
+    [Test]
+    procedure TypedTotalHasNoLines;
+    [Test]
+    procedure Cc48LinesPushOverAvailable;
+    [Test]
+    procedure TypedTotalJsonCarriesNullLines;
+    [Test]
+    procedure PricedJsonCarriesEveryLineField;
   end;
 
   [TestFixture]
@@ -146,6 +155,96 @@ type
   public
     [Test]
     procedure C006AlreadyOverLimit;
+  end;
+
+  [TestFixture]
+  TQuantityTests = class
+  public
+    [Test]
+    [TestCase('1', '1|1', '|')]
+    [TestCase('9999', '9999|9999', '|')]
+    [TestCase('010', '010|10', '|')]
+    [TestCase('0001', '0001|1', '|')]
+    procedure ValidQuantities(const Text: string; Expected: Integer);
+
+    [Test]
+    [TestCase('zero', '0', '|')]
+    [TestCase('four zeros', '0000', '|')]
+    [TestCase('negative', '-1', '|')]
+    [TestCase('plus', '+1', '|')]
+    [TestCase('decimal', '1.5', '|')]
+    [TestCase('empty', '', '|')]
+    [TestCase('leading space', ' 5', '|')]
+    [TestCase('trailing space', '5 ', '|')]
+    [TestCase('too large', '10000', '|')]
+    [TestCase('five digits', '00001', '|')]
+    [TestCase('exponent', '1e3', '|')]
+    procedure InvalidQuantities(const Text: string);
+
+    [Test]
+    procedure FullWidthDigitsAreRejected;
+    [Test]
+    procedure ArabicIndicDigitIsRejected;
+  end;
+
+  [TestFixture]
+  TPricingTests = class
+  private
+    FProducts: TArray<TProduct>;
+    function Price(const Spec: array of string): TPricingResult;
+    procedure CheckLine(const R: TPricingResult; Index: Integer; Quantity, Priced,
+      BreakMin: Integer; UnitPrice, LineTotal: Int64);
+  public
+    [Setup]
+    procedure Setup;
+    [Test]
+    procedure NineStaysAtBaseBreak;
+    [Test]
+    procedure TenReachesSecondBreak;
+    [Test]
+    procedure FiftyReachesThirdBreak;
+    [Test]
+    procedure SameProductLinesCombine;
+    [Test]
+    procedure InterleavedLinesKeepOrder;
+    [Test]
+    procedure LargestLineTotalFitsPastThirtyTwoBits;
+    [Test]
+    procedure CombinedQuantityOverLimitNamesSecondLine;
+    [Test]
+    procedure UnknownProductNamesFirstLine;
+    [Test]
+    procedure BadQuantityNamesFirstLine;
+    [Test]
+    procedure TotalExactlyAtLimitIsAllowed;
+    [Test]
+    procedure TotalOverLimitAcrossLinesIsRejected;
+    [Test]
+    procedure SingleLineOverLimitIsRejected;
+  end;
+
+  [TestFixture]
+  TProductLoaderTests = class
+  private
+    function LoadError(const Json: string): string;
+  public
+    [Test]
+    procedure LoadsFiveProductsFromSharedFile;
+    [Test]
+    [TestCase('first break not 1', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":5,"unitPriceCents":100}]}]}|PX', '|')]
+    [TestCase('not increasing', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}]}|PX', '|')]
+    [TestCase('min above 9999', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10000,"unitPriceCents":90}]}]}|PX', '|')]
+    [TestCase('price zero', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":0}]}]}|PX', '|')]
+    [TestCase('price too large', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100000000000}]}]}|PX', '|')]
+    [TestCase('price a string', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":"1200"}]}]}|PX', '|')]
+    [TestCase('duplicate id', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":1}]},{"id":"PX","name":"m","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('empty name', '{"products":[{"id":"PX","name":"","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('empty breaks', '{"products":[{"id":"PX","name":"n","breaks":[]}]}|PX', '|')]
+    [TestCase('missing breaks', '{"products":[{"id":"PX","name":"n"}]}|PX', '|')]
+    [TestCase('empty id', '{"products":[{"id":"","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|#1', '|')]
+    procedure BadCatalogueRaisesNamingProduct(const Json, Expected: string);
+    [Test]
+    procedure NotJsonRaises;
   end;
 
   [TestFixture]
@@ -173,7 +272,9 @@ uses
   System.SysUtils,
   System.IOUtils,
   OverdueRules,
-  CustomerData;
+  CustomerData,
+  ProductData,
+  CreditCheckJson;
 
 function D(Year, Month, Day: Integer): TIsoDate;
 begin
@@ -472,6 +573,314 @@ begin
   Assert.AreEqual('hold', DecisionToString(dcHold));
 end;
 
+function MakeProduct(const Id, Name: string; const Mins: array of Integer;
+  const Prices: array of Int64): TProduct;
+var
+  I: Integer;
+begin
+  Result.Id := Id;
+  Result.Name := Name;
+  SetLength(Result.Breaks, Length(Mins));
+  for I := 0 to High(Mins) do
+  begin
+    Result.Breaks[I].MinQuantity := Mins[I];
+    Result.Breaks[I].UnitPriceCents := Prices[I];
+  end;
+end;
+
+function MakeCatalogue: TArray<TProduct>;
+begin
+  SetLength(Result, 7);
+  Result[0] := MakeProduct('P001', 'Crushed tomatoes, carton of 12', [1, 10, 50], [1200, 1050, 900]);
+  Result[1] := MakeProduct('P002', 'Basmati rice, 10 kg sack', [1, 5, 25], [2850, 2700, 2000]);
+  Result[2] := MakeProduct('P003', 'Paper napkins, case of 2000', [1], [1999]);
+  Result[3] := MakeProduct('P004', 'Cool-room shelving unit', [1, 5], [250000, 230000]);
+  Result[4] := MakeProduct('P005', 'Walk-in cool room, prefabricated', [1], [500000]);
+  Result[5] := MakeProduct('X', 'Limit product', [1], [99999999999]);
+  Result[6] := MakeProduct('Y', 'One cent product', [1], [1]);
+end;
+
+function MakeInput(const ProductId, QuantityText: string): TOrderLineInput;
+begin
+  Result.ProductId := ProductId;
+  Result.QuantityText := QuantityText;
+end;
+
+function MakeC002: TCustomer;
+begin
+  Result := MakeCustomer([], []);
+  Result.Id := 'C002';
+  Result.Name := 'Ridgeway Catering';
+  Result.CreditLimitCents := 300000;
+end;
+
+procedure TQuantityTests.ValidQuantities(const Text: string; Expected: Integer);
+var
+  Q: Integer;
+begin
+  Assert.IsTrue(TryParseQuantity(Text, Q), 'expected valid: ' + Text);
+  Assert.AreEqual(Expected, Q);
+end;
+
+procedure TQuantityTests.InvalidQuantities(const Text: string);
+var
+  Q: Integer;
+begin
+  Assert.IsFalse(TryParseQuantity(Text, Q), 'expected invalid: "' + Text + '"');
+end;
+
+procedure TQuantityTests.FullWidthDigitsAreRejected;
+var
+  Q: Integer;
+begin
+  Assert.IsFalse(TryParseQuantity(#$FF11#$FF10, Q));
+end;
+
+procedure TQuantityTests.ArabicIndicDigitIsRejected;
+var
+  Q: Integer;
+begin
+  Assert.IsFalse(TryParseQuantity(#$0663, Q));
+end;
+
+procedure TPricingTests.Setup;
+begin
+  FProducts := MakeCatalogue;
+end;
+
+function TPricingTests.Price(const Spec: array of string): TPricingResult;
+var
+  Lines: TArray<TOrderLineInput>;
+  I: Integer;
+begin
+  SetLength(Lines, Length(Spec) div 2);
+  for I := 0 to High(Lines) do
+    Lines[I] := MakeInput(Spec[I * 2], Spec[I * 2 + 1]);
+  Result := PriceOrder(FProducts, Lines);
+end;
+
+procedure TPricingTests.CheckLine(const R: TPricingResult; Index: Integer; Quantity, Priced,
+  BreakMin: Integer; UnitPrice, LineTotal: Int64);
+begin
+  Assert.AreEqual(Quantity, R.Lines[Index].Quantity, 'quantity');
+  Assert.AreEqual(Priced, R.Lines[Index].PricedQuantity, 'priced quantity');
+  Assert.AreEqual(BreakMin, R.Lines[Index].BreakMinQuantity, 'break');
+  Assert.AreEqual(UnitPrice, R.Lines[Index].UnitPriceCents, 'unit price');
+  Assert.AreEqual(LineTotal, R.Lines[Index].LineTotalCents, 'line total');
+end;
+
+procedure TPricingTests.NineStaysAtBaseBreak;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P001', '9']);
+  Assert.AreEqual(Ord(peNone), Ord(R.Error));
+  Assert.AreEqual(Int64(10800), R.OrderTotalCents);
+  CheckLine(R, 0, 9, 9, 1, 1200, 10800);
+end;
+
+procedure TPricingTests.TenReachesSecondBreak;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P001', '10']);
+  Assert.AreEqual(Int64(10500), R.OrderTotalCents);
+  CheckLine(R, 0, 10, 10, 10, 1050, 10500);
+end;
+
+procedure TPricingTests.FiftyReachesThirdBreak;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P001', '50']);
+  Assert.AreEqual(Int64(45000), R.OrderTotalCents);
+  CheckLine(R, 0, 50, 50, 50, 900, 45000);
+end;
+
+procedure TPricingTests.SameProductLinesCombine;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P001', '6', 'P001', '6']);
+  Assert.AreEqual(Int64(12600), R.OrderTotalCents);
+  CheckLine(R, 0, 6, 12, 10, 1050, 6300);
+  CheckLine(R, 1, 6, 12, 10, 1050, 6300);
+end;
+
+procedure TPricingTests.InterleavedLinesKeepOrder;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P002', '3', 'P001', '2', 'P002', '2']);
+  Assert.AreEqual(Int64(15900), R.OrderTotalCents);
+  Assert.AreEqual(3, Length(R.Lines));
+  Assert.AreEqual('P002', R.Lines[0].ProductId);
+  Assert.AreEqual('P001', R.Lines[1].ProductId);
+  Assert.AreEqual('P002', R.Lines[2].ProductId);
+  CheckLine(R, 0, 3, 5, 5, 2700, 8100);
+  CheckLine(R, 1, 2, 2, 1, 1200, 2400);
+  CheckLine(R, 2, 2, 5, 5, 2700, 5400);
+end;
+
+procedure TPricingTests.LargestLineTotalFitsPastThirtyTwoBits;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P005', '9999']);
+  Assert.AreEqual(Ord(peNone), Ord(R.Error));
+  Assert.AreEqual(Int64(4999500000), R.OrderTotalCents);
+end;
+
+procedure TPricingTests.CombinedQuantityOverLimitNamesSecondLine;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P003', '9999', 'P003', '1']);
+  Assert.AreEqual(Ord(peInvalidQuantity), Ord(R.Error));
+  Assert.AreEqual(2, R.ErrorLine);
+end;
+
+procedure TPricingTests.UnknownProductNamesFirstLine;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P999', '1', 'P001', '0']);
+  Assert.AreEqual(Ord(peUnknownProduct), Ord(R.Error));
+  Assert.AreEqual(1, R.ErrorLine);
+end;
+
+procedure TPricingTests.BadQuantityNamesFirstLine;
+var
+  R: TPricingResult;
+begin
+  R := Price(['P999', 'abc']);
+  Assert.AreEqual(Ord(peInvalidQuantity), Ord(R.Error));
+  Assert.AreEqual(1, R.ErrorLine);
+end;
+
+procedure TPricingTests.TotalExactlyAtLimitIsAllowed;
+var
+  R: TPricingResult;
+begin
+  R := Price(['X', '1']);
+  Assert.AreEqual(Ord(peNone), Ord(R.Error));
+  Assert.AreEqual(Int64(99999999999), R.OrderTotalCents);
+end;
+
+procedure TPricingTests.TotalOverLimitAcrossLinesIsRejected;
+var
+  R: TPricingResult;
+begin
+  R := Price(['X', '1', 'Y', '1']);
+  Assert.AreEqual(Ord(peOrderTotalTooLarge), Ord(R.Error));
+  Assert.AreEqual(0, R.ErrorLine);
+end;
+
+procedure TPricingTests.SingleLineOverLimitIsRejected;
+var
+  R: TPricingResult;
+begin
+  R := Price(['X', '2']);
+  Assert.AreEqual(Ord(peOrderTotalTooLarge), Ord(R.Error));
+end;
+
+function TProductLoaderTests.LoadError(const Json: string): string;
+var
+  Path: string;
+begin
+  Result := '';
+  Path := TPath.GetTempFileName;
+  try
+    TFile.WriteAllText(Path, Json, TEncoding.UTF8);
+    try
+      LoadProducts(Path);
+    except
+      on E: EProductDataError do
+        Result := E.Message;
+    end;
+  finally
+    TFile.Delete(Path);
+  end;
+end;
+
+procedure TProductLoaderTests.LoadsFiveProductsFromSharedFile;
+var
+  Products: TArray<TProduct>;
+begin
+  Products := LoadProducts(ExtractFilePath(ParamStr(0)) + '..\..\data\products.json');
+  Assert.AreEqual(5, Length(Products));
+  Assert.AreEqual('P001', Products[0].Id);
+  Assert.AreEqual(3, Length(Products[0].Breaks));
+  Assert.AreEqual(Int64(1050), Products[0].Breaks[1].UnitPriceCents);
+end;
+
+procedure TProductLoaderTests.BadCatalogueRaisesNamingProduct(const Json, Expected: string);
+var
+  Msg: string;
+begin
+  Msg := LoadError(Json);
+  Assert.IsTrue(Msg <> '', 'expected a load error');
+  Assert.IsTrue(Pos(Expected, Msg) > 0, 'expected message naming ' + Expected + ', got: ' + Msg);
+end;
+
+procedure TProductLoaderTests.NotJsonRaises;
+begin
+  Assert.IsTrue(LoadError('not json') <> '');
+end;
+
+procedure TCheckTests.TypedTotalHasNoLines;
+var
+  R: TCreditCheckResult;
+begin
+  R := CheckCredit(MakeC001, 250000, D(2026, 12, 1));
+  Assert.IsFalse(R.HasLines);
+  Assert.AreEqual(0, Length(R.Lines));
+end;
+
+function Cc48Result: TCreditCheckResult;
+var
+  Priced: TPricingResult;
+begin
+  Priced := PriceOrder(MakeCatalogue, [MakeInput('P004', '1'), MakeInput('P002', '25'),
+    MakeInput('P003', '1')]);
+  Result := CheckPricedOrder(MakeC002, Priced, D(2026, 12, 1));
+end;
+
+procedure TCheckTests.Cc48LinesPushOverAvailable;
+var
+  R: TCreditCheckResult;
+begin
+  R := Cc48Result;
+  Assert.AreEqual(Ord(dcHold), Ord(R.Decision));
+  Assert.AreEqual(Int64(301999), R.OrderTotalCents);
+  Assert.AreEqual(Int64(1999), R.ShortfallCents);
+  Assert.AreEqual('EXCEEDS_AVAILABLE_CREDIT', R.ReasonCode);
+  Assert.AreEqual('Held: order exceeds available credit of $3,000.00 by $19.99.', R.ReasonText);
+  Assert.IsTrue(R.HasLines);
+  Assert.AreEqual(3, Length(R.Lines));
+end;
+
+procedure TCheckTests.TypedTotalJsonCarriesNullLines;
+var
+  Json: string;
+begin
+  Json := ResultToJson(CheckCredit(MakeC001, 250000, D(2026, 12, 1)));
+  Assert.IsTrue(Pos('"lines":null', Json) > 0, Json);
+end;
+
+procedure TCheckTests.PricedJsonCarriesEveryLineField;
+var
+  Priced: TPricingResult;
+  Json: string;
+begin
+  Priced := PriceOrder(MakeCatalogue, [MakeInput('P001', '6'), MakeInput('P001', '6')]);
+  Json := ResultToJson(CheckPricedOrder(MakeC002, Priced, D(2026, 12, 1)));
+  Assert.IsTrue(Pos('"lines":[{"productId":"P001","productName":"Crushed tomatoes, carton of 12",' +
+    '"quantity":6,"pricedQuantity":12,"unitPriceCents":1050,"breakMinQuantity":10,' +
+    '"lineTotalCents":6300},{"productId":"P001"', Json) > 0, Json);
+  Assert.IsTrue(Pos('"orderTotalCents":12600', Json) > 0, Json);
+end;
+
 function TLoaderTests.WriteTempFile(const Text: string): string;
 begin
   Result := TPath.GetTempFileName;
@@ -594,5 +1003,8 @@ initialization
   TDUnitX.RegisterTestFixture(TCheckTests);
   TDUnitX.RegisterTestFixture(TOverLimitTests);
   TDUnitX.RegisterTestFixture(TLoaderTests);
+  TDUnitX.RegisterTestFixture(TQuantityTests);
+  TDUnitX.RegisterTestFixture(TPricingTests);
+  TDUnitX.RegisterTestFixture(TProductLoaderTests);
 
 end.

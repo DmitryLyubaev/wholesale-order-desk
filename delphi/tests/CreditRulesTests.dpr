@@ -10,6 +10,9 @@ uses
   OverdueRules in '..\src\OverdueRules.pas',
   CreditRules in '..\src\CreditRules.pas',
   CustomerData in '..\src\CustomerData.pas',
+  PricingRules in '..\src\PricingRules.pas',
+  ProductData in '..\src\ProductData.pas',
+  CreditCheckJson in '..\src\CreditCheckJson.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas';
 
 var
