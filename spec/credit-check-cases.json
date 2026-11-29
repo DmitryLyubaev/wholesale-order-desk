@@ -1,0 +1,412 @@
+{
+  "cases": [
+    {
+      "id": "CC-01",
+      "title": "within limit",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "1000.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 100000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $2,500.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-02",
+      "title": "exactly at limit",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "2500.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 250000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $2,500.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-03",
+      "title": "one cent over",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "2500.01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 250001,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $2,500.00 by $0.01. $700.00 in pending payments not yet counted.",
+          "shortfallCents": 1
+        }
+      }
+    },
+    {
+      "id": "CC-04",
+      "title": "pending-payment trap",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "3000.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 300000,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $2,500.00 by $500.00. $700.00 in pending payments not yet counted.",
+          "shortfallCents": 50000
+        }
+      }
+    },
+    {
+      "id": "CC-05",
+      "title": "cancelled-invoice trap",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "2000.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 200000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $2,500.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-06",
+      "title": "whole dollars",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "2500"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 250000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $2,500.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-07",
+      "title": "one decimal",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "2500.5"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C001",
+          "customerName": "Harbour Foods",
+          "creditLimitCents": 500000,
+          "balanceOwedCents": 250000,
+          "pendingPaymentsCents": 70000,
+          "availableCreditCents": 250000,
+          "orderTotalCents": 250050,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $2,500.00 by $0.50. $700.00 in pending payments not yet counted.",
+          "shortfallCents": 50
+        }
+      }
+    },
+    {
+      "id": "CC-08",
+      "title": "no invoices, at limit",
+      "request": {
+        "customerId": "C002",
+        "orderTotal": "3000.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 300000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-09",
+      "title": "no invoices, one cent over",
+      "request": {
+        "customerId": "C002",
+        "orderTotal": "3000.01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 300001,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $3,000.00 by $0.01.",
+          "shortfallCents": 1
+        }
+      }
+    },
+    {
+      "id": "CC-10",
+      "title": "zero limit",
+      "request": {
+        "customerId": "C003",
+        "orderTotal": "0.01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C003",
+          "customerName": "Copper Kettle Café",
+          "creditLimitCents": 0,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 0,
+          "orderTotalCents": 1,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $0.00 by $0.01.",
+          "shortfallCents": 1
+        }
+      }
+    },
+    {
+      "id": "CC-11",
+      "title": "customer in credit",
+      "request": {
+        "customerId": "C004",
+        "orderTotal": "2300.00"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C004",
+          "customerName": "Northgate Grocers",
+          "creditLimitCents": 200000,
+          "balanceOwedCents": -30000,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 230000,
+          "orderTotalCents": 230000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $2,300.00.",
+          "shortfallCents": 0
+        }
+      }
+    },
+    {
+      "id": "CC-12",
+      "title": "owed equals limit",
+      "request": {
+        "customerId": "C005",
+        "orderTotal": "0.01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C005",
+          "customerName": "Lakeside Deli",
+          "creditLimitCents": 100000,
+          "balanceOwedCents": 100000,
+          "pendingPaymentsCents": 25000,
+          "availableCreditCents": 0,
+          "orderTotalCents": 1,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $0.00 by $0.01. $250.00 in pending payments not yet counted.",
+          "shortfallCents": 1
+        }
+      }
+    },
+    {
+      "id": "CC-13",
+      "title": "already over limit",
+      "request": {
+        "customerId": "C006",
+        "orderTotal": "0.01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C006",
+          "customerName": "Eastside Wholesale",
+          "creditLimitCents": 100000,
+          "balanceOwedCents": 120000,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": -20000,
+          "orderTotalCents": 1,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of -$200.00 by $200.01.",
+          "shortfallCents": 20001
+        }
+      }
+    },
+    {
+      "id": "CC-14",
+      "title": "zero",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "0.00"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-15",
+      "title": "negative",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "-5.00"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-16",
+      "title": "three decimals",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "10.001"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-17",
+      "title": "thousands separator",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "1,000.00"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-18",
+      "title": "empty",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": ""
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-19",
+      "title": "too large",
+      "request": {
+        "customerId": "C001",
+        "orderTotal": "1000000000.00"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    },
+    {
+      "id": "CC-20",
+      "title": "unknown customer",
+      "request": {
+        "customerId": "C999",
+        "orderTotal": "10.00"
+      },
+      "expect": {
+        "status": 404,
+        "errorCode": "CUSTOMER_NOT_FOUND"
+      }
+    },
+    {
+      "id": "CC-21",
+      "title": "both wrong",
+      "request": {
+        "customerId": "C999",
+        "orderTotal": "abc"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_ORDER_TOTAL"
+      }
+    }
+  ]
+}

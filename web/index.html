@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Credit check</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="card">
+    <header class="top">
+      <h1>Credit check</h1>
+      <div class="switch" role="group" aria-label="Backend">
+        <button type="button" id="btn-csharp" data-backend="csharp">C#</button>
+        <button type="button" id="btn-rust" data-backend="rust">Rust</button>
+      </div>
+    </header>
+
+    <form id="form" novalidate>
+      <label for="customer">Customer</label>
+      <select id="customer"></select>
+
+      <p id="summary" class="summary"></p>
+
+      <label for="total">Order total</label>
+      <div class="row">
+        <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
+        <button type="submit" id="check">Check</button>
+      </div>
+      <p id="error" class="error" role="alert" hidden></p>
+    </form>
+
+    <section id="result" class="result" aria-live="polite" hidden>
+      <p class="available">Available credit <strong id="available"></strong></p>
+      <p id="decision" class="decision"></p>
+      <p id="reason" class="reason"></p>
+      <p id="answered" class="answered"></p>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

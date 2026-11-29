@@ -1,0 +1,196 @@
+unit CreditRules;
+
+{ Pure credit rules: no UI, no file access, no floating point, no locale. }
+
+interface
+
+type
+  TInvoiceStatus = (isOpen, isCancelled);
+  TPaymentStatus = (psCleared, psPending);
+
+  TInvoice = record
+    Id: string;
+    AmountCents: Int64;
+    Status: TInvoiceStatus;
+  end;
+
+  TPayment = record
+    Id: string;
+    AmountCents: Int64;
+    Status: TPaymentStatus;
+  end;
+
+  TCustomer = record
+    Id, Name: string;
+    CreditLimitCents: Int64;
+    Invoices: TArray<TInvoice>;
+    Payments: TArray<TPayment>;
+  end;
+
+  TDecision = (dcApprove, dcHold);
+
+  TCreditCheckResult = record
+    CustomerId, CustomerName: string;
+    CreditLimitCents, BalanceOwedCents, PendingPaymentsCents,
+    AvailableCreditCents, OrderTotalCents, ShortfallCents: Int64;
+    Decision: TDecision;
+    ReasonCode, ReasonText: string;
+  end;
+
+/// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
+function TryParseOrderTotal(const Text: string; out Cents: Int64): Boolean;
+/// '$' + comma thousands + '.' + 2 decimals; negatives read '-$200.00'.
+function FormatMoney(Cents: Int64): string;
+function BalanceOwedCents(const Customer: TCustomer): Int64;
+function PendingPaymentsCents(const Customer: TCustomer): Int64;
+function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64): TCreditCheckResult;
+function DecisionToString(D: TDecision): string;
+
+implementation
+
+uses
+  System.SysUtils;
+
+function TryParseOrderTotal(const Text: string; out Cents: Int64): Boolean;
+var
+  I, WholeDigits, FracDigits: Integer;
+  Whole, Frac: Int64;
+  SeenPoint: Boolean;
+  C: Char;
+begin
+  Result := False;
+  Cents := 0;
+  Whole := 0;
+  Frac := 0;
+  WholeDigits := 0;
+  FracDigits := 0;
+  SeenPoint := False;
+  for I := 1 to Length(Text) do
+  begin
+    C := Text[I];
+    if (C >= '0') and (C <= '9') then
+    begin
+      if SeenPoint then
+      begin
+        Inc(FracDigits);
+        if FracDigits > 2 then
+          Exit;
+        Frac := Frac * 10 + (Ord(C) - Ord('0'));
+      end
+      else
+      begin
+        Inc(WholeDigits);
+        if WholeDigits > 9 then
+          Exit;
+        Whole := Whole * 10 + (Ord(C) - Ord('0'));
+      end;
+    end
+    else if (C = '.') and not SeenPoint then
+      SeenPoint := True
+    else
+      Exit;
+  end;
+  if WholeDigits = 0 then
+    Exit;
+  if SeenPoint and (FracDigits = 0) then
+    Exit;
+  if FracDigits = 1 then
+    Frac := Frac * 10;
+  Whole := Whole * 100 + Frac;
+  if Whole <= 0 then
+    Exit;
+  Cents := Whole;
+  Result := True;
+end;
+
+function FormatMoney(Cents: Int64): string;
+var
+  Magnitude: UInt64;
+  Digits, Whole: string;
+  I, Count: Integer;
+begin
+  if Cents < 0 then
+    Magnitude := UInt64(-(Cents + 1)) + 1
+  else
+    Magnitude := UInt64(Cents);
+  Digits := UIntToStr(Magnitude);
+  while Length(Digits) < 3 do
+    Digits := '0' + Digits;
+  Whole := '';
+  Count := 0;
+  for I := Length(Digits) - 2 downto 1 do
+  begin
+    if (Count > 0) and (Count mod 3 = 0) then
+      Whole := ',' + Whole;
+    Whole := Digits[I] + Whole;
+    Inc(Count);
+  end;
+  Result := '$' + Whole + '.' + Copy(Digits, Length(Digits) - 1, 2);
+  if Cents < 0 then
+    Result := '-' + Result;
+end;
+
+function BalanceOwedCents(const Customer: TCustomer): Int64;
+var
+  Inv: TInvoice;
+  Pay: TPayment;
+begin
+  Result := 0;
+  for Inv in Customer.Invoices do
+    if Inv.Status = isOpen then
+      Inc(Result, Inv.AmountCents);
+  for Pay in Customer.Payments do
+    if Pay.Status = psCleared then
+      Dec(Result, Pay.AmountCents);
+end;
+
+function PendingPaymentsCents(const Customer: TCustomer): Int64;
+var
+  Pay: TPayment;
+begin
+  Result := 0;
+  for Pay in Customer.Payments do
+    if Pay.Status = psPending then
+      Inc(Result, Pay.AmountCents);
+end;
+
+function DecisionToString(D: TDecision): string;
+begin
+  if D = dcApprove then
+    Result := 'approve'
+  else
+    Result := 'hold';
+end;
+
+function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64): TCreditCheckResult;
+begin
+  Result.CustomerId := Customer.Id;
+  Result.CustomerName := Customer.Name;
+  Result.CreditLimitCents := Customer.CreditLimitCents;
+  Result.BalanceOwedCents := BalanceOwedCents(Customer);
+  Result.PendingPaymentsCents := PendingPaymentsCents(Customer);
+  Result.AvailableCreditCents := Result.CreditLimitCents - Result.BalanceOwedCents;
+  Result.OrderTotalCents := OrderTotalCents;
+  if OrderTotalCents <= Result.AvailableCreditCents then
+  begin
+    Result.Decision := dcApprove;
+    Result.ShortfallCents := 0;
+    Result.ReasonCode := 'WITHIN_AVAILABLE_CREDIT';
+    Result.ReasonText := 'Approved: order is within available credit of ' +
+      FormatMoney(Result.AvailableCreditCents) + '.';
+  end
+  else
+  begin
+    Result.Decision := dcHold;
+    Result.ShortfallCents := OrderTotalCents - Result.AvailableCreditCents;
+    Result.ReasonCode := 'EXCEEDS_AVAILABLE_CREDIT';
+    Result.ReasonText := 'Held: order exceeds available credit of ' +
+      FormatMoney(Result.AvailableCreditCents) + ' by ' +
+      FormatMoney(Result.ShortfallCents) + '.';
+    if Result.PendingPaymentsCents > 0 then
+      Result.ReasonText := Result.ReasonText + ' ' +
+        FormatMoney(Result.PendingPaymentsCents) + ' in pending payments not yet counted.';
+  end;
+end;
+
+end.

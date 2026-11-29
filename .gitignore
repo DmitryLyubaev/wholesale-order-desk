@@ -1,0 +1,10 @@
+delphi/bin/
+delphi/dcu/
+*.dproj.local
+*.identcache
+csharp/**/bin/
+csharp/**/obj/
+rust/target/
+*.user
+.vs/
+.env
