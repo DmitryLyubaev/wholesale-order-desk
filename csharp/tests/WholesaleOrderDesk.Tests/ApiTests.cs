@@ -80,6 +80,9 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [Theory]
     [InlineData("null")]
     [InlineData("20261201")]
+    [InlineData("true")]
+    [InlineData("[]")]
+    [InlineData("{}")]
     public async Task NonStringAsOfDateIsInvalidRequest(string value)
     {
         var resp = await Post("{\"customerId\":\"C001\",\"orderTotal\":\"10.00\",\"asOfDate\":" + value + "}");
@@ -91,7 +94,25 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     public async Task BadOrderTotalBeatsBadAsOfDate()
     {
         var resp = await Post("""{"customerId":"C001","orderTotal":"abc","asOfDate":"2027-02-29"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
         Assert.Equal("INVALID_ORDER_TOTAL", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task EmptyAsOfDateIsInvalidAsOfDate()
+    {
+        var resp = await Post("""{"customerId":"C001","orderTotal":"10.00","asOfDate":""}""");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal("INVALID_AS_OF_DATE", ErrorCode(await resp.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task OmittedAsOfDateUsesDefaultAndApproves()
+    {
+        var resp = await Post("""{"customerId":"C002","orderTotal":"100.00"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Equal("approve", doc.RootElement.GetProperty("decision").GetString());
     }
 
     [Fact]
