@@ -128,7 +128,7 @@ public class CreditRulesTests
     }
 
     [Fact]
-    public void ResultSerializesFifteenCamelCaseKeysWithExplicitNulls()
+    public void ResultSerializesSixteenCamelCaseKeysWithExplicitNulls()
     {
         var r = CreditRules.Check(C001(), 250000, Dec1);
         using var doc = JsonDocument.Parse(
@@ -139,11 +139,39 @@ public class CreditRulesTests
         [
             "availableCreditCents", "balanceOwedCents", "creditLimitCents", "customerId", "customerName",
             "decision", "holdReasons", "oldestOverdueDays", "oldestOverdueInvoiceId", "orderTotalCents",
-            "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents",
+            "lines", "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal).ToArray(), keys);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("lines").ValueKind);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
+    }
+
+    [Fact]
+    public void TypedTotalCheckHasNoLines() =>
+        Assert.Null(CreditRules.Check(C001(), 250000, Dec1).Lines);
+
+    [Fact]
+    public void Cc48LinesPushOverAvailable()
+    {
+        var c002 = new Customer("C002", "Ridgeway Catering", 300000, [], []);
+        IReadOnlyList<Product> catalogue =
+        [
+            new("P002", "Basmati rice, 10 kg sack",
+                [new PriceBreak(1, 2850), new PriceBreak(5, 2700), new PriceBreak(25, 2000)]),
+            new("P003", "Paper napkins, case of 2000", [new PriceBreak(1, 1999)]),
+            new("P004", "Cool-room shelving unit", [new PriceBreak(1, 250000), new PriceBreak(5, 230000)]),
+        ];
+        var priced = PricingRules.Price(catalogue,
+            [new("P004", "1"), new("P002", "25"), new("P003", "1")]);
+        var r = CreditRules.CheckPricedOrder(c002, priced, Dec1);
+        Assert.Equal(301999, r.OrderTotalCents);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", r.ReasonCode);
+        Assert.Equal(1999, r.ShortfallCents);
+        Assert.Equal("Held: order exceeds available credit of $3,000.00 by $19.99.", r.ReasonText);
+        Assert.NotNull(r.Lines);
+        Assert.Equal([250000L, 50000L, 1999L], r.Lines.Select(l => l.LineTotalCents).ToArray());
     }
 }

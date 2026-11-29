@@ -45,13 +45,13 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task OverdueAndOverLimitGivesFifteenFieldsAndBothReasons()
+    public async Task OverdueAndOverLimitGivesSixteenFieldsAndBothReasons()
     {
         var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(16, root.EnumerateObject().Count());
         Assert.Equal(new[] { "OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT" },
             root.GetProperty("holdReasons").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
@@ -63,7 +63,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(15, root.EnumerateObject().Count());
+        Assert.Equal(16, root.EnumerateObject().Count());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
