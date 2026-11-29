@@ -4,6 +4,11 @@
       "date": "2026-11-29",
       "release": 2,
       "summary": "CC-01..CC-21 gain asOfDate 2026-12-01 and the four release 2 fields; decisions, amounts and reasonText unchanged. CC-22..CC-38 added."
+    },
+    {
+      "date": "2026-11-30",
+      "release": 3,
+      "summary": "CC-01..CC-38 gain \"lines\": null; decisions, amounts and reasonText unchanged. CC-39..CC-66 added."
     }
   ],
   "cases": [
@@ -32,7 +37,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -61,7 +67,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -92,7 +99,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -123,7 +131,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -152,7 +161,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -181,7 +191,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -212,7 +223,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -241,7 +253,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -272,7 +285,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -303,7 +317,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -332,7 +347,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -363,7 +379,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -394,7 +411,8 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -527,7 +545,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -556,7 +575,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -587,7 +607,8 @@
           ],
           "overdueCents": 250000,
           "oldestOverdueInvoiceId": "INV-1001",
-          "oldestOverdueDays": 31
+          "oldestOverdueDays": 31,
+          "lines": null
         }
       }
     },
@@ -619,7 +640,8 @@
           ],
           "overdueCents": 250000,
           "oldestOverdueInvoiceId": "INV-1001",
-          "oldestOverdueDays": 31
+          "oldestOverdueDays": 31,
+          "lines": null
         }
       }
     },
@@ -651,7 +673,8 @@
           ],
           "overdueCents": 120000,
           "oldestOverdueInvoiceId": "INV-6001",
-          "oldestOverdueDays": 64
+          "oldestOverdueDays": 64,
+          "lines": null
         }
       }
     },
@@ -682,7 +705,8 @@
           ],
           "overdueCents": 1,
           "oldestOverdueInvoiceId": "INV-7001",
-          "oldestOverdueDays": 61
+          "oldestOverdueDays": 61,
+          "lines": null
         }
       }
     },
@@ -710,7 +734,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -739,7 +764,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -859,7 +885,8 @@
           "holdReasons": [],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
       }
     },
@@ -890,8 +917,959 @@
           ],
           "overdueCents": 0,
           "oldestOverdueInvoiceId": null,
-          "oldestOverdueDays": null
+          "oldestOverdueDays": null,
+          "lines": null
         }
+      }
+    },
+    {
+      "id": "CC-39",
+      "title": "one unit",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 1200,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 1200,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 1200
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-40",
+      "title": "one below a break",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "9"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 10800,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 9,
+              "pricedQuantity": 9,
+              "unitPriceCents": 1200,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 10800
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-41",
+      "title": "at a break",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "10"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 10500,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 10,
+              "pricedQuantity": 10,
+              "unitPriceCents": 1050,
+              "breakMinQuantity": 10,
+              "lineTotalCents": 10500
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-42",
+      "title": "one below top break",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "49"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 51450,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 49,
+              "pricedQuantity": 49,
+              "unitPriceCents": 1050,
+              "breakMinQuantity": 10,
+              "lineTotalCents": 51450
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-43",
+      "title": "at top break",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "50"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 45000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 50,
+              "pricedQuantity": 50,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 45000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-44",
+      "title": "single-break product, top quantity",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P003",
+            "quantity": "9999"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 19988001,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $3,000.00 by $196,880.01.",
+          "shortfallCents": 19688001,
+          "holdReasons": [
+            "EXCEEDS_AVAILABLE_CREDIT"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P003",
+              "productName": "Paper napkins, case of 2000",
+              "quantity": 9999,
+              "pricedQuantity": 9999,
+              "unitPriceCents": 1999,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 19988001
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-45",
+      "title": "past 32-bit",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P005",
+            "quantity": "9999"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 4999500000,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $3,000.00 by $49,992,000.00.",
+          "shortfallCents": 4999200000,
+          "holdReasons": [
+            "EXCEEDS_AVAILABLE_CREDIT"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P005",
+              "productName": "Walk-in cool room, prefabricated",
+              "quantity": 9999,
+              "pricedQuantity": 9999,
+              "unitPriceCents": 500000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 4999500000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-46",
+      "title": "two lines combine to a break",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "6"
+          },
+          {
+            "productId": "P001",
+            "quantity": "6"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 12600,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 6,
+              "pricedQuantity": 12,
+              "unitPriceCents": 1050,
+              "breakMinQuantity": 10,
+              "lineTotalCents": 6300
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 6,
+              "pricedQuantity": 12,
+              "unitPriceCents": 1050,
+              "breakMinQuantity": 10,
+              "lineTotalCents": 6300
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-47",
+      "title": "combine across interleaved lines",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P002",
+            "quantity": "3"
+          },
+          {
+            "productId": "P001",
+            "quantity": "2"
+          },
+          {
+            "productId": "P002",
+            "quantity": "2"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 15900,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P002",
+              "productName": "Basmati rice, 10 kg sack",
+              "quantity": 3,
+              "pricedQuantity": 5,
+              "unitPriceCents": 2700,
+              "breakMinQuantity": 5,
+              "lineTotalCents": 8100
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 2,
+              "pricedQuantity": 2,
+              "unitPriceCents": 1200,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 2400
+            },
+            {
+              "productId": "P002",
+              "productName": "Basmati rice, 10 kg sack",
+              "quantity": 2,
+              "pricedQuantity": 5,
+              "unitPriceCents": 2700,
+              "breakMinQuantity": 5,
+              "lineTotalCents": 5400
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-48",
+      "title": "lines push over available",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P004",
+            "quantity": "1"
+          },
+          {
+            "productId": "P002",
+            "quantity": "25"
+          },
+          {
+            "productId": "P003",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 301999,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $3,000.00 by $19.99.",
+          "shortfallCents": 1999,
+          "holdReasons": [
+            "EXCEEDS_AVAILABLE_CREDIT"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P004",
+              "productName": "Cool-room shelving unit",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 250000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 250000
+            },
+            {
+              "productId": "P002",
+              "productName": "Basmati rice, 10 kg sack",
+              "quantity": 25,
+              "pricedQuantity": 25,
+              "unitPriceCents": 2000,
+              "breakMinQuantity": 25,
+              "lineTotalCents": 50000
+            },
+            {
+              "productId": "P003",
+              "productName": "Paper napkins, case of 2000",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 1999,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 1999
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-49",
+      "title": "lines exactly at available",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P004",
+            "quantity": "1"
+          },
+          {
+            "productId": "P002",
+            "quantity": "25"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 300000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P004",
+              "productName": "Cool-room shelving unit",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 250000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 250000
+            },
+            {
+              "productId": "P002",
+              "productName": "Basmati rice, 10 kg sack",
+              "quantity": 25,
+              "pricedQuantity": 25,
+              "unitPriceCents": 2000,
+              "breakMinQuantity": 25,
+              "lineTotalCents": 50000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-50",
+      "title": "lines with both hold reasons",
+      "request": {
+        "customerId": "C006",
+        "lines": [
+          {
+            "productId": "P003",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2027-01-15"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C006",
+          "customerName": "Eastside Wholesale",
+          "creditLimitCents": 100000,
+          "balanceOwedCents": 120000,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": -20000,
+          "orderTotalCents": 1999,
+          "decision": "hold",
+          "reasonCode": "OVERDUE_INVOICE",
+          "reasonText": "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $219.99.",
+          "shortfallCents": 21999,
+          "holdReasons": [
+            "OVERDUE_INVOICE",
+            "EXCEEDS_AVAILABLE_CREDIT"
+          ],
+          "overdueCents": 120000,
+          "oldestOverdueInvoiceId": "INV-6001",
+          "oldestOverdueDays": 64,
+          "lines": [
+            {
+              "productId": "P003",
+              "productName": "Paper napkins, case of 2000",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 1999,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 1999
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-51",
+      "title": "leading zeros",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "010"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 10500,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 10,
+              "pricedQuantity": 10,
+              "unitPriceCents": 1050,
+              "breakMinQuantity": 10,
+              "lineTotalCents": 10500
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-52",
+      "title": "zero",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "0"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-53",
+      "title": "negative",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "-1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-54",
+      "title": "decimal",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "1.5"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-55",
+      "title": "empty",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": ""
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-56",
+      "title": "too large",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "10000"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-57",
+      "title": "combined too large",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P003",
+            "quantity": "9999"
+          },
+          {
+            "productId": "P003",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-58",
+      "title": "unknown product",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P999",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "UNKNOWN_PRODUCT"
+      }
+    },
+    {
+      "id": "CC-59",
+      "title": "product id is case-sensitive",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "p001",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "UNKNOWN_PRODUCT"
+      }
+    },
+    {
+      "id": "CC-60",
+      "title": "quantity checked before product",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P999",
+            "quantity": "abc"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-61",
+      "title": "first bad line wins",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P999",
+            "quantity": "1"
+          },
+          {
+            "productId": "P001",
+            "quantity": "0"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "UNKNOWN_PRODUCT"
+      }
+    },
+    {
+      "id": "CC-62",
+      "title": "lines checked before date",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "0"
+          }
+        ],
+        "asOfDate": "2026-02-30"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-63",
+      "title": "lines checked before customer",
+      "request": {
+        "customerId": "C999",
+        "lines": [
+          {
+            "productId": "P999",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "UNKNOWN_PRODUCT"
+      }
+    },
+    {
+      "id": "CC-64",
+      "title": "unknown customer, good lines",
+      "request": {
+        "customerId": "C999",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 404,
+        "errorCode": "CUSTOMER_NOT_FOUND"
+      }
+    },
+    {
+      "id": "CC-65",
+      "title": "leading space",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": " 5"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-66",
+      "title": "full-width digits",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "１０"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 400,
+        "errorCode": "INVALID_QUANTITY"
       }
     }
   ]

@@ -1,20 +1,42 @@
 # Stand-in for CreditCheckCli.exe, used only to self-test check.ps1.
-# Same arguments as the real CLI: --data <path> [--as-of <date>] <customerId> <orderTotal>
+# Same arguments as the real CLI:
+#   --data <path> --products <path> [--as-of <date>] <customerId> <orderTotal>
+#   --data <path> --products <path> [--as-of <date>] <customerId> --line <productId> <quantity> [--line ...]
 # Positional $args on purpose: a param block would treat --data as an abbreviated parameter name.
 # An omitted --as-of ($null) is not the same as an empty one ('').
 $AsOf = $null
+$Products = $null
+$FakeLines = @()
 $positional = @()
-for ($i = 2; $i -lt $args.Count; $i++) {
-    if ([string]$args[$i] -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] } else { $positional += [string]$args[$i] }
+for ($i = 0; $i -lt $args.Count; $i++) {
+    $a = [string]$args[$i]
+    if ($a -ceq '--data') { $i++ }
+    elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
+    elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
+    elseif ($a -ceq '--line') { $FakeLines += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
+    else { $positional += $a }
 }
+if (-not $Products) { [Console]::Error.WriteLine('fake-cli: --products is required'); exit 1 }
 $CustomerId = $positional[0]
 $OrderTotal = $positional[1]
 $ErrorActionPreference = 'Stop'
 $casesPath = if ($env:FAKE_CASES_PATH) { $env:FAKE_CASES_PATH } else { Join-Path $PSScriptRoot '../../spec/credit-check-cases.json' }
 $cases = (Get-Content -LiteralPath $casesPath -Raw -Encoding UTF8 | ConvertFrom-Json).cases
+# A case matches on customerId, then the order total or the exact ordered lines, then asOfDate.
+function Test-LinesMatch($caseLines) {
+    if ($null -eq $caseLines) { return $FakeLines.Count -eq 0 }
+    $caseLines = @($caseLines)
+    if ($caseLines.Count -ne $FakeLines.Count) { return $false }
+    for ($k = 0; $k -lt $caseLines.Count; $k++) {
+        if ($caseLines[$k].productId -cne $FakeLines[$k][0] -or $caseLines[$k].quantity -cne $FakeLines[$k][1]) { return $false }
+    }
+    return $true
+}
 $case = $cases | Where-Object {
     $caseAsOf = $_.request.asOfDate
-    $_.request.customerId -ceq $CustomerId -and $_.request.orderTotal -ceq $OrderTotal -and
+    $hasLines = $null -ne $_.request.lines
+    $_.request.customerId -ceq $CustomerId -and
+        ($(if ($hasLines) { $null -eq $OrderTotal } else { $_.request.orderTotal -ceq $OrderTotal })) -and (Test-LinesMatch $_.request.lines) -and
         (($null -eq $caseAsOf -and $null -eq $AsOf) -or ($null -ne $caseAsOf -and $null -ne $AsOf -and $caseAsOf -ceq $AsOf))
 } | Select-Object -First 1
 if (-not $case) { [Console]::Error.WriteLine('fake-cli: no matching case'); exit 1 }
@@ -37,12 +59,20 @@ if ($case.expect.status -eq 200) {
     # FAKE_DROP = '<case id>' removes oldestOverdueInvoiceId from the body (a missing field, not a null).
     if ($env:FAKE_DROP -and $env:FAKE_DROP -eq $case.id) { $body.PSObject.Properties.Remove('oldestOverdueInvoiceId') }
     if ($env:FAKE_EXTRA -and $env:FAKE_EXTRA -eq $case.id) { $body | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }
+    # FAKE_LINEPRICE = '<case id>' adds 1 to lines[1].unitPriceCents.
+    if ($env:FAKE_LINEPRICE -and $env:FAKE_LINEPRICE -eq $case.id) { $body.lines[1].unitPriceCents += 1 }
+    # FAKE_LINEEXTRA = '<case id>' adds an unexpected field to lines[0].
+    if ($env:FAKE_LINEEXTRA -and $env:FAKE_LINEEXTRA -eq $case.id) { $body.lines[0] | Add-Member -NotePropertyName surprise -NotePropertyValue 1 }
+    # FAKE_LINEDROP = '<case id>' removes breakMinQuantity from lines[0].
+    if ($env:FAKE_LINEDROP -and $env:FAKE_LINEDROP -eq $case.id) { $body.lines[0].PSObject.Properties.Remove('breakMinQuantity') }
+    # FAKE_LINECOUNT = '<case id>' drops the last line.
+    if ($env:FAKE_LINECOUNT -and $env:FAKE_LINECOUNT -eq $case.id) { $body.lines = @($body.lines[0..($body.lines.Count - 2)]) }
     if ($env:FAKE_CASE -and $env:FAKE_CASE -eq $case.id) {
         $renamed = [ordered]@{}
         foreach ($p in $body.PSObject.Properties) { $renamed[$(if ($p.Name -eq 'customerId') { 'CustomerId' } else { $p.Name })] = $p.Value }
         $body = [pscustomobject]$renamed
     }
-    $json = ConvertTo-Json -InputObject $body -Compress
+    $json = ConvertTo-Json -InputObject $body -Compress -Depth 8
     $exit = 0
 } else {
     $code = $case.expect.errorCode
