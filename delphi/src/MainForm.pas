@@ -7,6 +7,7 @@ interface
 
 uses
   System.Classes,
+  Vcl.ComCtrls,
   Vcl.Controls,
   Vcl.Forms,
   Vcl.StdCtrls,
@@ -21,6 +22,8 @@ type
     lblOrderTotal: TLabel;
     edOrderTotal: TEdit;
     btnCheck: TButton;
+    lblAsOf: TLabel;
+    dtAsOf: TDateTimePicker;
     lblInputError: TLabel;
     lblAvailable: TLabel;
     lblDecision: TLabel;
@@ -82,6 +85,7 @@ begin
     cbCustomer.Items.Add(FCustomers[I].Name + ' (' + FCustomers[I].Id + ')');
   if cbCustomer.Items.Count > 0 then
     cbCustomer.ItemIndex := 0;
+  dtAsOf.Date := Date;
   ShowSummary;
   ClearResult;
 end;
@@ -130,7 +134,7 @@ begin
     lblInputError.Caption := InvalidTotalMessage;
     Exit;
   end;
-  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents, IsoDateFromDateTime(Date));
+  R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents, IsoDateFromDateTime(dtAsOf.Date));
   lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
   if R.Decision = dcApprove then
   begin
