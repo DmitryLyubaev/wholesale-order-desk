@@ -331,7 +331,7 @@ unaffected.
    CC-39 to CC-51, the 10 new cases, demo 4's expectation file, the release 3 design's
    Amendments note, and the checker's self-test. Adding P006 breaks existing unit tests that
    expect five products (for example `rust/src/data.rs` and the C# product store tests);
-   they move to six in the same commit, so every commit keeps CI green.
+   they move to six in the same commit, so every commit keeps the unit tests and the self-test green.
 2. Delphi: the allocation unit, the credit check composing it, the products loader's new
    field, the JSON output, the form's picker text and columns, and tests.
 3. C#: the same, plus `availableQuantity` in `GET /api/products`, and tests. Demo 4. Demo 1
