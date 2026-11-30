@@ -229,7 +229,7 @@ type
     function LoadError(const Json: string): string;
   public
     [Test]
-    procedure LoadsFiveProductsFromSharedFile;
+    procedure LoadsSixProductsFromSharedFile;
     [Test]
     [TestCase('first break not 1', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":5,"unitPriceCents":100}]}]}|PX', '|')]
     [TestCase('not increasing', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}]}|PX', '|')]
@@ -803,12 +803,12 @@ begin
   end;
 end;
 
-procedure TProductLoaderTests.LoadsFiveProductsFromSharedFile;
+procedure TProductLoaderTests.LoadsSixProductsFromSharedFile;
 var
   Products: TArray<TProduct>;
 begin
   Products := LoadProducts(ExtractFilePath(ParamStr(0)) + '..\..\data\products.json');
-  Assert.AreEqual(5, Length(Products));
+  Assert.AreEqual(6, Length(Products));
   Assert.AreEqual('P001', Products[0].Id);
   Assert.AreEqual(3, Length(Products[0].Breaks));
   Assert.AreEqual(Int64(1050), Products[0].Breaks[1].UnitPriceCents);

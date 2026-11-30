@@ -233,12 +233,12 @@ async fn cc01_typed_total_writes_lines_null() {
 }
 
 #[tokio::test]
-async fn products_lists_five_in_file_order() {
+async fn products_lists_six_in_file_order() {
     let (status, text, _) = send(Request::get("/api/products").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     let items = v.as_array().unwrap();
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 6);
     assert_eq!(items[0]["id"], "P001");
     assert_eq!(
         items[0]["breaks"],

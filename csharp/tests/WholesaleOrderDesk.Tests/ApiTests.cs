@@ -231,12 +231,12 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task ProductsListsFiveInFileOrder()
+    public async Task ProductsListsSixInFileOrder()
     {
         var resp = await _client.GetAsync("/api/products");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-        Assert.Equal(5, doc.RootElement.GetArrayLength());
+        Assert.Equal(6, doc.RootElement.GetArrayLength());
         Assert.Equal(
             """{"id":"P001","name":"Crushed tomatoes, carton of 12","breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
             doc.RootElement[0].GetRawText());

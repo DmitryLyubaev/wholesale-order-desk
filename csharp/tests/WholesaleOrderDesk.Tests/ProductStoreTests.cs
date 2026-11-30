@@ -29,10 +29,10 @@ public class ProductStoreTests
     }
 
     [Fact]
-    public void LoadsFiveProductsFromSharedFile()
+    public void LoadsSixProductsFromSharedFile()
     {
         var products = ProductStore.Load(RealCataloguePath());
-        Assert.Equal(5, products.Count);
+        Assert.Equal(6, products.Count);
         Assert.Equal("P001", products[0].Id);
         Assert.Equal([new PriceBreak(1, 1200), new PriceBreak(10, 1050), new PriceBreak(50, 900)],
             products[0].Breaks);

@@ -433,3 +433,8 @@ green for C# and Rust on 66 out of 66.
 - What the typed total box shows the moment the first line is added (before Check), and how
   the checker reports `lines` when one side is `null` and the other an array.
 - The wording of error `message` fields.
+
+## Amendments
+
+- 30 November 2026 (release 4): in CC-39..CC-51 every line gained `allocatedQuantity` (equal to `quantity`) and `shortQuantity` (0), and the catalogue gained stock.
+  See `2026-11-30-stock-allocation-design.md`. Nothing else in this design changed.

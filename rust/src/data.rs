@@ -227,7 +227,7 @@ mod tests {
             .unwrap()
             .with_file_name("products.json");
         let products = load_products(&path).unwrap();
-        assert_eq!(products.len(), 5);
+        assert_eq!(products.len(), 6);
         assert_eq!(products[0].id, "P001");
         assert_eq!(products[0].breaks.len(), 3);
         assert_eq!(products[0].breaks[1].min_quantity, 10);
