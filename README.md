@@ -1,7 +1,7 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (66 of them, as of release 3) on
+ported to C# and Rust, with one frozen set of synthetic cases (76 of them, as of release 4) on
 which all three show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -16,7 +16,7 @@ Release 3 adds order lines; see below.
 - One plain browser page (`web/`) served by both APIs, with a C# / Rust switch.
 - `spec/credit-check-cases.json`: release 1's original cases, CC-01 to CC-21 (13 successful checks
   and 8 error cases), run against all three. The file has since been extended and amended; see
-  release 3 below for its current contents.
+  releases 3 and 4 below for its later contents.
 - All money is whole cents in 64-bit integers. All data (`data/customers.json`) is synthetic.
 
 The rules, cases and API contract are in
@@ -75,13 +75,48 @@ overdue checks unchanged.
   repeatable `--line <productId> <quantity>`. Its only caller is the checker.
 - **Screens.** The Delphi form and the browser page both have lines controls. The browser page
   never computes a price; it shows what the API returns.
-- **Cases.** `spec/credit-check-cases.json` now defines 66 cases (36 successful checks and 30
+- **Cases.** As of release 3, `spec/credit-check-cases.json` defined 66 cases (36 successful checks and 30
   errors). CC-01 to CC-38 gained `"lines": null` in a second dated amendment (30 November 2026,
   recorded in the file's `amendments` entry); their decisions, amounts and reason texts are
   unchanged. CC-39 to CC-66 are new.
 
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-11-30-quantity-pricing-design.md](docs/superpowers/specs/2026-11-30-quantity-pricing-design.md).
+
+## Release 4: stock allocation
+
+An order built from lines is now also checked against the goods on hand. Each product has a
+quantity available, every line is allocated from it, and an order that asks for more than is
+available is held, with the shortfall listed beside any credit and overdue reasons.
+
+- **One figure per product.** Each catalogue product has `availableQuantity` (0 to 9999), fixed
+  synthetic data. Nothing is reserved or saved, and a check never reduces it.
+- **Lines filled in entry order.** For each product the available quantity is used up by its lines
+  in the order the clerk entered them: each line gets the smaller of its quantity and what is
+  left, and the rest is short. Earlier lines are filled first, so splitting a product across lines
+  cannot get round a stock hold (CC-69, CC-75).
+- **New hold reason.** `INSUFFICIENT_STOCK` comes last in `holdReasons`, after `OVERDUE_INVOICE`
+  and `EXCEEDS_AVAILABLE_CREDIT`. The clerk text adds `Held: not enough stock of P001 (61 ordered,
+  60 available).`, or `There is also not enough stock of ...` after an overdue or credit
+  sentence. The decision comes from the allocated lines.
+- **Typed totals untouched.** A typed order total has no products, so it is never held for stock,
+  and prices stay on the quantity ordered whether or not a line is short.
+- **Contract.** Each entry of `lines` gains `allocatedQuantity` and `shortQuantity` (9 fields in
+  all); `GET /api/products` gains `availableQuantity`. Stock is never an error: a valid order for
+  more than is available gets a 200 with a hold. The Delphi command line prints the same two
+  fields.
+- **Screens.** Both screens show the available quantity beside each product's price breaks, and
+  the allocated and short quantities per line after Check. Neither screen allocates anything; the
+  browser page shows what the API returns.
+- **Cases.** `spec/credit-check-cases.json` now defines 76 cases (45 successful checks and 31
+  errors). CC-39 to CC-51 gained `allocatedQuantity` (equal to the quantity) and
+  `shortQuantity` 0 in a third dated amendment (30 November 2026, recorded in the file's
+  `amendments` entry); their decisions, amounts and reason texts are unchanged. CC-67 to CC-76
+  are new. A new synthetic product, P006 (commercial ice machine, nothing available), is the
+  case of a product that is out of stock.
+
+The rules, cases and API contract are in
+[docs/superpowers/specs/2026-11-30-stock-allocation-design.md](docs/superpowers/specs/2026-11-30-stock-allocation-design.md).
 
 ## Screenshots
 
@@ -101,6 +136,16 @@ The browser page (Rust backend) with the same order:
 
 ![Browser page (Rust backend) showing the same two lines priced as 12 at $10.50](docs/screenshots/web-lines.jpg)
 
+For release 4, the same screens with customer C002 and two P001 lines of 40 and 21, case CC-69 as
+defined in the cases file. Only 60 are available, so the first line is allocated 40 with none
+short, the second 20 with 1 short, and the order is held (Alloc/Short 40/0 and 20/1):
+
+![Delphi desktop app showing two P001 lines of 40 and 21 allocated 40/0 and 20/1, held](docs/screenshots/delphi-stock.png)
+
+The browser page with the same order, on the C# backend:
+
+![Browser page (C# backend) showing the same two lines allocated 40/0 and 20/1, held](docs/screenshots/web-stock.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -111,6 +156,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-pending-bug.ps1
 ./scripts/demo-newest-first-bug.ps1
 ./scripts/demo-break-off-by-one-bug.ps1
+./scripts/demo-full-stock-per-line-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -118,8 +164,8 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs all three failure demonstrations. It refuses to start
-if port 5101, 5102, 5198 or 5199 is already in use, so stop any API you started manually first.
+stops the APIs again (also on failure), then runs all four failure demonstrations. It refuses to start
+if port 5101, 5102, 5197, 5198 or 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -152,7 +198,7 @@ passes only if exactly the expected set of failures occurs and nothing else fail
 shared cases detect that one mistake; none shows they detect every possible one.
 
 - **Demo 1, `./scripts/demo-pending-bug.ps1` (C#, port 5199):** the cleared-payments filter counts
-  pending payments as cleared. 13 of the 66 cases are expected to fail. The headline case is CC-04
+  pending payments as cleared. 13 of the 76 cases are expected to fail. The headline case is CC-04
   (C001, order 3000.00): the hold becomes an approve.
 - **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
   reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
@@ -162,13 +208,45 @@ shared cases detect that one mistake; none shows they detect every possible one.
   comparison `>=` becomes `>`, so a quantity exactly at a break gets the previous break's price.
   6 cases are expected to fail (CC-41, CC-43, CC-47, CC-48, CC-49, CC-51). The headline case is
   CC-41 (C002, 10 units of P001): the unit price stays at $12.00 instead of $10.50.
+- **Demo 4, `./scripts/demo-full-stock-per-line-bug.ps1` (C#, port 5197):** every line is allocated
+  from the product's full available quantity instead of what is left, so splitting a product
+  across lines gets round the stock hold. 3 cases are expected to fail (CC-69, CC-74, CC-75). The
+  headline case is CC-69 (C002, P001 lines of 40 and 21, 60 available): the second line is
+  allocated 21 instead of 20 and the hold becomes an approve.
 
 ## Measured results
 
-Release 3, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+Release 4, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 30 November 2026, one `check-all.ps1` run (exit code 0) on commit 5be5756 (the
+branch head before this README commit; the script change that adds demo 4 was uncommitted at the
+time):
+
+- the checker's self-test passed
+- delphi: 76/76 passed
+- csharp: 76/76 passed
+- rust: 76/76 passed
+- unit tests: DUnitX 143 passed, xUnit 223 passed, cargo 59 + 26 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 63/76 passed` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 71/76 passed` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 70/76 passed` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 73/76 passed` and
+  `Demo passed: exactly the expected 3 cases failed`. For CC-75 (C002, P001 lines of 60 and 5) it
+  reported:
+  - `decision: expected "hold", actual "approve"`
+  - `holdReasons: expected ["INSUFFICIENT_STOCK"], actual []`
+  - `lines[1].allocatedQuantity: expected 0, actual 5`
+  - `lines[1].shortQuantity: expected 5, actual 0`
+- Nothing was left listening on ports 5101, 5102, 5197, 5198 or 5199 afterwards.
+
+There is no hosted CI result for release 4 in this section yet.
+
+Release 3 (history), local, same machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 30 November 2026, one `check-all.ps1` run (exit code 0) on commit e7bf91e (the
 branch head before this README commit; the script change that adds demo 3 was uncommitted at the
-time):
+time). These are historical numbers, when the cases file defined 66 cases:
 
 - delphi: 66/66 passed
 - csharp: 66/66 passed
@@ -185,8 +263,6 @@ time):
   - `lines[0].breakMinQuantity: expected 10, actual 1`
   - `lines[0].lineTotalCents: expected 10500, actual 12000`
 - Nothing was left listening on ports 5101, 5102, 5198 or 5199 afterwards.
-
-There is no hosted CI result for release 3 in this section yet.
 
 Release 2, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU host
 toolchain), 29 November 2026, one `check-all.ps1` run (exit code 0). These are historical
@@ -217,13 +293,18 @@ Not proven: Delphi on any machine other than this one (it is not built in CI); t
 APIs on macOS; the browser page beyond the single CC-25 hold state captured in one browser; the
 demos in CI (they are run locally only).
 
-Not proven for release 3: Delphi was built and run on this machine only, and demo 3 is local
+Not proven for release 3 (history): Delphi was built and run on this machine only, and demo 3 is local
 only. The browser page's lines controls were checked by hand only for CC-46 on both backends and
 CC-57 on C#; the other cases reach the page only through the API checks. The Delphi form's
 read-only toggle, clearing and tab order are code-reviewed, not driven.
 
+Not proven for release 4: Delphi and demos 3 and 4 were run on this machine only (CI runs C# and
+Rust). The browser page was checked by hand on both backends for CC-69 and CC-67 and at a 375px
+width, and the Delphi form was driven for the CC-69 order (30 November 2026); the other cases reach
+the screens only through the API checks.
+
 ## Later releases
 
-Not part of releases 1 to 3, each to be added to the existing apps: stock
-allocation, partial fulfilment and order amendments. Also out of scope for now:
+Not part of releases 1 to 4, each to be added to the existing apps: partial
+fulfilment and order amendments. Also out of scope for now:
 editing customers, invoices or payments, a database, authentication and deployment.
