@@ -48,7 +48,7 @@ public static class CreditCheckEndpoints
 
             return Results.Json(priced is null
                 ? CreditRules.Check(customer, cents, asOf)
-                : CreditRules.CheckPricedOrder(customer, priced, asOf), Json);
+                : CreditRules.CheckPricedOrder(customer, products, priced, asOf), Json);
         });
     }
 

@@ -23,12 +23,14 @@ public sealed class CustomerDataException(string message) : Exception(message);
 
 public sealed record PriceBreak(int MinQuantity, long UnitPriceCents);
 
-public sealed record Product(string Id, string Name, IReadOnlyList<PriceBreak> Breaks);
+public sealed record Product(string Id, string Name, int AvailableQuantity, IReadOnlyList<PriceBreak> Breaks);
 
 public sealed record OrderLineInput(string ProductId, string Quantity);
 
 public sealed record PricedLine(string ProductId, string ProductName, int Quantity, int PricedQuantity,
-    long UnitPriceCents, int BreakMinQuantity, long LineTotalCents);
+    long UnitPriceCents, int BreakMinQuantity, long LineTotalCents, int AllocatedQuantity, int ShortQuantity);
+
+public sealed record StockShortage(string ProductId, int OrderedQuantity, int AvailableQuantity);
 
 public enum PricingError { None, InvalidQuantity, UnknownProduct, OrderTotalTooLarge }
 

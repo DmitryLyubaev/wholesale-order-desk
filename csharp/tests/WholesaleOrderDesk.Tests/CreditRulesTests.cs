@@ -158,14 +158,14 @@ public class CreditRulesTests
         var c002 = new Customer("C002", "Ridgeway Catering", 300000, [], []);
         IReadOnlyList<Product> catalogue =
         [
-            new("P002", "Basmati rice, 10 kg sack",
+            new("P002", "Basmati rice, 10 kg sack", 30,
                 [new PriceBreak(1, 2850), new PriceBreak(5, 2700), new PriceBreak(25, 2000)]),
-            new("P003", "Paper napkins, case of 2000", [new PriceBreak(1, 1999)]),
-            new("P004", "Cool-room shelving unit", [new PriceBreak(1, 250000), new PriceBreak(5, 230000)]),
+            new("P003", "Paper napkins, case of 2000", 9999, [new PriceBreak(1, 1999)]),
+            new("P004", "Cool-room shelving unit", 4, [new PriceBreak(1, 250000), new PriceBreak(5, 230000)]),
         ];
         var priced = PricingRules.Price(catalogue,
             [new("P004", "1"), new("P002", "25"), new("P003", "1")]);
-        var r = CreditRules.CheckPricedOrder(c002, priced, Dec1);
+        var r = CreditRules.CheckPricedOrder(c002, catalogue, priced, Dec1);
         Assert.Equal(301999, r.OrderTotalCents);
         Assert.Equal("hold", r.Decision);
         Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", r.ReasonCode);
@@ -174,4 +174,74 @@ public class CreditRulesTests
         Assert.NotNull(r.Lines);
         Assert.Equal([250000L, 50000L, 1999L], r.Lines.Select(l => l.LineTotalCents).ToArray());
     }
+
+    private static readonly IReadOnlyList<Product> Shared =
+    [
+        new("P001", "Crushed tomatoes, carton of 12", 60,
+            [new PriceBreak(1, 1200), new PriceBreak(10, 1050), new PriceBreak(50, 900)]),
+        new("P002", "Basmati rice, 10 kg sack", 30,
+            [new PriceBreak(1, 2850), new PriceBreak(5, 2700), new PriceBreak(25, 2000)]),
+        new("P003", "Paper napkins, case of 2000", 9999, [new PriceBreak(1, 1999)]),
+        new("P004", "Cool-room shelving unit", 4, [new PriceBreak(1, 250000), new PriceBreak(5, 230000)]),
+        new("P005", "Walk-in cool room, prefabricated", 9999, [new PriceBreak(1, 500000)]),
+        new("P006", "Commercial ice machine", 0, [new PriceBreak(1, 180000)]),
+    ];
+
+    private static CreditCheckResult Stock(Customer c, DateOnly asOf, string id, string qty) =>
+        CreditRules.CheckPricedOrder(c, Shared, PricingRules.Price(Shared, [new(id, qty)]), asOf);
+
+    [Fact]
+    public void StockOnlyHold()
+    {
+        var r = Stock(new("C002", "Ridgeway Catering", 300000, [], []), Dec1, "P001", "61");
+        Assert.Equal(["INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("INSUFFICIENT_STOCK", r.ReasonCode);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal("Held: not enough stock of P001 (61 ordered, 60 available).", r.ReasonText);
+    }
+
+    [Fact]
+    public void CreditThenStock()
+    {
+        var r = Stock(new("C002", "Ridgeway Catering", 300000, [], []), Dec1, "P004", "6");
+        Assert.Equal(["EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", r.ReasonCode);
+        Assert.Equal("Held: order exceeds available credit of $3,000.00 by $10,800.00. " +
+            "There is also not enough stock of P004 (6 ordered, 4 available).", r.ReasonText);
+    }
+
+    [Fact]
+    public void OverdueCreditThenStock()
+    {
+        var r = Stock(C006(), new DateOnly(2027, 1, 15), "P006", "1");
+        Assert.Equal(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal("OVERDUE_INVOICE", r.ReasonCode);
+        Assert.Equal("Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. " +
+            "It also exceeds available credit of -$200.00 by $2,000.00. " +
+            "There is also not enough stock of P006 (1 ordered, 0 available).", r.ReasonText);
+    }
+
+    [Fact]
+    public void StockOnlyHoldKeepsPendingSentence()
+    {
+        var r = Stock(C001(), Dec1, "P006", "1");
+        Assert.Equal(["INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal("INSUFFICIENT_STOCK", r.ReasonCode);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal("Held: not enough stock of P006 (1 ordered, 0 available). " +
+            "$700.00 in pending payments not yet counted.", r.ReasonText);
+    }
+
+    [Fact]
+    public void FullStockLinesStillApprove()
+    {
+        var r = Stock(C001(), Dec1, "P001", "60");
+        Assert.Equal("approve", r.Decision);
+        Assert.Empty(r.HoldReasons);
+    }
+
+    [Fact]
+    public void TypedTotalNeverGetsStockReason() =>
+        Assert.DoesNotContain("INSUFFICIENT_STOCK", CreditRules.Check(C001(), 1, Dec1).HoldReasons);
 }

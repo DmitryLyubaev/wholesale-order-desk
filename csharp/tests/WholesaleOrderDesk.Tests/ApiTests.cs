@@ -201,7 +201,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         """{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"},{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}""";
 
     [Fact]
-    public async Task LinesOrderGivesSixteenFieldsAndSevenFieldLines()
+    public async Task LinesOrderGivesSixteenFieldsAndNineFieldLines()
     {
         var resp = await Post(TwoP001Lines);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
@@ -213,12 +213,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(2, lines.GetArrayLength());
         foreach (var line in lines.EnumerateArray())
         {
-            Assert.Equal(7, line.EnumerateObject().Count());
+            Assert.Equal(9, line.EnumerateObject().Count());
             Assert.Equal(6, line.GetProperty("quantity").GetInt32());
             Assert.Equal(12, line.GetProperty("pricedQuantity").GetInt32());
             Assert.Equal(1050, line.GetProperty("unitPriceCents").GetInt64());
             Assert.Equal(10, line.GetProperty("breakMinQuantity").GetInt32());
             Assert.Equal(6300, line.GetProperty("lineTotalCents").GetInt64());
+            Assert.Equal(6, line.GetProperty("allocatedQuantity").GetInt32());
+            Assert.Equal(0, line.GetProperty("shortQuantity").GetInt32());
         }
     }
 
@@ -238,7 +240,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         Assert.Equal(6, doc.RootElement.GetArrayLength());
         Assert.Equal(
-            """{"id":"P001","name":"Crushed tomatoes, carton of 12","breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
+            """{"id":"P001","name":"Crushed tomatoes, carton of 12","availableQuantity":60,"breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
             doc.RootElement[0].GetRawText());
     }
 

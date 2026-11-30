@@ -30,7 +30,7 @@ public static class ProductStore
                 var name = Str(p, "name", $"product {id}");
                 if (name.Length == 0)
                     throw new ProductDataException($"'name' in product {id} must not be empty.");
-                products.Add(new Product(id, name, BreaksOf(p, id)));
+                products.Add(new Product(id, name, AvailableOf(p, id), BreaksOf(p, id)));
             }
             return products;
         }
@@ -38,6 +38,15 @@ public static class ProductStore
         {
             throw new ProductDataException($"Invalid product data in '{path}': {ex.Message}");
         }
+    }
+
+    private static int AvailableOf(JsonElement product, string id)
+    {
+        var where = $"product {id}";
+        var v = Prop(product, "availableQuantity", where);
+        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var n) || n < 0 || n > PricingRules.MaxQuantity)
+            throw new ProductDataException($"'availableQuantity' in {where} must be an integer from 0 to {PricingRules.MaxQuantity}.");
+        return n;
     }
 
     private static List<PriceBreak> BreaksOf(JsonElement product, string id)
