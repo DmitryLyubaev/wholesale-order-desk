@@ -3,7 +3,7 @@ object frmMain: TfrmMain
   Top = 0
   Caption = 'Credit check'
   ClientHeight = 550
-  ClientWidth = 560
+  ClientWidth = 640
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -101,7 +101,7 @@ object frmMain: TfrmMain
   object lblReason: TLabel
     Left = 16
     Top = 465
-    Width = 528
+    Width = 608
     Height = 70
     AutoSize = False
     WordWrap = True
@@ -143,7 +143,7 @@ object frmMain: TfrmMain
   object lvLines: TListView
     Left = 16
     Top = 154
-    Width = 528
+    Width = 608
     Height = 130
     Columns = <
       item
@@ -158,12 +158,12 @@ object frmMain: TfrmMain
       item
         Alignment = taRightJustify
         Caption = 'Priced as'
-        Width = 70
+        Width = 60
       end
       item
         Alignment = taRightJustify
         Caption = 'Unit'
-        Width = 70
+        Width = 65
       end
       item
         Alignment = taRightJustify
@@ -174,6 +174,16 @@ object frmMain: TfrmMain
         Alignment = taRightJustify
         Caption = 'Line'
         Width = 75
+      end
+      item
+        Alignment = taRightJustify
+        Caption = 'Alloc'
+        Width = 50
+      end
+      item
+        Alignment = taRightJustify
+        Caption = 'Short'
+        Width = 50
       end>
     ReadOnly = True
     RowSelect = True

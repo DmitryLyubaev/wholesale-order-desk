@@ -52,7 +52,7 @@ type
     procedure ShowSummary;
     procedure ShowBreaks;
     procedure SetTotalReadOnly(ReadOnly: Boolean);
-    procedure ShowPriced(const Priced: TPricingResult);
+    procedure ShowPriced(const Lines: TArray<TPricedLine>);
   end;
 
 var
@@ -132,7 +132,7 @@ var
   I, J: Integer;
 begin
   for I := 0 to lvLines.Items.Count - 1 do
-    for J := 1 to 4 do
+    for J := 1 to 6 do
       lvLines.Items[I].SubItems[J] := '';
   if FTotalIsComputed then
   begin
@@ -181,6 +181,7 @@ begin
       S := S + BreakSeparator + IntToStr(P.Breaks[I].MinQuantity) + '+ ';
     S := S + FormatMoney(P.Breaks[I].UnitPriceCents);
   end;
+  S := S + BreakSeparator + IntToStr(P.AvailableQuantity) + ' available';
   lblBreaks.Caption := S;
 end;
 
@@ -210,7 +211,7 @@ begin
   Item.Caption := cbProduct.Items[cbProduct.ItemIndex];
   Item.Data := Pointer(cbProduct.ItemIndex);
   Item.SubItems.Add(edQuantity.Text);
-  for I := 1 to 4 do
+  for I := 1 to 6 do
     Item.SubItems.Add('');
   SetTotalReadOnly(True);
   edQuantity.Text := '';
@@ -231,20 +232,22 @@ begin
   ClearResult;
 end;
 
-procedure TfrmMain.ShowPriced(const Priced: TPricingResult);
+procedure TfrmMain.ShowPriced(const Lines: TArray<TPricedLine>);
 var
   I: Integer;
   L: TPricedLine;
 begin
-  for I := 0 to High(Priced.Lines) do
+  for I := 0 to High(Lines) do
   begin
-    L := Priced.Lines[I];
+    L := Lines[I];
     with lvLines.Items[I].SubItems do
     begin
       Strings[1] := IntToStr(L.PricedQuantity);
       Strings[2] := FormatMoney(L.UnitPriceCents);
       Strings[3] := IntToStr(L.BreakMinQuantity) + '+';
       Strings[4] := FormatMoney(L.LineTotalCents);
+      Strings[5] := IntToStr(L.AllocatedQuantity);
+      Strings[6] := IntToStr(L.ShortQuantity);
     end;
   end;
 end;
@@ -297,11 +300,11 @@ begin
           Exit;
         end;
     end;
-    ShowPriced(Priced);
     edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
     FTotalIsComputed := True;
     R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
       IsoDateFromDateTime(dtAsOf.Date));
+    ShowPriced(R.Lines);
   end
   else
   begin
