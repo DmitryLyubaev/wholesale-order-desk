@@ -220,7 +220,7 @@ async fn cc46_two_lines_over_http() {
     let lines = v["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
     for line in lines {
-        assert_eq!(line.as_object().unwrap().len(), 7);
+        assert_eq!(line.as_object().unwrap().len(), 9);
     }
     assert_eq!(v["orderTotalCents"], 12600);
 }
