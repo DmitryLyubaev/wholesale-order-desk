@@ -244,6 +244,38 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
             doc.RootElement[0].GetRawText());
     }
 
+    [Fact]
+    public async Task LineKeysComeInTheNineFieldOrder()
+    {
+        var resp = await Post(TwoP001Lines);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var keys = doc.RootElement.GetProperty("lines")[0].EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.Equal(new[]
+        {
+            "productId", "productName", "quantity", "pricedQuantity", "unitPriceCents",
+            "breakMinQuantity", "lineTotalCents", "allocatedQuantity", "shortQuantity",
+        }, keys);
+    }
+
+    [Fact]
+    public async Task ProductP006HasNoStock()
+    {
+        var resp = await _client.GetAsync("/api/products");
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var p006 = doc.RootElement.EnumerateArray().Single(p => p.GetProperty("id").GetString() == "P006");
+        Assert.Equal(0, p006.GetProperty("availableQuantity").GetInt32());
+    }
+
+    [Fact]
+    public async Task Cc69SecondLineIsPartlyAllocatedInRawJson()
+    {
+        var resp = await Post("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"40"},{"productId":"P001","quantity":"21"}],"asOfDate":"2026-12-01"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Contains("\"allocatedQuantity\":20,\"shortQuantity\":1",
+            doc.RootElement.GetProperty("lines")[1].GetRawText());
+    }
+
     public static TheoryData<string> BadLineShapes() => new()
     {
         """{"customerId":"C002","orderTotal":"10.00","lines":[{"productId":"P001","quantity":"1"}]}""",
