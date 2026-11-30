@@ -30,7 +30,7 @@ object frmMain: TfrmMain
     Caption = 'Product'
   end
   object lblQuantity: TLabel
-    Left = 380
+    Left = 450
     Top = 103
     Width = 21
     Height = 15
@@ -109,7 +109,7 @@ object frmMain: TfrmMain
   object cbCustomer: TComboBox
     Left = 100
     Top = 16
-    Width = 444
+    Width = 524
     Height = 23
     Style = csDropDownList
     TabOrder = 0
@@ -118,21 +118,21 @@ object frmMain: TfrmMain
   object cbProduct: TComboBox
     Left = 100
     Top = 100
-    Width = 270
+    Width = 330
     Height = 23
     Style = csDropDownList
     TabOrder = 1
     OnChange = cbProductChange
   end
   object edQuantity: TEdit
-    Left = 408
+    Left = 478
     Top = 100
-    Width = 50
+    Width = 60
     Height = 23
     TabOrder = 2
   end
   object btnAddLine: TButton
-    Left = 466
+    Left = 546
     Top = 99
     Width = 78
     Height = 25
@@ -153,7 +153,7 @@ object frmMain: TfrmMain
       item
         Alignment = taRightJustify
         Caption = 'Qty'
-        Width = 45
+        Width = 40
       end
       item
         Alignment = taRightJustify
@@ -163,17 +163,17 @@ object frmMain: TfrmMain
       item
         Alignment = taRightJustify
         Caption = 'Unit'
-        Width = 65
+        Width = 55
       end
       item
         Alignment = taRightJustify
         Caption = 'Break'
-        Width = 50
+        Width = 45
       end
       item
         Alignment = taRightJustify
         Caption = 'Line'
-        Width = 75
+        Width = 70
       end
       item
         Alignment = taRightJustify
@@ -207,7 +207,7 @@ object frmMain: TfrmMain
     TabOrder = 6
   end
   object btnCheck: TButton
-    Left = 454
+    Left = 534
     Top = 329
     Width = 90
     Height = 25

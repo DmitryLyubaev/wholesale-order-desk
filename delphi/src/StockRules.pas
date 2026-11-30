@@ -7,7 +7,7 @@ unit StockRules;
 interface
 
 uses
-  PricingRules;
+  System.Math, PricingRules;
 
 type
   TStockShortage = record
@@ -23,14 +23,25 @@ function StockShortages(const Products: TArray<TProduct>;
 
 implementation
 
-function FindAvailable(const Products: TArray<TProduct>; const Id: string): Integer;
+function IndexOfProduct(const Products: TArray<TProduct>; const Id: string): Integer;
 var
   I: Integer;
 begin
   for I := 0 to High(Products) do
     if Products[I].Id = Id then
-      Exit(Products[I].AvailableQuantity);
-  Result := 0;
+      Exit(I);
+  Result := -1;
+end;
+
+function FindAvailable(const Products: TArray<TProduct>; const Id: string): Integer;
+var
+  P: Integer;
+begin
+  P := IndexOfProduct(Products, Id);
+  if P < 0 then
+    Result := 0
+  else
+    Result := Products[P].AvailableQuantity;
 end;
 
 procedure AllocateStock(const Products: TArray<TProduct>; var Lines: TArray<TPricedLine>);
@@ -43,18 +54,14 @@ begin
     Left[P] := Products[P].AvailableQuantity;
   for I := 0 to High(Lines) do
   begin
-    for P := 0 to High(Products) do
-      if Products[P].Id = Lines[I].ProductId then
-        Break;
-    if P > High(Products) then
+    P := IndexOfProduct(Products, Lines[I].ProductId);
+    if P < 0 then
     begin
       Lines[I].AllocatedQuantity := 0;
       Lines[I].ShortQuantity := Lines[I].Quantity;
       Continue;
     end;
-    Allocated := Lines[I].Quantity;
-    if Left[P] < Allocated then
-      Allocated := Left[P];
+    Allocated := Min(Lines[I].Quantity, Left[P]);
     Lines[I].AllocatedQuantity := Allocated;
     Lines[I].ShortQuantity := Lines[I].Quantity - Allocated;
     Dec(Left[P], Allocated);

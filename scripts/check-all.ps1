@@ -2,8 +2,8 @@
 <#
 One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the four failure demonstrations (demo-pending-bug.ps1 on port 5199, demo-newest-first-bug.ps1 on 5198,
-demo-break-off-by-one-bug.ps1 on Delphi, no port, demo-full-stock-per-line-bug.ps1 on 5197).
+the four failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]

@@ -56,10 +56,12 @@ The clerk can build the order from products and quantities instead of typing a t
 product has quantity price breaks, and the priced total goes through the existing credit and
 overdue checks unchanged.
 
-- **Catalogue.** `data/products.json` holds five synthetic products (P001 to P005), each with
-  quantity price breaks. P003 and P005 have a single break, so no discount ever applies.
+- **Catalogue.** `data/products.json` holds five synthetic products (P001 to P005, as of release 3; release 4 adds P006),
+  each with quantity price breaks. P003 and P005 have a single break, so no discount ever applies.
   Duplicate keys inside `data/products.json` (and `data/customers.json`) are not supported and
-  may be read differently by the three implementations.
+  may be read differently by the three implementations. An `availableQuantity` written as `-0` is
+  accepted as 0 by Delphi and C# but rejected by Rust (serde_json parses `-0` as a float); the
+  shipped data does not use it.
 - **Whole-line break pricing.** Every unit gets the price of the highest break the quantity
   reaches, so 10 units can cost less than 9 (CC-40 and CC-41).
 - **Combined lines.** Quantities of the same product are added up first, and every line of that
@@ -239,6 +241,7 @@ time):
   - `holdReasons: expected ["INSUFFICIENT_STOCK"], actual []`
   - `lines[1].allocatedQuantity: expected 0, actual 5`
   - `lines[1].shortQuantity: expected 5, actual 0`
+  - `reasonCode` and `reasonText`, which also differ (six failing fields in all)
 - Nothing was left listening on ports 5101, 5102, 5197, 5198 or 5199 afterwards.
 
 There is no hosted CI result for release 4 in this section yet.
@@ -289,7 +292,7 @@ both jobs on ubuntu-latest, with `csharp: 38/38 passed`, `rust: 38/38 passed` an
 self-test passing. That run does not cover Delphi or the two demos, which are local only.
 (Release 1's run, 46231835883 on commit a3a623c, showed 21/21 for each.)
 
-Not proven: Delphi on any machine other than this one (it is not built in CI); the C# and Rust
+Not proven for release 2 (history): Delphi on any machine other than this one (it is not built in CI); the C# and Rust
 APIs on macOS; the browser page beyond the single CC-25 hold state captured in one browser; the
 demos in CI (they are run locally only).
 
