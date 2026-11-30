@@ -17,6 +17,7 @@ type
 
   TProduct = record
     Id, Name: string;
+    AvailableQuantity: Integer;
     Breaks: TArray<TPriceBreak>;
   end;
 
@@ -28,6 +29,8 @@ type
     ProductId, ProductName: string;
     Quantity, PricedQuantity, BreakMinQuantity: Integer;
     UnitPriceCents, LineTotalCents: Int64;
+    /// Set by AllocateStock; PriceOrder leaves both 0.
+    AllocatedQuantity, ShortQuantity: Integer;
   end;
 
   TPricingError = (peNone, peInvalidQuantity, peUnknownProduct, peOrderTotalTooLarge);
@@ -175,6 +178,8 @@ begin
     Result.Lines[I].BreakMinQuantity := Reached.MinQuantity;
     Result.Lines[I].UnitPriceCents := Reached.UnitPriceCents;
     Result.Lines[I].LineTotalCents := LineTotal;
+    Result.Lines[I].AllocatedQuantity := 0;
+    Result.Lines[I].ShortQuantity := 0;
   end;
 end;
 

@@ -12,6 +12,7 @@ uses
   CustomerData in '..\src\CustomerData.pas',
   PricingRules in '..\src\PricingRules.pas',
   ProductData in '..\src\ProductData.pas',
+  StockRules in '..\src\StockRules.pas',
   CreditCheckJson in '..\src\CreditCheckJson.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas';
 

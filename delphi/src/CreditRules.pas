@@ -6,7 +6,8 @@ interface
 
 uses
   IsoDates,
-  PricingRules;
+  PricingRules,
+  StockRules;
 
 type
   TInvoiceStatus = (isOpen, isCancelled);
@@ -59,9 +60,10 @@ function BalanceOwedCents(const Customer: TCustomer): Int64;
 function PendingPaymentsCents(const Customer: TCustomer): Int64;
 function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
   const AsOf: TIsoDate): TCreditCheckResult;
-/// CheckCredit on the priced order's total, with the priced lines attached to the result.
-function CheckPricedOrder(const Customer: TCustomer; const Priced: TPricingResult;
-  const AsOf: TIsoDate): TCreditCheckResult;
+/// Allocates stock to the priced lines, then checks credit and stock on the priced order's
+/// total, with the allocated lines attached to the result.
+function CheckPricedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
+  const Priced: TPricingResult; const AsOf: TIsoDate): TCreditCheckResult;
 function DecisionToString(D: TDecision): string;
 
 implementation
@@ -188,11 +190,13 @@ begin
     Result := 'hold';
 end;
 
-function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
-  const AsOf: TIsoDate): TCreditCheckResult;
+function CheckWithStock(const Customer: TCustomer; OrderTotalCents: Int64;
+  const AsOf: TIsoDate; const Shortages: TArray<TStockShortage>): TCreditCheckResult;
 var
   Overdue: TOverdueSummary;
   Exceeds: Boolean;
+  Items: string;
+  I: Integer;
 begin
   Overdue := SummariseOverdue(Customer, AsOf);
   Result.CustomerId := Customer.Id;
@@ -226,6 +230,11 @@ begin
     SetLength(Result.HoldReasons, Length(Result.HoldReasons) + 1);
     Result.HoldReasons[High(Result.HoldReasons)] := 'EXCEEDS_AVAILABLE_CREDIT';
   end;
+  if Length(Shortages) > 0 then
+  begin
+    SetLength(Result.HoldReasons, Length(Result.HoldReasons) + 1);
+    Result.HoldReasons[High(Result.HoldReasons)] := 'INSUFFICIENT_STOCK';
+  end;
 
   if Length(Result.HoldReasons) = 0 then
   begin
@@ -248,21 +257,48 @@ begin
         FormatMoney(Result.AvailableCreditCents) + ' by ' +
         FormatMoney(Result.ShortfallCents) + '.';
   end
-  else
+  else if Exceeds then
     Result.ReasonText := 'Held: order exceeds available credit of ' +
       FormatMoney(Result.AvailableCreditCents) + ' by ' +
-      FormatMoney(Result.ShortfallCents) + '.';
+      FormatMoney(Result.ShortfallCents) + '.'
+  else
+    Result.ReasonText := '';
+  if Length(Shortages) > 0 then
+  begin
+    Items := '';
+    for I := 0 to High(Shortages) do
+    begin
+      if I > 0 then
+        Items := Items + ', ';
+      Items := Items + Shortages[I].ProductId + ' (' + IntToStr(Shortages[I].OrderedQuantity) +
+        ' ordered, ' + IntToStr(Shortages[I].AvailableQuantity) + ' available)';
+    end;
+    if Result.ReasonText = '' then
+      Result.ReasonText := 'Held: not enough stock of ' + Items + '.'
+    else
+      Result.ReasonText := Result.ReasonText + ' There is also not enough stock of ' + Items + '.';
+  end;
   if Result.PendingPaymentsCents > 0 then
     Result.ReasonText := Result.ReasonText + ' ' +
       FormatMoney(Result.PendingPaymentsCents) + ' in pending payments not yet counted.';
 end;
 
-function CheckPricedOrder(const Customer: TCustomer; const Priced: TPricingResult;
+function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
   const AsOf: TIsoDate): TCreditCheckResult;
 begin
-  Result := CheckCredit(Customer, Priced.OrderTotalCents, AsOf);
+  Result := CheckWithStock(Customer, OrderTotalCents, AsOf, nil);
+end;
+
+function CheckPricedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
+  const Priced: TPricingResult; const AsOf: TIsoDate): TCreditCheckResult;
+var
+  Lines: TArray<TPricedLine>;
+begin
+  Lines := Copy(Priced.Lines);
+  AllocateStock(Products, Lines);
+  Result := CheckWithStock(Customer, Priced.OrderTotalCents, AsOf, StockShortages(Products, Lines));
   Result.HasLines := True;
-  Result.Lines := Priced.Lines;
+  Result.Lines := Lines;
 end;
 
 end.

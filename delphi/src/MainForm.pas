@@ -300,7 +300,7 @@ begin
     ShowPriced(Priced);
     edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
     FTotalIsComputed := True;
-    R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], Priced,
+    R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
       IsoDateFromDateTime(dtAsOf.Date));
   end
   else

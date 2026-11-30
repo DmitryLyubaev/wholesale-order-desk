@@ -231,20 +231,60 @@ type
     [Test]
     procedure LoadsSixProductsFromSharedFile;
     [Test]
-    [TestCase('first break not 1', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":5,"unitPriceCents":100}]}]}|PX', '|')]
-    [TestCase('not increasing', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}]}|PX', '|')]
-    [TestCase('min above 9999', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10000,"unitPriceCents":90}]}]}|PX', '|')]
-    [TestCase('price zero', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":0}]}]}|PX', '|')]
-    [TestCase('price too large', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":100000000000}]}]}|PX', '|')]
-    [TestCase('price a string', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":"1200"}]}]}|PX', '|')]
-    [TestCase('duplicate id', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":1}]},{"id":"PX","name":"m","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
-    [TestCase('empty name', '{"products":[{"id":"PX","name":"","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
-    [TestCase('empty breaks', '{"products":[{"id":"PX","name":"n","breaks":[]}]}|PX', '|')]
-    [TestCase('missing breaks', '{"products":[{"id":"PX","name":"n"}]}|PX', '|')]
-    [TestCase('empty id', '{"products":[{"id":"","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|#1', '|')]
+    [TestCase('first break not 1', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":5,"unitPriceCents":100}]}]}|PX', '|')]
+    [TestCase('not increasing', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}]}|PX', '|')]
+    [TestCase('min above 9999', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10000,"unitPriceCents":90}]}]}|PX', '|')]
+    [TestCase('price zero', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":0}]}]}|PX', '|')]
+    [TestCase('price too large', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100000000000}]}]}|PX', '|')]
+    [TestCase('price a string', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":"1200"}]}]}|PX', '|')]
+    [TestCase('duplicate id', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":1}]},{"id":"PX","name":"m","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('empty name', '{"products":[{"id":"PX","name":"","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('empty breaks', '{"products":[{"id":"PX","name":"n","availableQuantity":5,"breaks":[]}]}|PX', '|')]
+    [TestCase('missing breaks', '{"products":[{"id":"PX","name":"n","availableQuantity":5}]}|PX', '|')]
+    [TestCase('empty id', '{"products":[{"id":"","name":"n","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|#1', '|')]
     procedure BadCatalogueRaisesNamingProduct(const Json, Expected: string);
     [Test]
+    [TestCase('stock missing', '{"products":[{"id":"PX","name":"n","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('stock negative', '{"products":[{"id":"PX","name":"n","availableQuantity":-1,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('stock above 9999', '{"products":[{"id":"PX","name":"n","availableQuantity":10000,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('stock a string', '{"products":[{"id":"PX","name":"n","availableQuantity":"4","breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    [TestCase('stock a fraction', '{"products":[{"id":"PX","name":"n","availableQuantity":1.5,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}|PX', '|')]
+    procedure BadStockRaisesNamingProduct(const Json, Expected: string);
+    [Test]
+    procedure StockBoundsZeroAndNineNineNineNineLoad;
+    [Test]
     procedure NotJsonRaises;
+  end;
+
+  [TestFixture]
+  TStockTests = class
+  private
+    function Allocate(const Spec: array of string; out Shorts: string): string;
+    function TextFor(const Customer: TCustomer; const AsOf: TIsoDate;
+      const Spec: array of string): TCreditCheckResult;
+  public
+    [Test]
+    [TestCase('exact stock', 'P001,60|60/0|', '|')]
+    [TestCase('one over', 'P001,61|60/1|(P001,61,60)', '|')]
+    [TestCase('split lines', 'P001,40,P001,21|40/0,20/1|(P001,61,60)', '|')]
+    [TestCase('two halves', 'P001,30,P001,30|30/0,30/0|', '|')]
+    [TestCase('later line starved', 'P001,60,P001,5|60/0,0/5|(P001,65,60)', '|')]
+    [TestCase('interleaved', 'P001,31,P006,1,P001,30|31/0,0/1,29/1|(P001,61,60),(P006,1,0)', '|')]
+    [TestCase('out of stock product', 'P006,2,P001,1,P006,3|0/2,1/0,0/3|(P006,5,0)', '|')]
+    [TestCase('max stock', 'P003,9999|9999/0|', '|')]
+    procedure AllocationTable(const Lines, ExpectedLines, ExpectedShorts: string);
+    [Test]
+    procedure TextShortOnly;
+    [Test]
+    procedure TextCreditThenStock;
+    [Test]
+    procedure TextAllThree;
+    [Test]
+    procedure TextStockOnlyKeepsPendingSentence;
+    [Test]
+    procedure TypedTotalNeverGetsStockReason;
+    [Test]
+    procedure PricesIgnoreStock;
   end;
 
   [TestFixture]
@@ -274,7 +314,8 @@ uses
   OverdueRules,
   CustomerData,
   ProductData,
-  CreditCheckJson;
+  CreditCheckJson,
+  StockRules;
 
 function D(Year, Month, Day: Integer): TIsoDate;
 begin
@@ -334,8 +375,8 @@ begin
   Result.Name := 'Eastside Wholesale';
   Result.CreditLimitCents := 100000;
   SetLength(Result.Invoices, 2);
-  Result.Invoices[0] := MakeInvoice('INV-6001', 70000, isOpen, D(2026, 11, 1));
-  Result.Invoices[1] := MakeInvoice('INV-6002', 50000, isOpen, D(2026, 11, 1));
+  Result.Invoices[0] := MakeInvoice('INV-6001', 70000, isOpen, D(2026, 11, 12));
+  Result.Invoices[1] := MakeInvoice('INV-6002', 50000, isOpen, D(2026, 11, 28));
   SetLength(Result.Payments, 0);
 end;
 
@@ -573,13 +614,14 @@ begin
   Assert.AreEqual('hold', DecisionToString(dcHold));
 end;
 
-function MakeProduct(const Id, Name: string; const Mins: array of Integer;
+function MakeProduct(const Id, Name: string; Available: Integer; const Mins: array of Integer;
   const Prices: array of Int64): TProduct;
 var
   I: Integer;
 begin
   Result.Id := Id;
   Result.Name := Name;
+  Result.AvailableQuantity := Available;
   SetLength(Result.Breaks, Length(Mins));
   for I := 0 to High(Mins) do
   begin
@@ -590,14 +632,15 @@ end;
 
 function MakeCatalogue: TArray<TProduct>;
 begin
-  SetLength(Result, 7);
-  Result[0] := MakeProduct('P001', 'Crushed tomatoes, carton of 12', [1, 10, 50], [1200, 1050, 900]);
-  Result[1] := MakeProduct('P002', 'Basmati rice, 10 kg sack', [1, 5, 25], [2850, 2700, 2000]);
-  Result[2] := MakeProduct('P003', 'Paper napkins, case of 2000', [1], [1999]);
-  Result[3] := MakeProduct('P004', 'Cool-room shelving unit', [1, 5], [250000, 230000]);
-  Result[4] := MakeProduct('P005', 'Walk-in cool room, prefabricated', [1], [500000]);
-  Result[5] := MakeProduct('X', 'Limit product', [1], [99999999999]);
-  Result[6] := MakeProduct('Y', 'One cent product', [1], [1]);
+  SetLength(Result, 8);
+  Result[0] := MakeProduct('P001', 'Crushed tomatoes, carton of 12', 60, [1, 10, 50], [1200, 1050, 900]);
+  Result[1] := MakeProduct('P002', 'Basmati rice, 10 kg sack', 30, [1, 5, 25], [2850, 2700, 2000]);
+  Result[2] := MakeProduct('P003', 'Paper napkins, case of 2000', 9999, [1], [1999]);
+  Result[3] := MakeProduct('P004', 'Cool-room shelving unit', 4, [1, 5], [250000, 230000]);
+  Result[4] := MakeProduct('P005', 'Walk-in cool room, prefabricated', 9999, [1], [500000]);
+  Result[5] := MakeProduct('P006', 'Commercial ice machine', 0, [1], [180000]);
+  Result[6] := MakeProduct('X', 'Limit product', 9999, [1], [99999999999]);
+  Result[7] := MakeProduct('Y', 'One cent product', 9999, [1], [1]);
 end;
 
 function MakeInput(const ProductId, QuantityText: string): TOrderLineInput;
@@ -812,6 +855,38 @@ begin
   Assert.AreEqual('P001', Products[0].Id);
   Assert.AreEqual(3, Length(Products[0].Breaks));
   Assert.AreEqual(Int64(1050), Products[0].Breaks[1].UnitPriceCents);
+  Assert.AreEqual('P004', Products[3].Id);
+  Assert.AreEqual(4, Products[3].AvailableQuantity);
+  Assert.AreEqual('P006', Products[5].Id);
+  Assert.AreEqual(0, Products[5].AvailableQuantity);
+end;
+
+procedure TProductLoaderTests.BadStockRaisesNamingProduct(const Json, Expected: string);
+var
+  Msg: string;
+begin
+  Msg := LoadError(Json);
+  Assert.IsTrue(Msg <> '', 'expected a load error');
+  Assert.IsTrue(Pos(Expected, Msg) > 0, 'expected message naming ' + Expected + ', got: ' + Msg);
+end;
+
+procedure TProductLoaderTests.StockBoundsZeroAndNineNineNineNineLoad;
+var
+  Path: string;
+  Products: TArray<TProduct>;
+begin
+  Path := TPath.GetTempFileName;
+  try
+    TFile.WriteAllText(Path, '{"products":[' +
+      '{"id":"PA","name":"a","availableQuantity":0,"breaks":[{"minQuantity":1,"unitPriceCents":1}]},' +
+      '{"id":"PB","name":"b","availableQuantity":9999,"breaks":[{"minQuantity":1,"unitPriceCents":1}]}]}',
+      TEncoding.UTF8);
+    Products := LoadProducts(Path);
+  finally
+    TFile.Delete(Path);
+  end;
+  Assert.AreEqual(0, Products[0].AvailableQuantity);
+  Assert.AreEqual(9999, Products[1].AvailableQuantity);
 end;
 
 procedure TProductLoaderTests.BadCatalogueRaisesNamingProduct(const Json, Expected: string);
@@ -843,7 +918,7 @@ var
 begin
   Priced := PriceOrder(MakeCatalogue, [MakeInput('P004', '1'), MakeInput('P002', '25'),
     MakeInput('P003', '1')]);
-  Result := CheckPricedOrder(MakeC002, Priced, D(2026, 12, 1));
+  Result := CheckPricedOrder(MakeC002, MakeCatalogue, Priced, D(2026, 12, 1));
 end;
 
 procedure TCheckTests.Cc48LinesPushOverAvailable;
@@ -874,11 +949,152 @@ var
   Json: string;
 begin
   Priced := PriceOrder(MakeCatalogue, [MakeInput('P001', '6'), MakeInput('P001', '6')]);
-  Json := ResultToJson(CheckPricedOrder(MakeC002, Priced, D(2026, 12, 1)));
+  Json := ResultToJson(CheckPricedOrder(MakeC002, MakeCatalogue, Priced, D(2026, 12, 1)));
   Assert.IsTrue(Pos('"lines":[{"productId":"P001","productName":"Crushed tomatoes, carton of 12",' +
     '"quantity":6,"pricedQuantity":12,"unitPriceCents":1050,"breakMinQuantity":10,' +
-    '"lineTotalCents":6300},{"productId":"P001"', Json) > 0, Json);
+    '"lineTotalCents":6300,"allocatedQuantity":6,"shortQuantity":0},{"productId":"P001"', Json) > 0, Json);
   Assert.IsTrue(Pos('"orderTotalCents":12600', Json) > 0, Json);
+end;
+
+{ TStockTests }
+
+function Join(const Items: TArray<string>): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + Items[I];
+  end;
+end;
+
+function TStockTests.Allocate(const Spec: array of string; out Shorts: string): string;
+var
+  Inputs: TArray<TOrderLineInput>;
+  Priced: TPricingResult;
+  Products: TArray<TProduct>;
+  Lines: TArray<TPricedLine>;
+  Short: TArray<TStockShortage>;
+  I: Integer;
+begin
+  Products := MakeCatalogue;
+  SetLength(Inputs, Length(Spec) div 2);
+  for I := 0 to High(Inputs) do
+    Inputs[I] := MakeInput(Spec[I * 2], Spec[I * 2 + 1]);
+  Priced := PriceOrder(Products, Inputs);
+  Assert.AreEqual(Ord(peNone), Ord(Priced.Error));
+  Lines := Priced.Lines;
+  AllocateStock(Products, Lines);
+  Result := '';
+  for I := 0 to High(Lines) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + IntToStr(Lines[I].AllocatedQuantity) + '/' + IntToStr(Lines[I].ShortQuantity);
+  end;
+  Short := StockShortages(Products, Lines);
+  Shorts := '';
+  for I := 0 to High(Short) do
+  begin
+    if I > 0 then
+      Shorts := Shorts + ',';
+    Shorts := Shorts + '(' + Short[I].ProductId + ',' + IntToStr(Short[I].OrderedQuantity) + ',' +
+      IntToStr(Short[I].AvailableQuantity) + ')';
+  end;
+end;
+
+procedure TStockTests.AllocationTable(const Lines, ExpectedLines, ExpectedShorts: string);
+var
+  Shorts: string;
+begin
+  Assert.AreEqual(ExpectedLines, Allocate(Lines.Split([',']), Shorts));
+  Assert.AreEqual(ExpectedShorts, Shorts);
+end;
+
+function TStockTests.TextFor(const Customer: TCustomer; const AsOf: TIsoDate;
+  const Spec: array of string): TCreditCheckResult;
+var
+  Inputs: TArray<TOrderLineInput>;
+  Products: TArray<TProduct>;
+  I: Integer;
+begin
+  Products := MakeCatalogue;
+  SetLength(Inputs, Length(Spec) div 2);
+  for I := 0 to High(Inputs) do
+    Inputs[I] := MakeInput(Spec[I * 2], Spec[I * 2 + 1]);
+  Result := CheckPricedOrder(Customer, Products, PriceOrder(Products, Inputs), AsOf);
+end;
+
+procedure TStockTests.TextShortOnly;
+var
+  R: TCreditCheckResult;
+begin
+  R := TextFor(MakeC002, D(2026, 12, 1), ['P001', '61']);
+  Assert.AreEqual(Ord(dcHold), Ord(R.Decision));
+  Assert.AreEqual('INSUFFICIENT_STOCK', Join(R.HoldReasons));
+  Assert.AreEqual('INSUFFICIENT_STOCK', R.ReasonCode);
+  Assert.AreEqual('Held: not enough stock of P001 (61 ordered, 60 available).', R.ReasonText);
+  Assert.AreEqual(Int64(0), R.ShortfallCents);
+end;
+
+procedure TStockTests.TextCreditThenStock;
+var
+  R: TCreditCheckResult;
+begin
+  R := TextFor(MakeC002, D(2026, 12, 1), ['P004', '6']);
+  Assert.AreEqual('EXCEEDS_AVAILABLE_CREDIT,INSUFFICIENT_STOCK', Join(R.HoldReasons));
+  Assert.AreEqual('EXCEEDS_AVAILABLE_CREDIT', R.ReasonCode);
+  Assert.AreEqual('Held: order exceeds available credit of $3,000.00 by $10,800.00. ' +
+    'There is also not enough stock of P004 (6 ordered, 4 available).', R.ReasonText);
+  Assert.AreEqual(Int64(1080000), R.ShortfallCents);
+end;
+
+procedure TStockTests.TextAllThree;
+var
+  R: TCreditCheckResult;
+begin
+  R := TextFor(MakeC006, D(2027, 1, 15), ['P006', '1']);
+  Assert.AreEqual('OVERDUE_INVOICE,EXCEEDS_AVAILABLE_CREDIT,INSUFFICIENT_STOCK', Join(R.HoldReasons));
+  Assert.AreEqual('OVERDUE_INVOICE', R.ReasonCode);
+  Assert.AreEqual('Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. ' +
+    'It also exceeds available credit of -$200.00 by $2,000.00. ' +
+    'There is also not enough stock of P006 (1 ordered, 0 available).', R.ReasonText);
+  Assert.AreEqual(Int64(200000), R.ShortfallCents);
+end;
+
+procedure TStockTests.TextStockOnlyKeepsPendingSentence;
+var
+  R: TCreditCheckResult;
+begin
+  R := TextFor(MakeC001, D(2026, 12, 1), ['P006', '1']);
+  Assert.AreEqual('INSUFFICIENT_STOCK', Join(R.HoldReasons));
+  Assert.AreEqual('INSUFFICIENT_STOCK', R.ReasonCode);
+  Assert.AreEqual(Int64(0), R.ShortfallCents);
+  Assert.AreEqual('Held: not enough stock of P006 (1 ordered, 0 available). ' +
+    '$700.00 in pending payments not yet counted.', R.ReasonText);
+end;
+
+procedure TStockTests.TypedTotalNeverGetsStockReason;
+var
+  R: TCreditCheckResult;
+begin
+  R := CheckCredit(MakeC001, 250000, D(2026, 12, 1));
+  Assert.AreEqual(0, Length(R.HoldReasons));
+  Assert.AreEqual(Ord(dcApprove), Ord(R.Decision));
+end;
+
+procedure TStockTests.PricesIgnoreStock;
+var
+  R: TCreditCheckResult;
+begin
+  R := TextFor(MakeC002, D(2026, 12, 1), ['P001', '61']);
+  Assert.AreEqual(Int64(61 * 900), R.OrderTotalCents);
+  Assert.AreEqual(60, R.Lines[0].AllocatedQuantity);
+  Assert.AreEqual(1, R.Lines[0].ShortQuantity);
+  Assert.AreEqual(Int64(61 * 900), R.Lines[0].LineTotalCents);
 end;
 
 function TLoaderTests.WriteTempFile(const Text: string): string;
@@ -1006,5 +1222,6 @@ initialization
   TDUnitX.RegisterTestFixture(TQuantityTests);
   TDUnitX.RegisterTestFixture(TPricingTests);
   TDUnitX.RegisterTestFixture(TProductLoaderTests);
+  TDUnitX.RegisterTestFixture(TStockTests);
 
 end.

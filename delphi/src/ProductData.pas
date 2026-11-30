@@ -22,6 +22,7 @@ uses
 
 const
   MaxPriceCents = 99999999999;
+  MaxAvailableQuantity = 9999;
 
 procedure Fail(const Path, Reason: string);
 begin
@@ -104,6 +105,7 @@ var
   I, Previous: Integer;
   P: TProduct;
   Named, ItemWhere: string;
+  Available: Int64;
 begin
   Result.Id := RequireString(Path, Where, Obj, 'id');
   if Result.Id = '' then
@@ -115,6 +117,11 @@ begin
   Result.Name := RequireString(Path, Named, Obj, 'name');
   if Result.Name = '' then
     Fail(Path, Named + ' has an empty "name"');
+  Available := RequireInt64(Path, Named, Obj, 'availableQuantity');
+  if (Available < 0) or (Available > MaxAvailableQuantity) then
+    Fail(Path, Named + ' "availableQuantity" ' + IntToStr(Available) + ' must be from 0 to ' +
+      IntToStr(MaxAvailableQuantity));
+  Result.AvailableQuantity := Integer(Available);
   Items := RequireArray(Path, Named, Obj, 'breaks');
   if Items.Count = 0 then
     Fail(Path, Named + ' has no "breaks"');
