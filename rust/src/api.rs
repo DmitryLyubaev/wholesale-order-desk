@@ -155,7 +155,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         );
     };
     let result = match priced {
-        Some(order) => check_priced_order(customer, &state.products, order, &as_of),
+        Some(order) => check_priced_order(customer, &state.products, order, &as_of, false),
         None => check_credit(customer, cents, &as_of),
     };
     axum::Json(result).into_response()

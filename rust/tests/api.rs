@@ -46,10 +46,10 @@ async fn one_cent_over_is_held() {
 }
 
 #[tokio::test]
-async fn overdue_and_over_limit_gives_sixteen_fields_and_both_reasons() {
+async fn overdue_and_over_limit_gives_eighteen_fields_and_both_reasons() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}"#).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_eq!(v.as_object().unwrap().len(), 18);
     assert_eq!(v["holdReasons"], serde_json::json!(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"]));
 }
 
@@ -58,7 +58,7 @@ async fn approve_writes_explicit_null_oldest_overdue_invoice() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"10.00","asOfDate":"2026-12-20"}"#).await;
     assert_eq!(status, StatusCode::OK);
     let o = v.as_object().unwrap();
-    assert_eq!(o.len(), 16);
+    assert_eq!(o.len(), 18);
     assert!(o["oldestOverdueInvoiceId"].is_null());
     assert!(o["oldestOverdueDays"].is_null());
     assert_eq!(v["holdReasons"], serde_json::json!([]));
@@ -216,7 +216,7 @@ async fn cc46_two_lines_over_http() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_eq!(v.as_object().unwrap().len(), 18);
     let lines = v["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
     for line in lines {
