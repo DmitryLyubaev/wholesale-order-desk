@@ -7,14 +7,21 @@ interface
 
 uses
   CreditRules,
-  PricingRules;
+  PricingRules,
+  OrderStore,
+  SavedOrders;
 
 function ResultToJson(const R: TCreditCheckResult): string;
 function ErrorToJson(const Code, Message: string): string;
+/// {"orderId", "saved", "result"}; orderId is null for a held save (IsSave and not Saved).
+function OutcomeToJson(const O: TOrderOutcome; IsSave: Boolean): string;
+/// {"orderId", "customerId", "orderTotalCents", "lines": [{"productId", "quantity"}]}
+function StoredOrderToJson(const O: TStoredOrder): string;
 
 implementation
 
 uses
+  System.SysUtils,
   System.JSON;
 
 function ResultToJson(const R: TCreditCheckResult): string;
@@ -113,6 +120,47 @@ begin
     Result := Outer.ToString;
   finally
     Outer.Free;
+  end;
+end;
+
+function OutcomeToJson(const O: TOrderOutcome; IsSave: Boolean): string;
+begin
+  // The result object is spliced in as text so its 20 fields stay exactly ResultToJson's.
+  Result := '{"orderId":';
+  if IsSave and not O.Saved then
+    Result := Result + 'null'
+  else
+    Result := Result + IntToStr(O.OrderId);
+  if O.Saved then
+    Result := Result + ',"saved":true'
+  else
+    Result := Result + ',"saved":false';
+  Result := Result + ',"result":' + ResultToJson(O.Result) + '}';
+end;
+
+function StoredOrderToJson(const O: TStoredOrder): string;
+var
+  Obj, LineObj: TJSONObject;
+  LineArray: TJSONArray;
+  Line: TStoredLine;
+begin
+  Obj := TJSONObject.Create;
+  try
+    Obj.AddPair('orderId', TJSONNumber.Create(O.OrderId));
+    Obj.AddPair('customerId', O.CustomerId);
+    Obj.AddPair('orderTotalCents', TJSONNumber.Create(O.OrderTotalCents));
+    LineArray := TJSONArray.Create;
+    Obj.AddPair('lines', LineArray);
+    for Line in O.Lines do
+    begin
+      LineObj := TJSONObject.Create;
+      LineArray.AddElement(LineObj);
+      LineObj.AddPair('productId', Line.ProductId);
+      LineObj.AddPair('quantity', TJSONNumber.Create(Line.Quantity));
+    end;
+    Result := Obj.ToString;
+  finally
+    Obj.Free;
   end;
 end;
 

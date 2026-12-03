@@ -6,6 +6,7 @@ uses
   System.SysUtils,
   DUnitX.TestFramework,
   DUnitX.Loggers.Console,
+  FireDAC.ConsoleUI.Wait,
   IsoDates in '..\src\IsoDates.pas',
   OverdueRules in '..\src\OverdueRules.pas',
   CreditRules in '..\src\CreditRules.pas',
@@ -14,7 +15,10 @@ uses
   ProductData in '..\src\ProductData.pas',
   StockRules in '..\src\StockRules.pas',
   CreditCheckJson in '..\src\CreditCheckJson.pas',
-  CreditRulesTestCases in 'CreditRulesTestCases.pas';
+  OrderStore in '..\src\OrderStore.pas',
+  SavedOrders in '..\src\SavedOrders.pas',
+  CreditRulesTestCases in 'CreditRulesTestCases.pas',
+  SavedOrderTests in 'SavedOrderTests.pas';
 
 var
   Runner: ITestRunner;
