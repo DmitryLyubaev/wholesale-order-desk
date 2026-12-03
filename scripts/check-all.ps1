@@ -3,9 +3,12 @@
 One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
 for --original-line with a typed total and for --original-line before --line, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the six failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+the seven failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
-demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port.
+demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port;
+demo-held-order-saved-bug.ps1 on 5195. It also checks that the Delphi CLI exits 1 for --save without --db.
+Both APIs run with a scratch order database (--db) and --allow-reset, so the scenarios can run;
+the repository's data folder is never written to.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
@@ -15,7 +18,8 @@ param(
     [int]$Demo1Port = 5199,
     [int]$Demo2Port = 5198,
     [int]$Demo4Port = 5197,
-    [int]$Demo5Port = 5196
+    [int]$Demo5Port = 5196,
+    [int]$Demo7Port = 5195
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -52,6 +56,7 @@ try {
     Assert-PortFree $Demo2Port
     Assert-PortFree $Demo4Port
     Assert-PortFree $Demo5Port
+    Assert-PortFree $Demo7Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi CLI rejects --allow-partial with a typed total' {
@@ -75,6 +80,13 @@ try {
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
     }
+    Invoke-Step 'Delphi CLI rejects --save without --db' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') --save C002 --line P001 20 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
@@ -86,17 +98,22 @@ try {
     Invoke-Step 'Build Rust API' { & cargo build --manifest-path rust/Cargo.toml --locked }
 
     Write-Host '== Start APIs'
+    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
     $started.Add((Start-Process dotnet -PassThru -WindowStyle Hidden -ArgumentList @(
         (Format-Arg (Join-Path $scratch 'csharp/WholesaleOrderDesk.Api.dll')),
         '--urls', "http://localhost:$CSharpPort",
         '--data', (Format-Arg (Join-Path $repoRoot 'data/customers.json')),
-        '--web', (Format-Arg (Join-Path $repoRoot 'web')))))
+        '--web', (Format-Arg (Join-Path $repoRoot 'web')),
+        '--db', (Format-Arg (Join-Path $scratch 'orders-csharp.db')),
+        '--allow-reset')))
     $started.Add((Start-Process (Join-Path $repoRoot 'rust/target/debug/wholesale_order_desk.exe') -PassThru -WindowStyle Hidden -ArgumentList @(
         '--port', "$RustPort",
         '--data', (Format-Arg (Join-Path $repoRoot 'data/customers.json')),
-        '--web', (Format-Arg (Join-Path $repoRoot 'web')))))
+        '--web', (Format-Arg (Join-Path $repoRoot 'web')),
+        '--db', (Format-Arg (Join-Path $scratch 'orders-rust.db')),
+        '--allow-reset')))
 
-    Invoke-Step 'Shared cases (Delphi, C#, Rust)' {
+    Invoke-Step 'Shared cases and scenarios (Delphi, C#, Rust)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') -Target all -WaitSeconds 120 `
             -CSharpUrl "http://localhost:$CSharpPort" -RustUrl "http://localhost:$RustPort"
     }
@@ -126,6 +143,9 @@ try {
     }
     Invoke-Step 'Demo 6: a reduction judged on quantities only (Delphi)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-quantities-only-reduction-bug.ps1')
+    }
+    Invoke-Step 'Demo 7: a held order saved anyway (C#)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-held-order-saved-bug.ps1') -Port $Demo7Port
     }
     $exitCode = 0
 }

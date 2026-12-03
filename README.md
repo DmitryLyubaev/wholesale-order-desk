@@ -1,8 +1,8 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (102 of them, as of release 6) on
-which all three show identical answers. Every later feature is added to the same three applications.
+ported to C# and Rust, with one frozen set of synthetic cases (102 of them, as of release 6) and, since release 7, twelve
+order scenarios, on which all three show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
 
@@ -203,6 +203,55 @@ amendment is checked as a fresh order, and the result says how much it adds or t
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-12-03-order-amendments-design.md](docs/superpowers/specs/2026-12-03-order-amendments-design.md).
 
+## Release 7: saved orders
+
+The clerk can now save an approved order, read it back by its number and amend it later. It is the
+first release that writes anything: each application keeps its orders in its own SQLite file. A
+saved order is a record only. It does not count against anyone's credit or stock, because that
+would change the meaning of every existing check; it is left for a later release.
+
+- **Save.** `POST /api/orders` takes the lines form of a credit check (`customerId`, `lines`,
+  optional `asOfDate` and `allowPartial`; a typed total or `originalLines` is `400
+  INVALID_REQUEST`). The check runs exactly as `POST /api/credit-checks` would. An approved order
+  is stored and answered `201 {"orderId": n, "saved": true, "result": ...}`; a held one is not
+  stored, takes no number and is answered `200 {"orderId": null, "saved": false, "result": ...}`.
+  `result` is the 20-field check body.
+- **Read.** `GET /api/orders/{orderId}` answers `{"orderId", "customerId", "orderTotalCents",
+  "lines": [{"productId", "quantity"}]}`. The number is 1 to 9 ASCII digits and above 0 (`001` is
+  order 1); anything else, or a number not stored, is `404 ORDER_NOT_FOUND`.
+- **Amend.** `POST /api/orders/{orderId}/amendments` takes `lines` and optionally `asOfDate` and
+  `allowPartial` (a `customerId`, `orderTotal` or `originalLines` is invalid). The stored customer
+  and the stored lines, as the original order, go into the release 6 check. An approved amendment
+  replaces the lines and the total and is answered `200` with `saved` true; a held one changes
+  nothing and is answered `200` with `saved` false. The order keeps its number.
+- **What is stored.** The customer, the priced total, and the lines as sent (split lines stay
+  split) with whole-number quantities. Order numbers are one more than the highest stored, so
+  they depend only on the order of successful saves.
+- **Database files and reset.** Both APIs take `--db <path>` and the bare switch `--allow-reset`.
+  The defaults are `orders-csharp.db` and `orders-rust.db` next to the customers file, and the
+  Delphi form uses `data/orders-delphi.db`; `data/*.db` is git-ignored. With `--allow-reset`,
+  `POST /api/test/reset` deletes every order and answers `204`; without it the answer is `404`
+  and nothing is deleted. The checker and all scripts use scratch files, never the defaults.
+  The schema is the same in all three (`orders` and `order_lines`), and the SQL stays within
+  SQLite 3.9, the version Delphi's FireDAC links statically.
+- **Delphi command line.** `--db <path>` is accepted by every form and opened only by the new
+  ones: `--save <customerId> --line <productId> <quantity> ...`, `--amend <orderId> --line ...`
+  and `--order <orderId>`. Each of the three requires `--db` (exit 1 without it). The output is
+  the API body; exit 2 is a 400 error, exit 3 is `CUSTOMER_NOT_FOUND` or `ORDER_NOT_FOUND`, and a
+  held order is a normal run (exit 0).
+- **Screens.** Both screens gain "Save order" (which becomes "Save amendment" while an order is
+  loaded) and an order number with "Load order". Loading an order fills in its customer and
+  lines and starts an amendment with those lines as the original. The release 6 "Start
+  amendment" is unchanged.
+- **Scenarios.** `spec/order-scenarios.json` holds 12 scenarios (OS-01 to OS-12) of save, amend
+  and read steps, each starting from an empty database, with the expected answers written down
+  before the code. The checker resets an API before each scenario and gives the Delphi command
+  line a fresh file. It now prints, for example, `csharp: 102/102 cases, 12/12 scenarios`.
+  The 102 cases and the 20-field body are unchanged.
+
+The rules, scenarios and API contract are in
+[docs/superpowers/specs/2026-12-04-saved-orders-design.md](docs/superpowers/specs/2026-12-04-saved-orders-design.md).
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -254,6 +303,12 @@ is approved (`Original $10,000.00 · Change -$5,000.00`):
 
 ![Browser page (C# backend) showing a cut: Original $10,000.00, Change -$5,000.00, approved](docs/screenshots/web-amendment.jpg)
 
+For release 7, a saved order on each screen:
+
+![Delphi desktop app showing a saved order](docs/screenshots/delphi-saved-order.png)
+
+![Browser page showing a saved order](docs/screenshots/web-saved-order.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -267,16 +322,22 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-full-stock-per-line-bug.ps1
 ./scripts/demo-whole-order-credit-bug.ps1
 ./scripts/demo-quantities-only-reduction-bug.ps1
+./scripts/demo-held-order-saved-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
-`check.ps1` and the demos from a third one.
+`check.ps1` and the demos from a third one. `check.ps1` also runs the order scenarios, which need
+an API started with `--allow-reset` and a scratch database, for example
+`dotnet run --project csharp/src/WholesaleOrderDesk.Api -- --db $env:TEMP/orders-csharp.db --allow-reset`
+(`--db` and `--allow-reset` work the same on the Rust API).
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs all six failure demonstrations. It also checks that
-the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total. It refuses to start
-if port 5101, 5102, 5196, 5197, 5198 or 5199 is already in use, so stop any API you started manually first.
+stops the APIs again (also on failure), then runs all seven failure demonstrations. The APIs run
+with a scratch order database in a temporary folder that is removed at the end. It also checks that
+the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
+for `--save` without `--db`. It refuses to start
+if port 5101, 5102 or 5195 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -293,11 +354,20 @@ windows-sys / windows-link crates that failed to build (no `dlltool`). Do not ru
 `cargo update` there. With the MSVC build tools installed the pins can probably be lifted; that
 is untested. CI builds with `--locked`.
 
+Release 7 adds `rusqlite` (0.37.0). On Windows it is declared without features, and
+`rust/build.rs` links it to `winsqlite3.dll`, the SQLite that ships in `C:\Windows\System32`:
+this machine has no working C compiler, so the `bundled` SQLite cannot be compiled. The script
+writes an empty `libsqlite3.a` into the build's output folder, so the library the crate asks for
+resolves, and passes the DLL's path to the linker. It does nothing off Windows or on the MSVC
+target. Off Windows (CI on `ubuntu-latest`) the dependency takes the `bundled` feature, so
+nothing needs installing. Delphi needs nothing either: FireDAC links its own SQLite 3.9.2.
+
 ## Continuous integration
 
 GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, the
-checker's own self-test, start the API, run the shared cases) and Rust (`cargo test`, build, start
-the API, run the shared cases). The failure demonstrations are not run in CI. **Delphi is built and
+checker's own self-test, start the API, run the shared cases and scenarios) and Rust (`cargo test`,
+build, start the API, run the shared cases and scenarios). Each API starts with a scratch `--db`
+in the runner's temporary folder and `--allow-reset`. The failure demonstrations are not run in CI. **Delphi is built and
 checked locally only**, because hosted runners have no Delphi compiler. CI therefore says nothing
 about the Delphi implementation.
 
@@ -338,13 +408,55 @@ shared cases detect that one mistake; none shows they detect every possible one.
   CC-91 (C002, original P005 × 1 and P002 × 26, amended P005 × 1 and P002 × 24): the amended order
   is $128.00 dearer because 24 of P002 lose the price break that 26 reach, and a fresh check holds
   it for credit, but under the bug it is approved as a reduction.
+- **Demo 7, `./scripts/demo-held-order-saved-bug.ps1` (C#, port 5195):** the one line that decides
+  whether to store an order (`var saved = result.Decision == "approve";`) becomes `var saved =
+  true;`, so a held save or amendment is stored anyway. The check itself still runs first, so
+  `result` never differs. 6 scenario steps are expected to fail (OS-02.1, OS-02.2, OS-07.2,
+  OS-07.3, OS-12.2, OS-12.3), 13 fields in all, and all 102 cases still pass. The headline step is
+  OS-02.1 (C002, P005 × 1, held for credit): it should answer `200` with `saved` false and no
+  order number, but answers `201` with order 1.
 
 ## Measured results
 
-Release 6, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit f48738d (the
+Release 7, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0) on commit 26c898c (the
+branch head before this README commit; the `check-all.ps1` and CI changes were uncommitted at
+the time):
+
+- the checker's self-test passed
+- the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
+  total, `--original-line` before `--line`, and `--save` without `--db`) passed, each asserting
+  exit code 1
+- delphi: 102/102 cases, 12/12 scenarios
+- csharp: 102/102 cases, 12/12 scenarios
+- rust: 102/102 cases, 12/12 scenarios
+- unit tests: DUnitX 202 passed, xUnit 319 passed, cargo 75 + 49 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 cases, 12/12 scenarios` and
+  `Demo passed: exactly the expected 2 cases failed`.
+- `demo-held-order-saved-bug.ps1` printed `csharp: 102/102 cases, 9/12 scenarios` and
+  `Demo passed: exactly the expected 6 steps failed`. For OS-02.1 (the held save) it reported:
+  - `status: expected 200, actual 201`
+  - `orderId: expected null, actual 1`
+  - `saved: expected false, actual true`
+  - and OS-02.2 then found the held order: `status: expected 404, actual 200`
+- Nothing was left listening on ports 5101, 5102 or 5195 to 5199 afterwards, and no `*.db` file
+  appeared in `data/`.
+
+There is no hosted CI result for release 7 in this section yet.
+
+Release 6 (history), local, same machine, 3 December 2026, one `check-all.ps1` run (exit code 0) on commit f48738d (the
 branch head before this README commit; the script change that adds the CLI step and demo 6 was
-uncommitted at the time):
+uncommitted at the time). These are historical numbers, from before the scenarios existed:
 
 - the checker's self-test passed
 - the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
@@ -509,8 +621,15 @@ an addition rather than a cut. The Delphi CLI's exit 1 for `--original-line` wit
 asserted by check-all. `originalLines` is trusted as supplied: nothing checks that it was ever an
 accepted order. Hosted CI has not been run for release 6.
 
+Not proven for release 7: Delphi and all seven demos were run on this machine only (CI runs C#
+and Rust). On this machine Rust links Windows' own SQLite (3.43.2) and Delphi its static SQLite
+3.9.2, while CI's Rust build uses the bundled SQLite, so the Linux build has not been run.
+The two screens were checked by hand only for the saved orders in the release 7 screenshots;
+the other scenarios reach the screens only through the API checks. Hosted CI has not been run
+for release 7.
+
 ## Later releases
 
-Not part of releases 1 to 6, to be added to the existing apps: saved orders (with the database
-they need). Also out of scope for now: editing customers, invoices or payments, authentication
+Not part of releases 1 to 7, to be added to the existing apps: open orders count against credit
+and stock. Also out of scope for now: editing customers, invoices or payments, authentication
 and deployment.
