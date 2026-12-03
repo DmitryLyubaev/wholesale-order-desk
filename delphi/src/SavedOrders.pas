@@ -6,12 +6,17 @@ unit SavedOrders;
 interface
 
 uses
+  System.SysUtils,
   IsoDates,
   PricingRules,
   CreditRules,
   OrderStore;
 
 type
+  /// Raised when a stored order's lines can no longer be priced (a stored product has left
+  /// the catalogue): the C#/Rust STORAGE_ERROR. Nothing is stored.
+  EStoredOrderUnpriced = class(Exception);
+
   TOrderOutcome = record
     Saved: Boolean;
     /// 0 for a held save.
@@ -24,15 +29,13 @@ function SaveCheckedOrder(Store: TOrderStore; const Customer: TCustomer;
   const Products: TArray<TProduct>; const Priced: TPricingResult; const AsOf: TIsoDate;
   AllowPartial: Boolean): TOrderOutcome;
 /// Prices the stored lines as the original, runs CheckAmendedOrder on the amendment, and
-/// replaces the stored lines and total when the decision is approve.
+/// replaces the stored lines and total when the decision is approve. Raises
+/// EStoredOrderUnpriced, changing nothing, when the stored lines cannot be priced.
 function AmendSavedOrder(Store: TOrderStore; const Order: TStoredOrder;
   const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
   const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
 
 implementation
-
-uses
-  System.SysUtils;
 
 /// One stored line per request line, in order (split lines stay split).
 function ToStoredLines(const Check: TCreditCheckResult): TArray<TStoredLine>;
@@ -74,6 +77,10 @@ begin
     Original[I].QuantityText := IntToStr(Order.Lines[I].Quantity);
   end;
   OriginalPriced := PriceOrder(Products, Original);
+  if OriginalPriced.Error <> peNone then
+    raise EStoredOrderUnpriced.CreateFmt(
+      'Stored order %d cannot be priced: line %d no longer matches the catalogue.',
+      [Order.OrderId, OriginalPriced.ErrorLine]);
   Result.Result := CheckAmendedOrder(Customer, Products, Priced, OriginalPriced, AsOf,
     AllowPartial);
   Result.Saved := Result.Result.Decision = dcApprove;

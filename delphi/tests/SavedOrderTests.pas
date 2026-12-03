@@ -34,6 +34,10 @@ type
     procedure ReplaceOrderReplacesLinesAndTotal;
     [Test]
     procedure ReopeningKeepsOrders;
+    [Test]
+    procedure TwoOpenStoresShareOneFile;
+    [Test]
+    procedure ConcurrentSavesAllSucceed;
   end;
 
   [TestFixture]
@@ -79,6 +83,8 @@ type
     procedure Os05AmendmentCutIsSaved;
     [Test]
     procedure Os07HeldAmendmentChangesNothing;
+    [Test]
+    procedure AmendingUnpriceableStoredOrderRaisesAndChangesNothing;
   end;
 
   [TestFixture]
@@ -108,10 +114,56 @@ type
 implementation
 
 uses
+  System.Classes,
   System.IOUtils,
   CustomerData,
   ProductData,
   CreditCheckJson;
+
+type
+  /// Saves Count orders through its own store; Error holds the first failure, if any.
+  TSaverThread = class(TThread)
+  private
+    FPath: string;
+    FCount: Integer;
+    FError: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(const Path: string; Count: Integer);
+    property Error: string read FError;
+  end;
+
+constructor TSaverThread.Create(const Path: string; Count: Integer);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FPath := Path;
+  FCount := Count;
+end;
+
+procedure TSaverThread.Execute;
+var
+  Store: TOrderStore;
+  L: TArray<TStoredLine>;
+  I: Integer;
+begin
+  SetLength(L, 1);
+  L[0].ProductId := 'P001';
+  L[0].Quantity := 20;
+  try
+    Store := TOrderStore.Create(FPath);
+    try
+      for I := 1 to FCount do
+        Store.SaveOrder('C002', 21000, L);
+    finally
+      Store.Free;
+    end;
+  except
+    on E: Exception do
+      FError := E.ClassName + ': ' + E.Message;
+  end;
+end;
 
 function TempDbPath: string;
 begin
@@ -260,6 +312,53 @@ begin
   end;
 end;
 
+procedure TOrderStoreTests.TwoOpenStoresShareOneFile;
+var
+  L: TArray<TStoredLine>;
+  Other: TOrderStore;
+  O: TStoredOrder;
+begin
+  { Two windows of the form, or the form and the command line, keep their stores open on
+    one file at the same time. }
+  SetLength(L, 1);
+  L[0] := MakeLine('P001', 20);
+  Other := TOrderStore.Create(FPath);
+  try
+    Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L));
+    Assert.AreEqual(Int64(2), Other.SaveOrder('C002', 21000, L));
+    Assert.IsTrue(FStore.TryLoadOrder(2, O));
+    Assert.IsTrue(Other.TryLoadOrder(1, O));
+  finally
+    Other.Free;
+  end;
+end;
+
+procedure TOrderStoreTests.ConcurrentSavesAllSucceed;
+const
+  PerThread = 50;
+var
+  A, B: TSaverThread;
+  O: TStoredOrder;
+begin
+  { Each save takes the write lock when it begins (BEGIN IMMEDIATE), so two writers queue
+    on the busy timeout instead of failing in a lock upgrade. }
+  A := TSaverThread.Create(FPath, PerThread);
+  B := TSaverThread.Create(FPath, PerThread);
+  try
+    A.Start;
+    B.Start;
+    A.WaitFor;
+    B.WaitFor;
+    Assert.AreEqual('', A.Error);
+    Assert.AreEqual('', B.Error);
+  finally
+    A.Free;
+    B.Free;
+  end;
+  Assert.IsTrue(FStore.TryLoadOrder(2 * PerThread, O));
+  Assert.IsFalse(FStore.TryLoadOrder(2 * PerThread + 1, O));
+end;
+
 { TOrderIdTests }
 
 procedure TOrderIdTests.ValidIds(const Text: string);
@@ -357,6 +456,38 @@ begin
   Assert.IsFalse(O.Saved);
   Assert.AreEqual(Int64(1), O.OrderId);
   Assert.IsTrue(O.Result.Decision = dcHold);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(Int64(21000), S.OrderTotalCents);
+  Assert.AreEqual(1, Integer(Length(S.Lines)));
+  Assert.AreEqual('P001', S.Lines[0].ProductId);
+  Assert.AreEqual(20, S.Lines[0].Quantity);
+end;
+
+procedure TSavedOrderLayerTests.AmendingUnpriceableStoredOrderRaisesAndChangesNothing;
+var
+  S: TStoredOrder;
+  Catalogue: TArray<TProduct>;
+  Amendment: TPricingResult;
+  I: Integer;
+begin
+  { The stored P001 has left the catalogue: the original cannot be priced, which C# and
+    Rust answer with 500 STORAGE_ERROR. }
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  SetLength(Catalogue, 0);
+  for I := 0 to High(FProducts) do
+    if FProducts[I].Id <> 'P001' then
+    begin
+      SetLength(Catalogue, Length(Catalogue) + 1);
+      Catalogue[High(Catalogue)] := FProducts[I];
+    end;
+  Amendment := PriceOne(Catalogue, 'P003', '5');
+  Assert.IsTrue(Amendment.Error = peNone);
+  Assert.WillRaise(
+    procedure
+    begin
+      AmendSavedOrder(FStore, S, FCustomer, Catalogue, Amendment, FAsOf, False);
+    end, EStoredOrderUnpriced);
   Assert.IsTrue(FStore.TryLoadOrder(1, S));
   Assert.AreEqual(Int64(21000), S.OrderTotalCents);
   Assert.AreEqual(1, Integer(Length(S.Lines)));

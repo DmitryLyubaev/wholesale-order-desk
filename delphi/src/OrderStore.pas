@@ -50,6 +50,7 @@ uses
   System.SysUtils,
   Data.DB,
   FireDAC.Stan.Intf,
+  FireDAC.Stan.Option,
   FireDAC.Stan.Def,
   FireDAC.Stan.Async,
   FireDAC.Stan.Param,
@@ -101,12 +102,27 @@ begin
   try
     FConn.DriverName := 'SQLite';
     FConn.Params.Values['Database'] := DbPath;
+    { FireDAC's defaults are LockingMode=Exclusive (locks held until the connection
+      closes, so a second form or the command line cannot use the file) and
+      Synchronous=Off (a crash can lose committed orders). }
+    FConn.Params.Values['LockingMode'] := 'Normal';
+    FConn.Params.Values['Synchronous'] := 'Full';
+    { A private cache locks the file per connection, as another process does; the static
+      SQLite otherwise shares one cache (and one file lock) across the process. }
+    FConn.Params.Values['SharedCache'] := 'False';
+    { FireDAC applies BusyTimeout (10 s) only with LockWait; without it a busy file fails
+      at once. }
+    FConn.UpdateOptions.LockWait := True;
+    { FireDAC.Phys.SQLite starts an xiSnapshot transaction with BEGIN IMMEDIATE, so a
+      write transaction takes the write lock when it begins, as in C# and Rust. }
+    FConn.TxOptions.Isolation := xiSnapshot;
     FConn.LoginPrompt := False;
     FConn.Open;
     FConn.ExecSQL(CreateOrdersSql);
     FConn.ExecSQL(CreateLinesSql);
   except
-    FConn.Free;
+    { The destructor runs after a constructor raises and frees FConn again. }
+    FreeAndNil(FConn);
     raise;
   end;
 end;
