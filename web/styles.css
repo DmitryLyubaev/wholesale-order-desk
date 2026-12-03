@@ -113,6 +113,14 @@ select, input {
 }
 .row button:disabled { opacity: 0.6; cursor: default; }
 
+/* Check row: wraps on narrow screens so nothing scrolls sideways. */
+.row-check { flex-wrap: wrap; }
+.row-check .field { flex: 1 1 9rem; }
+.row-check .field-date { flex: 0 0 9.5rem; }
+.check { display: flex; align-items: center; gap: 6px; padding: 8px 0; }
+.check input { width: auto; margin: 0; }
+.check label { margin: 0; white-space: nowrap; }
+
 .error { margin: 8px 0 0; color: var(--error); }
 
 .result { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
@@ -120,6 +128,7 @@ select, input {
 .decision { font-size: 2rem; font-weight: 700; letter-spacing: 0.04em; }
 .decision.approve { color: var(--approve); }
 .decision.hold { color: var(--hold); }
+.shipment { color: var(--muted); }
 .answered { color: var(--muted); font-size: 0.85rem; }
 
 [hidden] { display: none !important; }
