@@ -2,7 +2,8 @@ program CreditCheckCli;
 
 { Console entry point for the shared credit check cases.
   Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> [--as-of <YYYY-MM-DD>]
-    <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])
+    [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])
+  --allow-partial goes after --as-of and only with --line orders.
   Writes one UTF-8 JSON document (no BOM) to stdout.
   Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
   3 CUSTOMER_NOT_FOUND, 1 anything else. }
@@ -74,13 +75,13 @@ end;
 
 const
   Usage = 'Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> ' +
-    '[--as-of <YYYY-MM-DD>] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])';
+    '[--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])';
   MaxLines = 100;
 
 type
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText: string;
-    HasAsOf, HasLines: Boolean;
+    HasAsOf, HasLines, AllowPartial: Boolean;
     Lines: TArray<TOrderLineInput>;
   end;
 
@@ -104,13 +105,18 @@ begin
     Req.AsOfText := Args[I + 1];
     Inc(I, 2);
   end;
+  if (N >= I + 1) and (Args[I] = '--allow-partial') then
+  begin
+    Req.AllowPartial := True;
+    Inc(I);
+  end;
   if N < I + 2 then
     Exit;
   Req.CustomerId := Args[I];
   Inc(I);
   if Args[I] <> '--line' then
   begin
-    if N <> I + 1 then
+    if (N <> I + 1) or Req.AllowPartial then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);
@@ -205,7 +211,7 @@ begin
   end;
 
   if Req.HasLines then
-    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf)))
+    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf, Req.AllowPartial)))
   else
     WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
   Result := 0;
