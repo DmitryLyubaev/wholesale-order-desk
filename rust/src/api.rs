@@ -70,7 +70,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         error(
             StatusCode::BAD_REQUEST,
             "INVALID_REQUEST",
-            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, and an optional string asOfDate.",
+            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).",
         )
     };
     let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
@@ -117,6 +117,11 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
     if fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
         return invalid();
     }
+    let allow_partial = match fields.get("allowPartial") {
+        None => false,
+        Some(Value::Bool(flag)) if total_field.is_none() => *flag,
+        Some(_) => return invalid(),
+    };
     let (cents, priced) = if let Some(inputs) = &line_inputs {
         match price_order(&state.products, inputs) {
             Ok(order) => (order.order_total_cents, Some(order)),
@@ -155,7 +160,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         );
     };
     let result = match priced {
-        Some(order) => check_priced_order(customer, &state.products, order, &as_of),
+        Some(order) => check_priced_order(customer, &state.products, order, &as_of, allow_partial),
         None => check_credit(customer, cents, &as_of),
     };
     axum::Json(result).into_response()

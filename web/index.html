@@ -42,7 +42,7 @@
         </table>
       </div>
 
-      <div class="row">
+      <div class="row row-check">
         <div class="field">
           <label for="total">Order total</label>
           <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
@@ -51,6 +51,10 @@
           <label for="asOf">As of</label>
           <input id="asOf" type="date">
         </div>
+        <div class="check">
+          <input type="checkbox" id="partial" disabled>
+          <label for="partial">Ship what's in stock</label>
+        </div>
         <button type="submit" id="check">Check</button>
       </div>
       <p id="error" class="error" role="alert" hidden></p>
@@ -58,6 +62,7 @@
 
     <section id="result" class="result" aria-live="polite" hidden>
       <p class="available">Available credit <strong id="available"></strong></p>
+      <p id="shipment" class="shipment" hidden></p>
       <p id="decision" class="decision"></p>
       <p id="reason" class="reason"></p>
       <p id="answered" class="answered"></p>

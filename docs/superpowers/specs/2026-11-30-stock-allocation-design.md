@@ -351,3 +351,9 @@ green for C# and Rust on 76 out of 76.
 - The exact text of the pinned C# allocation line (fixed in the plan, then never changed).
 - Column headings, widths and how a short line is highlighted, keeping the sketch's content.
 - The wording of load-error messages for a bad `availableQuantity`.
+
+## Amendments
+
+- 3 December 2026 (release 5): every 200 body in the shared cases gained `shipTotalCents` and
+  `backOrderTotalCents` (both `null` here) after `lines`; demo 4's expected failure set gained
+  CC-84. See `2026-12-03-partial-fulfilment-design.md`.

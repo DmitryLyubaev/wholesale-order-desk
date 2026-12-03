@@ -27,6 +27,7 @@ type
     dtAsOf: TDateTimePicker;
     lblInputError: TLabel;
     lblAvailable: TLabel;
+    lblShipment: TLabel;
     lblDecision: TLabel;
     lblReason: TLabel;
     lblProduct: TLabel;
@@ -37,6 +38,7 @@ type
     btnAddLine: TButton;
     lvLines: TListView;
     btnRemoveLine: TButton;
+    chkShipPartial: TCheckBox;
     procedure FormCreate(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
@@ -44,6 +46,7 @@ type
     procedure cbProductChange(Sender: TObject);
     procedure btnAddLineClick(Sender: TObject);
     procedure btnRemoveLineClick(Sender: TObject);
+    procedure chkShipPartialClick(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
@@ -141,6 +144,7 @@ begin
   end;
   lblInputError.Caption := '';
   lblAvailable.Caption := '';
+  lblShipment.Caption := '';
   lblDecision.Caption := '';
   lblReason.Caption := '';
 end;
@@ -214,6 +218,7 @@ begin
   for I := 1 to 6 do
     Item.SubItems.Add('');
   SetTotalReadOnly(True);
+  chkShipPartial.Enabled := True;
   edQuantity.Text := '';
   ClearResult;
 end;
@@ -228,6 +233,8 @@ begin
     SetTotalReadOnly(False);
     edOrderTotal.Text := '';
     FTotalIsComputed := False;
+    chkShipPartial.Checked := False;
+    chkShipPartial.Enabled := False;
   end;
   ClearResult;
 end;
@@ -259,6 +266,11 @@ begin
 end;
 
 procedure TfrmMain.dtAsOfChange(Sender: TObject);
+begin
+  ClearResult;
+end;
+
+procedure TfrmMain.chkShipPartialClick(Sender: TObject);
 begin
   ClearResult;
 end;
@@ -303,8 +315,11 @@ begin
     edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
     FTotalIsComputed := True;
     R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
-      IsoDateFromDateTime(dtAsOf.Date));
+      IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked);
     ShowPriced(R.Lines);
+    if R.HasPartialTotals then
+      lblShipment.Caption := 'Ships ' + FormatMoney(R.ShipTotalCents) + BreakSeparator +
+        'Back order ' + FormatMoney(R.BackOrderTotalCents);
   end
   else
   begin

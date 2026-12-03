@@ -1,0 +1,49 @@
+{
+  "failures": [
+    {
+      "target": "rust",
+      "case": "CC-79",
+      "field": "decision"
+    },
+    {
+      "target": "rust",
+      "case": "CC-79",
+      "field": "reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "CC-79",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-79",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "rust",
+      "case": "CC-79",
+      "field": "holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "CC-81",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-81",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "rust",
+      "case": "CC-83",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "CC-83",
+      "field": "shortfallCents"
+    }
+  ]
+}

@@ -52,13 +52,17 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task OverdueAndOverLimitGivesSixteenFieldsAndBothReasons()
+    public async Task OverdueAndOverLimitGivesEighteenFieldsAndBothReasons()
     {
         var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(16, root.EnumerateObject().Count());
+        Assert.Equal(18, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+            root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
         Assert.Equal(new[] { "OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT" },
             root.GetProperty("holdReasons").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
@@ -70,7 +74,11 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(16, root.EnumerateObject().Count());
+        Assert.Equal(18, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+            root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
@@ -201,13 +209,17 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         """{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"},{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}""";
 
     [Fact]
-    public async Task LinesOrderGivesSixteenFieldsAndNineFieldLines()
+    public async Task LinesOrderGivesEighteenFieldsAndNineFieldLines()
     {
         var resp = await Post(TwoP001Lines);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(16, root.EnumerateObject().Count());
+        Assert.Equal(18, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+            root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
         Assert.Equal(12600, root.GetProperty("orderTotalCents").GetInt64());
         var lines = root.GetProperty("lines");
         Assert.Equal(2, lines.GetArrayLength());
@@ -274,6 +286,59 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         Assert.Contains("\"allocatedQuantity\":20,\"shortQuantity\":1",
             doc.RootElement.GetProperty("lines")[1].GetRawText());
+    }
+
+    private const string Cc79Lines =
+        "\"lines\":[{\"productId\":\"P006\",\"quantity\":\"2\"},{\"productId\":\"P001\",\"quantity\":\"60\"}]";
+
+    private const string InvalidRequestMessage =
+        "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+
+    [Fact]
+    public async Task AllowPartialTrueShipsWhatIsInStock()
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":true,\"asOfDate\":\"2026-12-01\"}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.EndsWith("\"shipTotalCents\":54000,\"backOrderTotalCents\":360000}", text);
+        Assert.Contains("Approved: ships $540.00 now, within available credit of $3,000.00. $3,600.00 on back order.", text);
+    }
+
+    [Fact]
+    public async Task AllowPartialFalseGivesNullsAndTheWholeOrderText()
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":false,\"asOfDate\":\"2026-12-01\"}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.EndsWith("\"shipTotalCents\":null,\"backOrderTotalCents\":null}", text);
+        Assert.Contains("Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available).", text);
+    }
+
+    [Theory]
+    [InlineData("\"allowPartial\":\"true\"")]
+    [InlineData("\"allowPartial\":1")]
+    [InlineData("\"allowPartial\":null")]
+    public async Task AllowPartialThatIsNotABooleanIsInvalidRequest(string field)
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + "," + field + "}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
+        Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task AllowPartialWithOrderTotalIsInvalidRequest(string value)
+    {
+        var resp = await Post("{\"customerId\":\"C002\",\"orderTotal\":\"10.00\",\"allowPartial\":" + value + "}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
+        Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
     }
 
     public static TheoryData<string> BadLineShapes() => new()

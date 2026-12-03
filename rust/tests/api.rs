@@ -46,10 +46,10 @@ async fn one_cent_over_is_held() {
 }
 
 #[tokio::test]
-async fn overdue_and_over_limit_gives_sixteen_fields_and_both_reasons() {
+async fn overdue_and_over_limit_gives_eighteen_fields_and_both_reasons() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}"#).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_eq!(v.as_object().unwrap().len(), 18);
     assert_eq!(v["holdReasons"], serde_json::json!(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"]));
 }
 
@@ -58,7 +58,7 @@ async fn approve_writes_explicit_null_oldest_overdue_invoice() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"10.00","asOfDate":"2026-12-20"}"#).await;
     assert_eq!(status, StatusCode::OK);
     let o = v.as_object().unwrap();
-    assert_eq!(o.len(), 16);
+    assert_eq!(o.len(), 18);
     assert!(o["oldestOverdueInvoiceId"].is_null());
     assert!(o["oldestOverdueDays"].is_null());
     assert_eq!(v["holdReasons"], serde_json::json!([]));
@@ -216,7 +216,7 @@ async fn cc46_two_lines_over_http() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 16);
+    assert_eq!(v.as_object().unwrap().len(), 18);
     let lines = v["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
     for line in lines {
@@ -380,4 +380,50 @@ async fn cc69_second_line_is_allocated_from_remaining_stock() {
     assert_eq!(v["lines"][1]["allocatedQuantity"], 20);
     assert_eq!(v["lines"][1]["shortQuantity"], 1);
     assert!(text.contains(r#""allocatedQuantity":20,"shortQuantity":1"#), "{text}");
+}
+
+const PARTIAL_LINES: &str = r#"[{"productId":"P006","quantity":"2"},{"productId":"P001","quantity":"60"}]"#;
+const NEW_INVALID_MESSAGE: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+
+#[tokio::test]
+async fn cc79_allow_partial_true_ships_what_is_in_stock() {
+    let (status, text) = post_raw(&format!(
+        r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":true,"asOfDate":"2026-12-01"}}"#
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text.ends_with(r#""shipTotalCents":54000,"backOrderTotalCents":360000}"#), "{text}");
+}
+
+#[tokio::test]
+async fn allow_partial_false_gives_null_amounts_and_release_four_text() {
+    let (status, text) = post_raw(&format!(
+        r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":false,"asOfDate":"2026-12-01"}}"#
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v["shipTotalCents"].is_null());
+    assert!(v["backOrderTotalCents"].is_null());
+    assert_eq!(
+        v["reasonText"],
+        "Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available)."
+    );
+}
+
+#[tokio::test]
+async fn bad_allow_partial_is_invalid_request() {
+    let bodies = [
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":"true"}}"#),
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":1}}"#),
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":null}}"#),
+        r#"{"customerId":"C002","orderTotal":"10.00","allowPartial":true}"#.to_string(),
+        r#"{"customerId":"C002","orderTotal":"10.00","allowPartial":false}"#.to_string(),
+    ];
+    for body in bodies {
+        let (status, v) = post(&body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(v["error"]["code"], "INVALID_REQUEST", "{body}");
+        assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE, "{body}");
+    }
 }

@@ -74,6 +74,16 @@ begin
     end
     else
       Obj.AddPair('lines', TJSONNull.Create);
+    if R.HasPartialTotals then
+    begin
+      Obj.AddPair('shipTotalCents', TJSONNumber.Create(R.ShipTotalCents));
+      Obj.AddPair('backOrderTotalCents', TJSONNumber.Create(R.BackOrderTotalCents));
+    end
+    else
+    begin
+      Obj.AddPair('shipTotalCents', TJSONNull.Create);
+      Obj.AddPair('backOrderTotalCents', TJSONNull.Create);
+    end;
     Result := Obj.ToString;
   finally
     Obj.Free;

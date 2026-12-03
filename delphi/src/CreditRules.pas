@@ -48,6 +48,8 @@ type
     OldestOverdueDays: Integer;
     HasLines: Boolean;
     Lines: TArray<TPricedLine>;
+    HasPartialTotals: Boolean;
+    ShipTotalCents, BackOrderTotalCents: Int64;
   end;
 
 /// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
@@ -61,9 +63,12 @@ function PendingPaymentsCents(const Customer: TCustomer): Int64;
 function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
   const AsOf: TIsoDate): TCreditCheckResult;
 /// Allocates stock to the priced lines, then checks credit and stock on the priced order's
-/// total, with the allocated lines attached to the result.
+/// total, with the allocated lines attached to the result. With AllowPartial the result also
+/// carries the ship and back order amounts; when some line ships and some line is short, credit
+/// is checked on the shipment alone and stock is no longer a hold reason.
 function CheckPricedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
-  const Priced: TPricingResult; const AsOf: TIsoDate): TCreditCheckResult;
+  const Priced: TPricingResult; const AsOf: TIsoDate;
+  AllowPartial: Boolean = False): TCreditCheckResult;
 function DecisionToString(D: TDecision): string;
 
 implementation
@@ -190,8 +195,11 @@ begin
     Result := 'hold';
 end;
 
-function CheckWithStock(const Customer: TCustomer; OrderTotalCents: Int64;
-  const AsOf: TIsoDate; const Shortages: TArray<TStockShortage>): TCreditCheckResult;
+// CreditCents is the amount checked against available credit: the order total, or the
+// shipment when Partial applies (then BackOrderCents is the sentence's amount).
+function CheckWithStock(const Customer: TCustomer; OrderTotalCents, CreditCents: Int64;
+  const AsOf: TIsoDate; const Shortages: TArray<TStockShortage>; Partial: Boolean;
+  ShipCents, BackOrderCents: Int64): TCreditCheckResult;
 var
   Overdue: TOverdueSummary;
   Exceeds: Boolean;
@@ -212,10 +220,13 @@ begin
   Result.OldestOverdueDays := Overdue.OldestDays;
   Result.HasLines := False;
   Result.Lines := nil;
+  Result.HasPartialTotals := False;
+  Result.ShipTotalCents := 0;
+  Result.BackOrderTotalCents := 0;
 
-  Exceeds := OrderTotalCents > Result.AvailableCreditCents;
+  Exceeds := CreditCents > Result.AvailableCreditCents;
   if Exceeds then
-    Result.ShortfallCents := OrderTotalCents - Result.AvailableCreditCents
+    Result.ShortfallCents := CreditCents - Result.AvailableCreditCents
   else
     Result.ShortfallCents := 0;
 
@@ -240,8 +251,13 @@ begin
   begin
     Result.Decision := dcApprove;
     Result.ReasonCode := 'WITHIN_AVAILABLE_CREDIT';
-    Result.ReasonText := 'Approved: order is within available credit of ' +
-      FormatMoney(Result.AvailableCreditCents) + '.';
+    if Partial then
+      Result.ReasonText := 'Approved: ships ' + FormatMoney(ShipCents) +
+        ' now, within available credit of ' + FormatMoney(Result.AvailableCreditCents) + '. ' +
+        FormatMoney(BackOrderCents) + ' on back order.'
+    else
+      Result.ReasonText := 'Approved: order is within available credit of ' +
+        FormatMoney(Result.AvailableCreditCents) + '.';
     Exit;
   end;
 
@@ -258,11 +274,18 @@ begin
         FormatMoney(Result.ShortfallCents) + '.';
   end
   else if Exceeds then
-    Result.ReasonText := 'Held: order exceeds available credit of ' +
-      FormatMoney(Result.AvailableCreditCents) + ' by ' +
-      FormatMoney(Result.ShortfallCents) + '.'
+  begin
+    if Partial then
+      Result.ReasonText := 'Held: the shipment exceeds available credit of '
+    else
+      Result.ReasonText := 'Held: order exceeds available credit of ';
+    Result.ReasonText := Result.ReasonText + FormatMoney(Result.AvailableCreditCents) + ' by ' +
+      FormatMoney(Result.ShortfallCents) + '.';
+  end
   else
     Result.ReasonText := '';
+  if Partial then
+    Result.ReasonText := Result.ReasonText + ' ' + FormatMoney(BackOrderCents) + ' on back order.';
   if Length(Shortages) > 0 then
   begin
     Items := '';
@@ -286,19 +309,48 @@ end;
 function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
   const AsOf: TIsoDate): TCreditCheckResult;
 begin
-  Result := CheckWithStock(Customer, OrderTotalCents, AsOf, nil);
+  Result := CheckWithStock(Customer, OrderTotalCents, OrderTotalCents, AsOf, nil, False, 0, 0);
 end;
 
 function CheckPricedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
-  const Priced: TPricingResult; const AsOf: TIsoDate): TCreditCheckResult;
+  const Priced: TPricingResult; const AsOf: TIsoDate;
+  AllowPartial: Boolean = False): TCreditCheckResult;
 var
   Lines: TArray<TPricedLine>;
+  Line: TPricedLine;
+  ShipCents, BackCents: Int64;
+  AnyShips, AnyShort, Partial: Boolean;
 begin
   Lines := Copy(Priced.Lines);
   AllocateStock(Products, Lines);
-  Result := CheckWithStock(Customer, Priced.OrderTotalCents, AsOf, StockShortages(Products, Lines));
+  ShipCents := 0;
+  BackCents := 0;
+  AnyShips := False;
+  AnyShort := False;
+  for Line in Lines do
+  begin
+    Inc(ShipCents, Int64(Line.AllocatedQuantity) * Line.UnitPriceCents);
+    Inc(BackCents, Int64(Line.ShortQuantity) * Line.UnitPriceCents);
+    if Line.AllocatedQuantity > 0 then
+      AnyShips := True;
+    if Line.ShortQuantity > 0 then
+      AnyShort := True;
+  end;
+  Partial := AllowPartial and AnyShips and AnyShort;
+  if Partial then
+    Result := CheckWithStock(Customer, Priced.OrderTotalCents, ShipCents, AsOf, nil, True,
+      ShipCents, BackCents)
+  else
+    Result := CheckWithStock(Customer, Priced.OrderTotalCents, Priced.OrderTotalCents, AsOf,
+      StockShortages(Products, Lines), False, 0, 0);
   Result.HasLines := True;
   Result.Lines := Lines;
+  if AllowPartial then
+  begin
+    Result.HasPartialTotals := True;
+    Result.ShipTotalCents := ShipCents;
+    Result.BackOrderTotalCents := BackCents;
+  end;
 end;
 
 end.

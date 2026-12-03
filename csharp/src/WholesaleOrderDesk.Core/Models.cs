@@ -17,7 +17,7 @@ public sealed record CreditCheckResult(string CustomerId, string CustomerName,
     string ReasonCode, string ReasonText, long ShortfallCents,
     IReadOnlyList<string> HoldReasons, long OverdueCents,
     string? OldestOverdueInvoiceId, int? OldestOverdueDays,
-    IReadOnlyList<PricedLine>? Lines);
+    IReadOnlyList<PricedLine>? Lines, long? ShipTotalCents, long? BackOrderTotalCents);
 
 public sealed class CustomerDataException(string message) : Exception(message);
 

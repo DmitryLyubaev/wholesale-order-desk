@@ -93,6 +93,8 @@ pub struct CreditCheckResult {
     pub oldest_overdue_invoice_id: Option<String>,
     pub oldest_overdue_days: Option<i64>,
     pub lines: Option<Vec<PricedLine>>,
+    pub ship_total_cents: Option<i64>,
+    pub back_order_total_cents: Option<i64>,
 }
 
 /// Open invoices minus cleared payments. Cancelled invoices and pending payments are ignored.
@@ -127,23 +129,40 @@ pub fn pending_payments_cents(c: &Customer) -> i64 {
 /// Holds on an overdue invoice or when the order exceeds available credit
 /// (limit minus balance owed, unclamped); otherwise approves.
 pub fn check_credit(c: &Customer, order_total_cents: i64, as_of: &IsoDate) -> CreditCheckResult {
-    evaluate(c, order_total_cents, &[], as_of)
+    evaluate(c, order_total_cents, &[], None, false, as_of)
 }
 
 /// The shared routine: credit and overdue as `check_credit` always did, then stock shortages
-/// (empty for a typed total), with the pending sentence closing every hold.
+/// (empty for a typed total), with the pending sentence closing every hold. With `allow_partial`
+/// and priced lines, the shipment amounts are reported, and when the order is split (something
+/// ships, something is short) credit is checked against the shipment alone.
 fn evaluate(
     c: &Customer,
     order_total_cents: i64,
     short: &[StockShortage],
+    lines: Option<&[PricedLine]>,
+    allow_partial: bool,
     as_of: &IsoDate,
 ) -> CreditCheckResult {
     let balance = balance_owed_cents(c);
     let pending = pending_payments_cents(c);
     let available = c.credit_limit_cents - balance;
     let overdue = summarise_overdue(c, as_of);
-    let exceeds = order_total_cents > available;
-    let shortfall = if exceeds { order_total_cents - available } else { 0 };
+    let priced = lines.unwrap_or(&[]);
+    let ship_total_cents: i64 = priced
+        .iter()
+        .map(|l| i64::from(l.allocated_quantity) * l.unit_price_cents)
+        .sum();
+    let back_order_total_cents: i64 = priced
+        .iter()
+        .map(|l| i64::from(l.short_quantity) * l.unit_price_cents)
+        .sum();
+    let partial = allow_partial
+        && priced.iter().any(|l| l.allocated_quantity > 0)
+        && priced.iter().any(|l| l.short_quantity > 0);
+    let credit_cents = if partial { ship_total_cents } else { order_total_cents };
+    let exceeds = credit_cents > available;
+    let shortfall = if exceeds { credit_cents - available } else { 0 };
 
     let mut hold_reasons: Vec<&'static str> = Vec::new();
     let mut sentences: Vec<String> = Vec::new();
@@ -157,10 +176,12 @@ fn evaluate(
         ));
     }
     if exceeds {
-        let (lead, label) = if hold_reasons.is_empty() {
-            ("Held: order", "exceeds")
-        } else {
+        let (lead, label) = if !hold_reasons.is_empty() {
             ("It also", "exceeds")
+        } else if partial {
+            ("Held: the shipment", "exceeds")
+        } else {
+            ("Held: order", "exceeds")
         };
         hold_reasons.push("EXCEEDS_AVAILABLE_CREDIT");
         sentences.push(format!(
@@ -169,7 +190,7 @@ fn evaluate(
             format_money(shortfall)
         ));
     }
-    if !short.is_empty() {
+    if !short.is_empty() && !partial {
         let items: Vec<String> = short
             .iter()
             .map(|s| {
@@ -190,13 +211,24 @@ fn evaluate(
     let (decision, reason_code) = match hold_reasons.first() {
         Some(first) => ("hold", *first),
         None => {
-            sentences.push(format!(
-                "Approved: order is within available credit of {}.",
-                format_money(available)
-            ));
+            sentences.push(if partial {
+                format!(
+                    "Approved: ships {} now, within available credit of {}.",
+                    format_money(ship_total_cents),
+                    format_money(available)
+                )
+            } else {
+                format!(
+                    "Approved: order is within available credit of {}.",
+                    format_money(available)
+                )
+            });
             ("approve", "WITHIN_AVAILABLE_CREDIT")
         }
     };
+    if partial {
+        sentences.push(format!("{} on back order.", format_money(back_order_total_cents)));
+    }
     if decision == "hold" && pending > 0 {
         sentences.push(format!(
             "{} in pending payments not yet counted.",
@@ -225,20 +257,24 @@ fn evaluate(
         oldest_overdue_invoice_id: oldest_id,
         oldest_overdue_days: oldest_days,
         lines: None,
+        ship_total_cents: (allow_partial && lines.is_some()).then_some(ship_total_cents),
+        back_order_total_cents: (allow_partial && lines.is_some()).then_some(back_order_total_cents),
     }
 }
 
-/// Checks a priced order: the credit and overdue rules are `check_credit`'s, the lines ride along.
+/// Checks a priced order and carries the lines along. With `allow_partial` the credit rule is checked
+/// against the shipment (what is in stock), not the whole order; the overdue rule is unchanged.
 pub fn check_priced_order(
     c: &Customer,
     products: &[Product],
     order: PricedOrder,
     as_of: &IsoDate,
+    allow_partial: bool,
 ) -> CreditCheckResult {
     let mut lines = order.lines;
     allocate(products, &mut lines);
     let short = shortages(products, &lines);
-    let mut result = evaluate(c, order.order_total_cents, &short, as_of);
+    let mut result = evaluate(c, order.order_total_cents, &short, Some(&lines), allow_partial, as_of);
     result.lines = Some(lines);
     result
 }
@@ -381,17 +417,13 @@ mod tests {
     }
 
     #[test]
-    fn result_serializes_exactly_the_sixteen_contract_fields() {
+    fn result_serializes_exactly_the_eighteen_contract_fields() {
         let r = check_credit(&customer("C001"), 250001, &asof());
         let value = serde_json::to_value(&r).unwrap();
-        let mut keys: Vec<&str> = value
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(|k| k.as_str())
-            .collect();
-        keys.sort();
-        let mut expected = vec![
+        assert_eq!(value.as_object().unwrap().len(), 18);
+        let text = serde_json::to_string(&r).unwrap();
+        let mut from = 0;
+        for key in [
             "customerId",
             "customerName",
             "creditLimitCents",
@@ -408,18 +440,120 @@ mod tests {
             "oldestOverdueInvoiceId",
             "oldestOverdueDays",
             "lines",
-        ];
-        expected.sort();
-        assert_eq!(keys, expected);
+            "shipTotalCents",
+            "backOrderTotalCents",
+        ] {
+            let at = text[from..]
+                .find(&format!("\"{key}\":"))
+                .unwrap_or_else(|| panic!("{key} out of order: {text}"));
+            from += at;
+        }
         assert_eq!(value["decision"], "hold");
         assert_eq!(value["shortfallCents"], 1);
-        assert!(value.as_object().unwrap().contains_key("lines"));
         assert!(value["lines"].is_null());
+        assert!(value["shipTotalCents"].is_null());
+        assert!(value["backOrderTotalCents"].is_null());
+        assert!(text.ends_with(r#""lines":null,"shipTotalCents":null,"backOrderTotalCents":null}"#));
     }
 
     #[test]
-    fn typed_total_result_has_no_lines() {
-        assert!(check_credit(&customer("C001"), 250000, &asof()).lines.is_none());
+    fn typed_total_result_has_no_lines_or_partial_amounts() {
+        let r = check_credit(&customer("C001"), 250000, &asof());
+        assert!(r.lines.is_none());
+        assert_eq!(r.ship_total_cents, None);
+        assert_eq!(r.back_order_total_cents, None);
+    }
+
+    #[test]
+    fn shared_partial_table() {
+        const T: &str = "Approved: ships $540.00 now, within available credit of $3,000.00.";
+        let approve_t = format!("{T} $9.00 on back order.");
+        let approve_u = format!("{T} $3,600.00 on back order.");
+        let none: Vec<&str> = vec![];
+        #[allow(clippy::type_complexity)]
+        let cases: Vec<(&str, &str, Vec<(&str, &str)>, bool, Option<(i64, i64)>, &str, Vec<&str>, i64, String)> = vec![
+            ("C002", "2026-12-01", vec![("P001", "61")], true, Some((54000, 900)), "approve", none.clone(), 0, approve_t),
+            (
+                "C002", "2026-12-01", vec![("P001", "60")], true, Some((54000, 0)), "approve", none.clone(), 0,
+                "Approved: order is within available credit of $3,000.00.".into(),
+            ),
+            (
+                "C002", "2026-12-01", vec![("P006", "2"), ("P001", "60")], true, Some((54000, 360000)),
+                "approve", none, 0, approve_u,
+            ),
+            (
+                "C002", "2026-12-01", vec![("P006", "2"), ("P001", "60")], false, None, "hold",
+                vec!["EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"], 114000,
+                "Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available).".into(),
+            ),
+            (
+                "C002", "2026-12-01", vec![("P004", "6")], true, Some((920000, 460000)), "hold",
+                vec!["EXCEEDS_AVAILABLE_CREDIT"], 620000,
+                "Held: the shipment exceeds available credit of $3,000.00 by $6,200.00. $4,600.00 on back order.".into(),
+            ),
+            (
+                "C002", "2026-12-01", vec![("P006", "1")], true, Some((0, 180000)), "hold",
+                vec!["INSUFFICIENT_STOCK"], 0,
+                "Held: not enough stock of P006 (1 ordered, 0 available).".into(),
+            ),
+            (
+                "C006", "2027-01-15", vec![("P001", "61")], true, Some((54000, 900)), "hold",
+                vec!["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], 74000,
+                "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $740.00. $9.00 on back order.".into(),
+            ),
+            (
+                "C001", "2026-12-01", vec![("P004", "6")], true, Some((920000, 460000)), "hold",
+                vec!["EXCEEDS_AVAILABLE_CREDIT"], 670000,
+                "Held: the shipment exceeds available credit of $2,500.00 by $6,700.00. $4,600.00 on back order. $700.00 in pending payments not yet counted.".into(),
+            ),
+        ];
+        for (n, (customer_id, as_of, lines, allow, amounts, decision, reasons, shortfall, text)) in
+            cases.into_iter().enumerate()
+        {
+            let products = stock_catalogue();
+            let inputs: Vec<OrderLineInput> = lines
+                .iter()
+                .map(|(p, q)| OrderLineInput { product_id: (*p).into(), quantity: (*q).into() })
+                .collect();
+            let priced = price_order(&products, &inputs).unwrap();
+            let r = check_priced_order(&customer(customer_id), &products, priced, &at(as_of), allow);
+            assert_eq!(r.decision, decision, "row {n}");
+            assert_eq!(r.hold_reasons, reasons, "row {n}");
+            assert_eq!(r.shortfall_cents, shortfall, "row {n}");
+            assert_eq!(r.reason_text, text, "row {n}");
+            assert_eq!((r.ship_total_cents, r.back_order_total_cents), match amounts {
+                Some((s, b)) => (Some(s), Some(b)),
+                None => (None, None),
+            }, "row {n}");
+        }
+    }
+
+    #[test]
+    fn partial_overdue_hold_when_the_shipment_fits() {
+        let products = stock_catalogue();
+        let line = |p: &str, q: &str| OrderLineInput { product_id: p.into(), quantity: q.into() };
+        let priced = price_order(&products, &[line("P001", "61")]).unwrap();
+        let r = check_priced_order(&customer("C001"), &products, priced, &at("2026-12-21"), true);
+        assert_eq!(r.decision, "hold");
+        assert_eq!(r.reason_code, "OVERDUE_INVOICE");
+        assert_eq!(r.hold_reasons, vec!["OVERDUE_INVOICE"]);
+        assert_eq!(r.shortfall_cents, 0);
+        assert_eq!(r.ship_total_cents, Some(54000));
+        assert_eq!(r.back_order_total_cents, Some(900));
+        assert_eq!(
+            r.reason_text,
+            "Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. $9.00 on back order. $700.00 in pending payments not yet counted."
+        );
+    }
+
+    #[test]
+    fn partial_off_is_release_four_for_a_mixed_order() {
+        let products = stock_catalogue();
+        let line = |p: &str, q: &str| OrderLineInput { product_id: p.into(), quantity: q.into() };
+        let priced = price_order(&products, &[line("P001", "61")]).unwrap();
+        let r = check_priced_order(&customer("C002"), &products, priced, &asof(), false);
+        assert_eq!(r.reason_text, "Held: not enough stock of P001 (61 ordered, 60 available).");
+        assert_eq!((r.ship_total_cents, r.back_order_total_cents), (None, None));
     }
 
     fn cc48_catalogue() -> Vec<Product> {
@@ -445,7 +579,7 @@ mod tests {
         let priced =
             price_order(&cc48_catalogue(), &[line("P004", "1"), line("P002", "25"), line("P003", "1")])
                 .unwrap();
-        let r = check_priced_order(&c002, &cc48_catalogue(), priced, &asof());
+        let r = check_priced_order(&c002, &cc48_catalogue(), priced, &asof(), false);
         assert_eq!(r.order_total_cents, 301999);
         assert_eq!(r.decision, "hold");
         assert_eq!(r.reason_code, "EXCEEDS_AVAILABLE_CREDIT");
@@ -455,7 +589,7 @@ mod tests {
         let totals: Vec<i64> = lines.iter().map(|l| l.line_total_cents).collect();
         assert_eq!(totals, vec![250000, 50000, 1999]);
         let value = serde_json::to_value(&r).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 16);
+        assert_eq!(value.as_object().unwrap().len(), 18);
         assert_eq!(value["lines"].as_array().unwrap().len(), 3);
     }
 
@@ -516,7 +650,7 @@ mod tests {
         let products = stock_catalogue();
         let input = OrderLineInput { product_id: product.into(), quantity: quantity.into() };
         let priced = price_order(&products, &[input]).unwrap();
-        check_priced_order(&customer(customer_id), &products, priced, &at(as_of))
+        check_priced_order(&customer(customer_id), &products, priced, &at(as_of), false)
     }
 
     #[test]
@@ -567,7 +701,7 @@ mod tests {
         let line = |p: &str, q: &str| OrderLineInput { product_id: p.into(), quantity: q.into() };
         let priced =
             price_order(&products, &[line("P006", "1"), line("P001", "61"), line("P006", "1")]).unwrap();
-        let r = check_priced_order(&customer("C002"), &products, priced, &asof());
+        let r = check_priced_order(&customer("C002"), &products, priced, &asof(), false);
         assert!(
             r.reason_text.ends_with(
                 "not enough stock of P006 (2 ordered, 0 available), P001 (61 ordered, 60 available)."

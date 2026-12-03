@@ -1,9 +1,10 @@
 #requires -Version 7
 <#
-One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
+One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the four failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
-demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197.
+the five failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
+demo-whole-order-credit-bug.ps1 on 5196.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
@@ -12,7 +13,8 @@ param(
     [int]$RustPort = 5102,
     [int]$Demo1Port = 5199,
     [int]$Demo2Port = 5198,
-    [int]$Demo4Port = 5197
+    [int]$Demo4Port = 5197,
+    [int]$Demo5Port = 5196
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -48,8 +50,16 @@ try {
     Assert-PortFree $Demo1Port
     Assert-PortFree $Demo2Port
     Assert-PortFree $Demo4Port
+    Assert-PortFree $Demo5Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
+    Invoke-Step 'Delphi CLI rejects --allow-partial with a typed total' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') --allow-partial C002 2500 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
@@ -95,6 +105,9 @@ try {
     }
     Invoke-Step 'Demo 4: full stock for every line (C#)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-full-stock-per-line-bug.ps1') -Port $Demo4Port
+    }
+    Invoke-Step 'Demo 5: credit checked against the whole order (Rust)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-whole-order-credit-bug.ps1') -Port $Demo5Port
     }
     $exitCode = 0
 }

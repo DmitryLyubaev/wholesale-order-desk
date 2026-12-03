@@ -1,18 +1,22 @@
 # Stand-in for CreditCheckCli.exe, used only to self-test check.ps1.
 # Same arguments as the real CLI:
-#   --data <path> --products <path> [--as-of <date>] <customerId> <orderTotal>
-#   --data <path> --products <path> [--as-of <date>] <customerId> --line <productId> <quantity> [--line ...]
+#   --data <path> --products <path> [--as-of <date>] [--allow-partial] <customerId> <orderTotal>
+#   --data <path> --products <path> [--as-of <date>] [--allow-partial] <customerId> --line <productId> <quantity> [--line ...]
+# --allow-partial is a switch (not positional); a case matches only when its request.allowPartial -eq $true
+# equals whether the switch was given.
 # Positional $args on purpose: a param block would treat --data as an abbreviated parameter name.
 # An omitted --as-of ($null) is not the same as an empty one ('').
 $AsOf = $null
 $Products = $null
 $FakeLines = @()
+$AllowPartial = $false
 $positional = @()
 for ($i = 0; $i -lt $args.Count; $i++) {
     $a = [string]$args[$i]
     if ($a -ceq '--data') { $i++ }
     elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
     elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
+    elseif ($a -ceq '--allow-partial') { $AllowPartial = $true }
     elseif ($a -ceq '--line') { $FakeLines += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
     else { $positional += $a }
 }
@@ -22,7 +26,7 @@ $OrderTotal = $positional[1]
 $ErrorActionPreference = 'Stop'
 $casesPath = if ($env:FAKE_CASES_PATH) { $env:FAKE_CASES_PATH } else { Join-Path $PSScriptRoot '../../spec/credit-check-cases.json' }
 $cases = (Get-Content -LiteralPath $casesPath -Raw -Encoding UTF8 | ConvertFrom-Json).cases
-# A case matches on customerId, then the order total or the exact ordered lines, then asOfDate.
+# A case matches on customerId, then the order total or the exact ordered lines, then asOfDate, then allowPartial.
 function Test-LinesMatch($caseLines) {
     if ($null -eq $caseLines) { return $FakeLines.Count -eq 0 }
     $caseLines = @($caseLines)
@@ -35,7 +39,8 @@ function Test-LinesMatch($caseLines) {
 $case = $cases | Where-Object {
     $caseAsOf = $_.request.asOfDate
     $hasLines = $null -ne $_.request.lines
-    $_.request.customerId -ceq $CustomerId -and
+    $caseAllowPartial = ($_.request.allowPartial -eq $true)
+    $_.request.customerId -ceq $CustomerId -and ($caseAllowPartial -eq $AllowPartial) -and
         ($(if ($hasLines) { $null -eq $OrderTotal } else { $_.request.orderTotal -ceq $OrderTotal })) -and (Test-LinesMatch $_.request.lines) -and
         (($null -eq $caseAsOf -and $null -eq $AsOf) -or ($null -ne $caseAsOf -and $null -ne $AsOf -and $caseAsOf -ceq $AsOf))
 } | Select-Object -First 1

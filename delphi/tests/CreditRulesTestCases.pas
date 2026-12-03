@@ -288,6 +288,35 @@ type
   end;
 
   [TestFixture]
+  TPartialTests = class
+  private
+    function Check(const CustomerId, AsOfText, Spec: string; AllowPartial: Boolean): TCreditCheckResult;
+  public
+    [Test]
+    [TestCase('partial one short', 'C002|2026-12-01|P001,61|54000|900|approve||0|Approved: ships $540.00 now, within available credit of $3,000.00. $9.00 on back order.', '|')]
+    [TestCase('no shortage', 'C002|2026-12-01|P001,60|54000|0|approve||0|Approved: order is within available credit of $3,000.00.', '|')]
+    [TestCase('ice machine first', 'C002|2026-12-01|P006,2,P001,60|54000|360000|approve||0|Approved: ships $540.00 now, within available credit of $3,000.00. $3,600.00 on back order.', '|')]
+    [TestCase('credit on shipment', 'C002|2026-12-01|P004,6|920000|460000|hold|EXCEEDS_AVAILABLE_CREDIT|620000|Held: the shipment exceeds available credit of $3,000.00 by $6,200.00. $4,600.00 on back order.', '|')]
+    [TestCase('nothing ships', 'C002|2026-12-01|P006,1|0|180000|hold|INSUFFICIENT_STOCK|0|Held: not enough stock of P006 (1 ordered, 0 available).', '|')]
+    [TestCase('overdue then credit', 'C006|2027-01-15|P001,61|54000|900|hold|OVERDUE_INVOICE,EXCEEDS_AVAILABLE_CREDIT|74000|Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $740.00. $9.00 on back order.', '|')]
+    [TestCase('pending closes', 'C001|2026-12-01|P004,6|920000|460000|hold|EXCEEDS_AVAILABLE_CREDIT|670000|Held: the shipment exceeds available credit of $2,500.00 by $6,700.00. $4,600.00 on back order. $700.00 in pending payments not yet counted.', '|')]
+    procedure PartialTable(const CustomerId, AsOfText, Spec, Ship, Back, Decision, Reasons,
+      Shortfall, Text: string);
+    [Test]
+    procedure OverdueHoldWhenTheShipmentFits;
+    [Test]
+    procedure PartialOffKeepsReleaseFourText;
+    [Test]
+    procedure PartialOffHasNullAmounts;
+    [Test]
+    procedure TypedTotalLeavesAmountsNull;
+    [Test]
+    procedure JsonHasEighteenKeysInOrder;
+    [Test]
+    procedure JsonAmountsNullWhenNotPartial;
+  end;
+
+  [TestFixture]
   TLoaderTests = class
   private
     function WriteTempFile(const Text: string): string;
@@ -1097,6 +1126,128 @@ begin
   Assert.AreEqual(Int64(61 * 900), R.Lines[0].LineTotalCents);
 end;
 
+{ TPartialTests }
+
+function TPartialTests.Check(const CustomerId, AsOfText, Spec: string;
+  AllowPartial: Boolean): TCreditCheckResult;
+var
+  Customer: TCustomer;
+  AsOf: TIsoDate;
+  Parts: TArray<string>;
+  Inputs: TArray<TOrderLineInput>;
+  Products: TArray<TProduct>;
+  I: Integer;
+begin
+  if CustomerId = 'C001' then
+    Customer := MakeC001
+  else if CustomerId = 'C006' then
+    Customer := MakeC006
+  else
+    Customer := MakeC002;
+  Assert.IsTrue(TryParseIsoDate(AsOfText, AsOf));
+  Parts := Spec.Split([',']);
+  SetLength(Inputs, Length(Parts) div 2);
+  for I := 0 to High(Inputs) do
+    Inputs[I] := MakeInput(Parts[I * 2], Parts[I * 2 + 1]);
+  Products := MakeCatalogue;
+  Result := CheckPricedOrder(Customer, Products, PriceOrder(Products, Inputs), AsOf, AllowPartial);
+end;
+
+procedure TPartialTests.PartialTable(const CustomerId, AsOfText, Spec, Ship, Back, Decision,
+  Reasons, Shortfall, Text: string);
+var
+  R: TCreditCheckResult;
+  Code: string;
+begin
+  R := Check(CustomerId, AsOfText, Spec, True);
+  Assert.IsTrue(R.HasPartialTotals);
+  Assert.AreEqual(StrToInt64(Ship), R.ShipTotalCents);
+  Assert.AreEqual(StrToInt64(Back), R.BackOrderTotalCents);
+  Assert.AreEqual(Decision, DecisionToString(R.Decision));
+  Assert.AreEqual(Reasons, Join(R.HoldReasons));
+  if Reasons = '' then
+    Code := 'WITHIN_AVAILABLE_CREDIT'
+  else
+    Code := R.HoldReasons[0];
+  Assert.AreEqual(Code, R.ReasonCode);
+  Assert.AreEqual(StrToInt64(Shortfall), R.ShortfallCents);
+  Assert.AreEqual(Text, R.ReasonText);
+end;
+
+procedure TPartialTests.OverdueHoldWhenTheShipmentFits;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C001', '2026-12-21', 'P001,61', True);
+  Assert.AreEqual(Ord(dcHold), Ord(R.Decision));
+  Assert.AreEqual('OVERDUE_INVOICE', R.ReasonCode);
+  Assert.AreEqual('OVERDUE_INVOICE', Join(R.HoldReasons));
+  Assert.AreEqual(Int64(0), R.ShortfallCents);
+  Assert.AreEqual(Int64(54000), R.ShipTotalCents);
+  Assert.AreEqual(Int64(900), R.BackOrderTotalCents);
+  Assert.AreEqual('Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. ' +
+    '$9.00 on back order. $700.00 in pending payments not yet counted.', R.ReasonText);
+end;
+
+procedure TPartialTests.PartialOffKeepsReleaseFourText;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C002', '2026-12-01', 'P006,2,P001,60', False);
+  Assert.AreEqual('EXCEEDS_AVAILABLE_CREDIT,INSUFFICIENT_STOCK', Join(R.HoldReasons));
+  Assert.AreEqual(Int64(114000), R.ShortfallCents);
+  Assert.AreEqual('Held: order exceeds available credit of $3,000.00 by $1,140.00. ' +
+    'There is also not enough stock of P006 (2 ordered, 0 available).', R.ReasonText);
+end;
+
+procedure TPartialTests.PartialOffHasNullAmounts;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C002', '2026-12-01', 'P006,2,P001,60', False);
+  Assert.IsFalse(R.HasPartialTotals);
+end;
+
+procedure TPartialTests.TypedTotalLeavesAmountsNull;
+var
+  R: TCreditCheckResult;
+  Json: string;
+begin
+  R := CheckCredit(MakeC001, 250000, D(2026, 12, 1));
+  Assert.IsFalse(R.HasPartialTotals);
+  Json := ResultToJson(R);
+  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null}', Json) > 0, Json);
+end;
+
+procedure TPartialTests.JsonHasEighteenKeysInOrder;
+const
+  Keys: array[0..17] of string = ('customerId', 'customerName', 'creditLimitCents',
+    'balanceOwedCents', 'pendingPaymentsCents', 'availableCreditCents', 'orderTotalCents',
+    'decision', 'reasonCode', 'reasonText', 'shortfallCents', 'holdReasons', 'overdueCents',
+    'oldestOverdueInvoiceId', 'oldestOverdueDays', 'lines', 'shipTotalCents', 'backOrderTotalCents');
+var
+  Json: string;
+  Last, At, I: Integer;
+begin
+  Json := ResultToJson(Check('C002', '2026-12-01', 'P001,61', True));
+  Last := 0;
+  for I := 0 to High(Keys) do
+  begin
+    At := Pos('"' + Keys[I] + '":', Json);
+    Assert.IsTrue(At > Last, 'key out of order: ' + Keys[I] + ' in ' + Json);
+    Last := At;
+  end;
+  Assert.IsTrue(Pos('"shipTotalCents":54000,"backOrderTotalCents":900}', Json) > 0, Json);
+end;
+
+procedure TPartialTests.JsonAmountsNullWhenNotPartial;
+var
+  Json: string;
+begin
+  Json := ResultToJson(Check('C002', '2026-12-01', 'P001,61', False));
+  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null}', Json) > 0, Json);
+end;
+
 function TLoaderTests.WriteTempFile(const Text: string): string;
 begin
   Result := TPath.GetTempFileName;
@@ -1223,5 +1374,6 @@ initialization
   TDUnitX.RegisterTestFixture(TPricingTests);
   TDUnitX.RegisterTestFixture(TProductLoaderTests);
   TDUnitX.RegisterTestFixture(TStockTests);
+  TDUnitX.RegisterTestFixture(TPartialTests);
 
 end.
