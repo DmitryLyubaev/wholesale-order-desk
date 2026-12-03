@@ -128,7 +128,7 @@ public class CreditRulesTests
     }
 
     [Fact]
-    public void ResultSerializesEighteenCamelCaseKeysWithExplicitNulls()
+    public void ResultSerializesTwentyCamelCaseKeysWithExplicitNulls()
     {
         var r = CreditRules.Check(C001(), 250000, Dec1);
         using var doc = JsonDocument.Parse(
@@ -139,7 +139,7 @@ public class CreditRulesTests
         [
             "availableCreditCents", "balanceOwedCents", "creditLimitCents", "customerId", "customerName",
             "decision", "holdReasons", "oldestOverdueDays", "oldestOverdueInvoiceId", "orderTotalCents",
-            "lines", "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents", "shipTotalCents", "backOrderTotalCents",
+            "lines", "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents", "shipTotalCents", "backOrderTotalCents", "originalTotalCents", "amendmentDeltaCents",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal).ToArray(), keys);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
@@ -147,8 +147,12 @@ public class CreditRulesTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("lines").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
-        Assert.Equal("backOrderTotalCents", root.EnumerateObject().Last().Name);
-        Assert.Equal("shipTotalCents", root.EnumerateObject().Reverse().Skip(1).First().Name);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("originalTotalCents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("amendmentDeltaCents").ValueKind);
+        Assert.Equal("amendmentDeltaCents", root.EnumerateObject().Last().Name);
+        Assert.Equal("originalTotalCents", root.EnumerateObject().Reverse().Skip(1).First().Name);
+        Assert.Equal("backOrderTotalCents", root.EnumerateObject().Reverse().Skip(2).First().Name);
+        Assert.Equal("shipTotalCents", root.EnumerateObject().Reverse().Skip(3).First().Name);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
     }
 
@@ -376,5 +380,149 @@ public class CreditRulesTests
         var r = CreditRules.Check(C001(), 250000, Dec1);
         Assert.Null(r.ShipTotalCents);
         Assert.Null(r.BackOrderTotalCents);
+    }
+
+    private static CreditCheckResult Amend(Customer c, DateOnly asOf, bool allowPartial,
+        (string Id, string Qty)[] original, (string Id, string Qty)[] amended)
+    {
+        PricingResult Price((string Id, string Qty)[] ls) =>
+            PricingRules.Price(Shared, ls.Select(l => new OrderLineInput(l.Id, l.Qty)).ToArray());
+        return CreditRules.CheckAmendedOrder(c, Shared, Price(amended), Price(original), asOf, allowPartial);
+    }
+
+    private static void ExpectAmended(CreditCheckResult r, long original, long delta, string decision,
+        string code, string[] holds, long shortfall, string text)
+    {
+        Assert.Equal(original, r.OriginalTotalCents);
+        Assert.Equal(delta, r.AmendmentDeltaCents);
+        Assert.Equal(decision, r.Decision);
+        Assert.Equal(code, r.ReasonCode);
+        Assert.Equal(holds, r.HoldReasons);
+        Assert.Equal(shortfall, r.ShortfallCents);
+        Assert.Equal(text, r.ReasonText);
+    }
+
+    [Fact]
+    public void Amend01ReducesQuantityOnly() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "30")], [("P001", "20")]),
+            31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $315.00 to $210.00.");
+
+    [Fact]
+    public void Amend02AddsQuantity() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "20")], [("P001", "30")]),
+            21000, 10500, "approve", "WITHIN_AVAILABLE_CREDIT", [], 0,
+            "Approved: order is within available credit of $3,000.00. The amendment adds $105.00.");
+
+    [Fact]
+    public void Amend03LessQuantityButDearerTotalIsNotAReduction() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "55")], [("P001", "48")]),
+            49500, 900, "approve", "WITHIN_AVAILABLE_CREDIT", [], 0,
+            "Approved: order is within available credit of $3,000.00. The amendment adds $9.00.");
+
+    [Fact]
+    public void Amend04QuantityDropWithDearerTotalHolds() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P005", "1"), ("P002", "26")], [("P005", "1"), ("P002", "24")]),
+            552000, 12800, "hold", "EXCEEDS_AVAILABLE_CREDIT", ["EXCEEDS_AVAILABLE_CREDIT"], 264800,
+            "Held: order exceeds available credit of $3,000.00 by $2,648.00. The amendment adds $128.00.");
+
+    [Fact]
+    public void Amend05ReductionApprovesOverLimitOrder() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P005", "2")], [("P005", "1")]),
+            1000000, -500000, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00.");
+
+    [Fact]
+    public void Amend06ReductionKeepsOverdueFields()
+    {
+        var r = Amend(C006(), new DateOnly(2027, 1, 15), false, [("P001", "30")], [("P001", "20")]);
+        ExpectAmended(r, 31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $315.00 to $210.00.");
+        Assert.Equal(120000, r.OverdueCents);
+        Assert.Equal("INV-6001", r.OldestOverdueInvoiceId);
+        Assert.Equal(64, r.OldestOverdueDays);
+    }
+
+    [Fact]
+    public void Amend07OverdueHoldGetsAddsSentence() =>
+        ExpectAmended(Amend(C006(), new DateOnly(2027, 1, 15), false, [("P001", "20")], [("P001", "30")]),
+            21000, 10500, "hold", "OVERDUE_INVOICE", ["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], 51500,
+            "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. " +
+            "It also exceeds available credit of -$200.00 by $515.00. The amendment adds $105.00.");
+
+    [Fact]
+    public void Amend08SwappedProductIsNotAReductionAndTakesOff() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P002", "4")], [("P003", "3")]),
+            11400, -5403, "approve", "WITHIN_AVAILABLE_CREDIT", [], 0,
+            "Approved: order is within available credit of $3,000.00. The amendment takes off $54.03.");
+
+    [Fact]
+    public void Amend09UnchangedTotal() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "20")], [("P001", "20")]),
+            21000, 0, "approve", "WITHIN_AVAILABLE_CREDIT", [], 0,
+            "Approved: order is within available credit of $3,000.00. The amendment leaves the total unchanged.");
+
+    [Fact]
+    public void Amend10DroppedProductReduces() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "20"), ("P003", "5")], [("P001", "20")]),
+            30995, -9995, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $309.95 to $210.00.");
+
+    [Fact]
+    public void Amend11RepeatedProductLinesCombine() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "16"), ("P001", "14")], [("P001", "27")]),
+            31500, -3150, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $315.00 to $283.50.");
+
+    [Fact]
+    public void Amend12PartialReductionMentionsBackOrder()
+    {
+        var r = Amend(C002Cust, Dec1, true, [("P001", "70")], [("P001", "61")]);
+        ExpectAmended(r, 63000, -8100, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $630.00 to $549.00. $9.00 on back order.");
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(900, r.BackOrderTotalCents);
+    }
+
+    [Fact]
+    public void Amend13NonPartialReductionHasNullShipAndBackOrder()
+    {
+        var r = Amend(C002Cust, Dec1, false, [("P001", "70")], [("P001", "61")]);
+        ExpectAmended(r, 63000, -8100, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $630.00 to $549.00.");
+        Assert.Null(r.ShipTotalCents);
+        Assert.Null(r.BackOrderTotalCents);
+        var line = Assert.Single(r.Lines!);
+        Assert.Equal(60, line.AllocatedQuantity);
+        Assert.Equal(1, line.ShortQuantity);
+    }
+
+    [Fact]
+    public void Amend14SplitAmendedLinesCombine() =>
+        ExpectAmended(Amend(C002Cust, Dec1, false, [("P001", "30")], [("P001", "12"), ("P001", "8")]),
+            31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $315.00 to $210.00.");
+
+    [Fact]
+    public void Amend15AddedProductHoldsWithPendingSentence() =>
+        ExpectAmended(Amend(C001(), Dec1, false, [("P005", "1")], [("P005", "1"), ("P003", "5")]),
+            500000, 9995, "hold", "EXCEEDS_AVAILABLE_CREDIT", ["EXCEEDS_AVAILABLE_CREDIT"], 259995,
+            "Held: order exceeds available credit of $2,500.00 by $2,599.95. " +
+            "$700.00 in pending payments not yet counted. The amendment adds $99.95.");
+
+    [Fact]
+    public void Amend16ReductionIgnoresPendingPayments() =>
+        ExpectAmended(Amend(C001(), Dec1, false, [("P005", "2")], [("P005", "1")]),
+            1000000, -500000, "approve", "AMENDMENT_REDUCES_ORDER", [], 0,
+            "Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00.");
+
+    [Fact]
+    public void PlainChecksGiveNullAmendmentFields()
+    {
+        foreach (var r in new[] { CreditRules.Check(C001(), 250000, Dec1), Partial(C001(), Dec1, false, ("P001", "2")) })
+        {
+            Assert.Null(r.OriginalTotalCents);
+            Assert.Null(r.AmendmentDeltaCents);
+        }
     }
 }

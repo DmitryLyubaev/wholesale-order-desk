@@ -52,14 +52,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task OverdueAndOverLimitGivesEighteenFieldsAndBothReasons()
+    public async Task OverdueAndOverLimitGivesTwentyFieldsAndBothReasons()
     {
         var resp = await Post("""{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}""");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(18, root.EnumerateObject().Count());
-        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+        Assert.Equal(20, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents", "originalTotalCents", "amendmentDeltaCents"],
             root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
@@ -74,8 +74,8 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(18, root.EnumerateObject().Count());
-        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+        Assert.Equal(20, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents", "originalTotalCents", "amendmentDeltaCents"],
             root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
@@ -209,14 +209,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         """{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"},{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}""";
 
     [Fact]
-    public async Task LinesOrderGivesEighteenFieldsAndNineFieldLines()
+    public async Task LinesOrderGivesTwentyFieldsAndNineFieldLines()
     {
         var resp = await Post(TwoP001Lines);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.Equal(18, root.EnumerateObject().Count());
-        Assert.Equal(["shipTotalCents", "backOrderTotalCents"],
+        Assert.Equal(20, root.EnumerateObject().Count());
+        Assert.Equal(["shipTotalCents", "backOrderTotalCents", "originalTotalCents", "amendmentDeltaCents"],
             root.EnumerateObject().Skip(16).Select(p => p.Name).ToArray());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
@@ -300,7 +300,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":true,\"asOfDate\":\"2026-12-01\"}");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         var text = await resp.Content.ReadAsStringAsync();
-        Assert.EndsWith("\"shipTotalCents\":54000,\"backOrderTotalCents\":360000}", text);
+        Assert.EndsWith("\"shipTotalCents\":54000,\"backOrderTotalCents\":360000,\"originalTotalCents\":null,\"amendmentDeltaCents\":null}", text);
         Assert.Contains("Approved: ships $540.00 now, within available credit of $3,000.00. $3,600.00 on back order.", text);
     }
 
@@ -310,7 +310,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":false,\"asOfDate\":\"2026-12-01\"}");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         var text = await resp.Content.ReadAsStringAsync();
-        Assert.EndsWith("\"shipTotalCents\":null,\"backOrderTotalCents\":null}", text);
+        Assert.EndsWith("\"shipTotalCents\":null,\"backOrderTotalCents\":null,\"originalTotalCents\":null,\"amendmentDeltaCents\":null}", text);
         Assert.Contains("Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available).", text);
     }
 

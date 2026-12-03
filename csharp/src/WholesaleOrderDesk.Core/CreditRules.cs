@@ -87,6 +87,43 @@ public static class CreditRules
         return new CreditCheckResult(c.Id, c.Name, c.CreditLimitCents, owed, pending,
             available, orderTotalCents, decision, code, string.Join(' ', sentences), shortfall,
             reasons, overdue.OverdueCents, overdue.OldestInvoiceId, overdue.OldestDays, lines,
-            shipTotal, backOrderTotal);
+            shipTotal, backOrderTotal, null, null);
     }
+
+    public static CreditCheckResult CheckAmendedOrder(Customer c, IReadOnlyList<Product> catalogue,
+        PricingResult priced, PricingResult original, DateOnly asOf, bool allowPartial = false)
+    {
+        var result = CheckPricedOrder(c, catalogue, priced, asOf, allowPartial);
+        var originalTotal = original.OrderTotalCents;
+        var delta = result.OrderTotalCents - originalTotal;
+        result = result with { OriginalTotalCents = originalTotal, AmendmentDeltaCents = delta };
+
+        var amendedQty = CombinedQuantities(priced.Lines);
+        var originalQty = CombinedQuantities(original.Lines);
+        var noneIncreased = amendedQty.All(a => a.Value <= originalQty.GetValueOrDefault(a.Key));
+        var someReduced = originalQty.Any(o => amendedQty.GetValueOrDefault(o.Key) < o.Value);
+        var reduces = noneIncreased && someReduced && result.OrderTotalCents <= originalTotal;
+
+        if (!reduces)
+        {
+            var sentence = delta > 0 ? $"The amendment adds {Money.Format(delta)}."
+                : delta < 0 ? $"The amendment takes off {Money.Format(-delta)}."
+                : "The amendment leaves the total unchanged.";
+            return result with { ReasonText = $"{result.ReasonText} {sentence}" };
+        }
+
+        var lines = result.Lines!;
+        var partial = allowPartial && lines.Any(l => l.AllocatedQuantity > 0) && lines.Any(l => l.ShortQuantity > 0);
+        var text = $"Approved: the amendment only reduces the order, from {Money.Format(originalTotal)} " +
+            $"to {Money.Format(result.OrderTotalCents)}.";
+        if (partial) text += $" {Money.Format(result.BackOrderTotalCents!.Value)} on back order.";
+        return result with
+        {
+            Decision = "approve", ReasonCode = "AMENDMENT_REDUCES_ORDER", ShortfallCents = 0,
+            HoldReasons = [], ReasonText = text,
+        };
+    }
+
+    private static Dictionary<string, int> CombinedQuantities(IReadOnlyList<PricedLine> lines) =>
+        lines.GroupBy(l => l.ProductId).ToDictionary(g => g.Key, g => g.First().PricedQuantity);
 }
