@@ -72,7 +72,8 @@ Dmitry asked Claude to pick the direction.
 1. **One SQLite file per application, same schema (picked).** SQLite needs no server.
    Delphi 10.2 already ships FireDAC's SQLite driver; C# takes `Microsoft.Data.Sqlite`; Rust
    takes `rusqlite` (Windows' own SQLite on this machine, its bundled SQLite on CI). Separate
-   files keep the C# and Rust runs in `check-all.ps1` (which run side by side) from numbering each other's orders.
+   files keep the C# and Rust runs in `check-all.ps1` (which run side by side) from numbering
+   each other's orders.
 2. One shared file. Rejected: concurrent runs would interleave order numbers and break the
    scenarios.
 3. JSON files. Rejected: the release 1 design deferred a real database to exactly this
@@ -104,6 +105,8 @@ Dmitry asked Claude to pick the direction.
   `sqlite_version()` 3.43.2. Delphi uses FireDAC (already installed; `FireDAC.inc` links
   SQLite statically on Win32, so no `sqlite3.dll` is needed; the command line needs
   `FireDAC.ConsoleUI.Wait` and the form `FireDAC.VCLUI.Wait`). Nothing else is added.
+- That static SQLite is 3.9.2 (proved with a throwaway `dcc32` console build), so the SQL in
+  all three stacks stays within SQLite 3.9: no `RETURNING`, no upsert, no window functions.
 - An order is saved only when the check's decision is approve. A held order is answered with
   the full check result and `saved: false`, and takes no order number.
 - The saved lines are the lines as sent (split lines stay split), with quantities stored as
