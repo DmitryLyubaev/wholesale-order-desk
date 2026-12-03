@@ -38,7 +38,9 @@ try {
     $api = Start-Process $exe.FullName -PassThru -WindowStyle Hidden -ArgumentList @(
         '--port', "$Port",
         '--data', "`"$(Join-Path $repoRoot 'data/customers.json')`"",
-        '--web', "`"$(Join-Path $repoRoot 'web')`"")
+        '--web', "`"$(Join-Path $repoRoot 'web')`"",
+        '--db', "`"$(Join-Path $scratch 'orders.db')`"",
+        '--allow-reset')
 
     # 3. Run the shared cases against it.
     $lines = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') -Target rust `
