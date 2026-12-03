@@ -71,8 +71,8 @@ Dmitry asked Claude to pick the direction.
 
 1. **One SQLite file per application, same schema (picked).** SQLite needs no server.
    Delphi 10.2 already ships FireDAC's SQLite driver; C# takes `Microsoft.Data.Sqlite`; Rust
-   takes `rusqlite` with its bundled SQLite. Separate files keep the C# and Rust runs in
-   `check-all.ps1` (which run side by side) from numbering each other's orders.
+   takes `rusqlite` (Windows' own SQLite on this machine, its bundled SQLite on CI). Separate
+   files keep the C# and Rust runs in `check-all.ps1` (which run side by side) from numbering each other's orders.
 2. One shared file. Rejected: concurrent runs would interleave order numbers and break the
    scenarios.
 3. JSON files. Rejected: the release 1 design deferred a real database to exactly this
@@ -90,9 +90,18 @@ Dmitry asked Claude to pick the direction.
 **Builder's calls, recorded here:**
 
 - New dependencies are allowed in this release only for SQLite: `Microsoft.Data.Sqlite`
-  10.0.9 (C#; already in the local NuGet cache) and `rusqlite` `=0.37.0` with the `bundled`
-  feature (Rust; added with a targeted lockfile update, never a blanket `cargo update`, keeping
-  the README's existing pins). Delphi uses FireDAC (already installed; `FireDAC.inc` links
+  10.0.9 (C#; already in the local NuGet cache) and `rusqlite` `=0.37.0` (Rust; added with a
+  targeted lockfile update, never a blanket `cargo update`, keeping the README's existing pins).
+  On Windows the crate links against `winsqlite3.dll`, the SQLite that ships in
+  `C:\Windows\System32` (3.43.2 here): this machine has no working C compiler (the GNU
+  toolchain's gcc has no `cc1`; Visual Studio 2026 has `cl.exe` but no C++ libraries or
+  Windows SDK), so the `bundled` feature cannot be compiled. `rust/build.rs`, on the
+  `windows-gnu` target only, writes an empty `libsqlite3.a` into `OUT_DIR` (so the `-lsqlite3`
+  that `libsqlite3-sys` asks for resolves) and passes the DLL's path to the linker
+  (`cargo:rustc-link-arg`), which links to it directly. Off Windows (CI on `ubuntu-latest`)
+  the dependency takes the `bundled` feature, through `[target.'cfg(...)'.dependencies]`
+  sections. Proved in a throwaway crate: `cargo run` and `cargo test` link and report
+  `sqlite_version()` 3.43.2. Delphi uses FireDAC (already installed; `FireDAC.inc` links
   SQLite statically on Win32, so no `sqlite3.dll` is needed; the command line needs
   `FireDAC.ConsoleUI.Wait` and the form `FireDAC.VCLUI.Wait`). Nothing else is added.
 - An order is saved only when the check's decision is approve. A held order is answered with
@@ -334,7 +343,8 @@ so `result` never differs). Exactly these 13 fields in 6 steps fail, target `csh
 4. C#: the order store (`Microsoft.Data.Sqlite`), the four endpoints, `--db`,
    `--allow-reset`, tests. Demos 1 and 4 pass unchanged.
 5. Demo 7 (C#).
-6. Rust: the same (`rusqlite`, bundled). Demos 2 and 5 pass unchanged.
+6. Rust: the same (`rusqlite`; `winsqlite3.dll` on Windows, bundled elsewhere). Demos 2 and
+   5 pass unchanged.
 7. Browser page: the same controls.
 8. `check-all.ps1`, CI, README: release 7 scope, dated measured results, all seven demos, new
    screenshots.
