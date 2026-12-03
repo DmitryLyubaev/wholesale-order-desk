@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -78,6 +79,12 @@ fn invalid_request(message: &str) -> Response {
 
 fn order_not_found() -> Response {
     error(StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", "No saved order with that number.")
+}
+
+/// An order number that is not valid UTF-8 after percent-decoding is rejected by axum before the
+/// handler runs; it is simply not a number, like `abc`.
+fn order_number(param: Result<Path<String>, PathRejection>) -> Option<i64> {
+    param.ok().and_then(|Path(text)| parse_order_id(&text))
 }
 
 fn storage_error() -> Response {
@@ -304,7 +311,7 @@ async fn create_order(State(state): State<AppState>, body: Bytes) -> Response {
 /// the stored lines, priced, are the original of the amended check.
 async fn amend_order(
     State(state): State<AppState>,
-    Path(order_id): Path<String>,
+    order_id: Result<Path<String>, PathRejection>,
     body: Bytes,
 ) -> Response {
     let invalid = || invalid_request(INVALID_AMEND);
@@ -331,7 +338,7 @@ async fn amend_order(
         Ok(date) => date,
         Err(response) => return response,
     };
-    let Some(id) = parse_order_id(&order_id) else {
+    let Some(id) = order_number(order_id) else {
         return order_not_found();
     };
     let stored = match state.store.load(id) {
@@ -367,8 +374,11 @@ async fn amend_order(
     axum::Json(OrderOutcome { order_id: Some(stored.order_id), saved, result }).into_response()
 }
 
-async fn read_order(State(state): State<AppState>, Path(order_id): Path<String>) -> Response {
-    let Some(id) = parse_order_id(&order_id) else {
+async fn read_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Some(id) = order_number(order_id) else {
         return order_not_found();
     };
     match state.store.load(id) {

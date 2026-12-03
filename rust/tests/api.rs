@@ -733,9 +733,21 @@ async fn invalid_amend_shapes_are_400() {
 async fn bad_order_numbers_are_404() {
     let o = Orders::new();
     o.save(&lines("P001", 20)).await;
-    for id in ["0", "0000000001", "abc", "%2B1"] {
+    for id in ["0", "0000000001", "abc", "%2B1", "%FF"] {
         o.assert_not_found(id).await;
     }
+}
+
+#[tokio::test]
+async fn bad_order_numbers_are_404_on_the_amend_route_too() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    for id in ["abc", "0", "%2B1", "%FF"] {
+        let (status, body) = o.amend(id, &lines("P001", 20)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(error_code(&body), "ORDER_NOT_FOUND", "{id}");
+    }
+    o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
 }
 
 #[tokio::test]
