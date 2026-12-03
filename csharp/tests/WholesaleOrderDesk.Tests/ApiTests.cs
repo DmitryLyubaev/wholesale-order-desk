@@ -292,7 +292,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         "\"lines\":[{\"productId\":\"P006\",\"quantity\":\"2\"},{\"productId\":\"P001\",\"quantity\":\"60\"}]";
 
     private const string InvalidRequestMessage =
-        "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+        "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
 
     [Fact]
     public async Task AllowPartialTrueShipsWhatIsInStock()
@@ -339,6 +339,78 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         var error = doc.RootElement.GetProperty("error");
         Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
         Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task AmendmentThatOnlyReducesTheOrderEndsWithTheTwoNewFields()
+    {
+        var resp = await Post("{\"customerId\":\"C002\",\"lines\":[{\"productId\":\"P005\",\"quantity\":\"1\"}],\"originalLines\":[{\"productId\":\"P005\",\"quantity\":\"2\"}],\"asOfDate\":\"2026-12-01\"}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.EndsWith("\"originalTotalCents\":1000000,\"amendmentDeltaCents\":-500000}", text);
+        Assert.Contains("Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00.", text);
+        Assert.Contains("\"reasonCode\":\"AMENDMENT_REDUCES_ORDER\"", text);
+    }
+
+    private const string OneLine = "\"lines\":[{\"productId\":\"P001\",\"quantity\":\"1\"}]";
+
+    [Theory]
+    [InlineData("\"originalLines\":null")]
+    [InlineData("\"originalLines\":[]")]
+    [InlineData("\"originalLines\":\"P001\"")]
+    [InlineData("\"originalLines\":[{\"productId\":\"P001\"}]")]
+    [InlineData("\"originalLines\":[{\"productId\":\"P001\",\"quantity\":1}]")]
+    [InlineData("\"originalLines\":[1]")]
+    public async Task BadOriginalLinesShapeIsInvalidRequest(string field)
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + OneLine + "," + field + "}");
+        await AssertInvalidRequest(resp);
+    }
+
+    [Fact]
+    public async Task HundredAndOneOriginalLinesIsInvalidRequest()
+    {
+        var element = "{\"productId\":\"P001\",\"quantity\":\"1\"}";
+        var resp = await Post("{\"customerId\":\"C002\"," + OneLine + ",\"originalLines\":[" + string.Join(",", Enumerable.Repeat(element, 101)) + "]}");
+        await AssertInvalidRequest(resp);
+    }
+
+    [Fact]
+    public async Task OriginalLinesWithOrderTotalIsInvalidRequest()
+    {
+        var resp = await Post("{\"customerId\":\"C002\",\"orderTotal\":\"10.00\",\"originalLines\":[{\"productId\":\"P001\",\"quantity\":\"1\"}]}");
+        await AssertInvalidRequest(resp);
+    }
+
+    private static async Task AssertInvalidRequest(HttpResponseMessage resp)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
+        Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task BadOriginalQuantityNamesTheOriginalLine()
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + OneLine + ",\"originalLines\":[{\"productId\":\"P001\",\"quantity\":\"0\"}]}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_QUANTITY", error.GetProperty("code").GetString());
+        Assert.Contains("original line 1", error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task LinesErrorComesBeforeOriginalLinesError()
+    {
+        var resp = await Post("{\"customerId\":\"C002\",\"lines\":[{\"productId\":\"P001\",\"quantity\":\"0\"}],\"originalLines\":[{\"productId\":\"P001\",\"quantity\":\"0\"}]}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_QUANTITY", error.GetProperty("code").GetString());
+        Assert.DoesNotContain("original", error.GetProperty("message").GetString());
     }
 
     public static TheoryData<string> BadLineShapes() => new()
