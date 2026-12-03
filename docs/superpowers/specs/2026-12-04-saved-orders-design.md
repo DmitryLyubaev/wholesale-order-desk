@@ -90,8 +90,11 @@ Dmitry asked Claude to pick the direction.
 **Builder's calls, recorded here:**
 
 - New dependencies are allowed in this release only for SQLite: `Microsoft.Data.Sqlite`
-  (C#) and `rusqlite` with the `bundled` feature (Rust), each at an exact version recorded in
-  the plan. Delphi uses FireDAC (already installed). Nothing else is added.
+  10.0.9 (C#; already in the local NuGet cache) and `rusqlite` `=0.37.0` with the `bundled`
+  feature (Rust; added with a targeted lockfile update, never a blanket `cargo update`, keeping
+  the README's existing pins). Delphi uses FireDAC (already installed; `FireDAC.inc` links
+  SQLite statically on Win32, so no `sqlite3.dll` is needed; the command line needs
+  `FireDAC.ConsoleUI.Wait` and the form `FireDAC.VCLUI.Wait`). Nothing else is added.
 - An order is saved only when the check's decision is approve. A held order is answered with
   the full check result and `saved: false`, and takes no order number.
 - The saved lines are the lines as sent (split lines stay split), with quantities stored as
@@ -168,6 +171,9 @@ customer. Then:
   `{"orderId": <n>, "saved": true, "result": <20-field body>}`;
 - hold: nothing changes; answer `200` with `{"orderId": <n>, "saved": false, "result": …}`.
 
+C# connection pooling keeps SQLite files open on Windows; the C# store opens connections
+with pooling off, so tests and demos can delete their files.
+
 **Pinned for demo 7:** in C#, the save decision for both saving and amending is one line, of
 the form `var saved = result.Decision == "approve";` (exact text fixed by the plan, then never
 changed), occurring exactly once in the C# sources.
@@ -175,8 +181,11 @@ changed), occurring exactly once in the C# sources.
 ### Reset
 
 `POST /api/test/reset` answers `204` after deleting every stored order — only when the API
-was started with `--allow-reset`. Without it the route does not exist (`404`, as any unknown
-route).
+was started with `--allow-reset`. Without it the answer is `404` with an empty body. (Rust
+needs an explicit route for this: its static-file fallback would otherwise answer `405` to a
+POST. C# removes `--allow-reset` from the arguments before building the host, because
+ASP.NET's command-line configuration has no bare switches and would take the next argument as
+its value.)
 
 ## API contract changes (C# and Rust, identical)
 
@@ -197,7 +206,7 @@ style):
 - amend: `--amend <orderId>` in place of the customer id, then the `--line` options;
 - read: `--order <orderId>` alone.
 
-Output is the same JSON as the API body. Exit codes as now (0 ok, 1 bad arguments, 2 a 400
+Output is the same JSON as the API body (without a status). Exit codes as now (0 ok, 1 bad arguments, 2 a 400
 error, 3 `CUSTOMER_NOT_FOUND`), and 3 for `ORDER_NOT_FOUND`. A held save or amendment is a
 successful run (exit 0, `saved` false). `--save`, `--amend` or `--order` without `--db`, or
 with a typed total or `--original-line`, is a bad argument (exit 1).
@@ -227,7 +236,15 @@ A new file, separate from `spec/credit-check-cases.json` (which does not change)
 scenario starts from an empty database and runs its steps in order. A step is a `save`,
 `amend` (with `orderId`) or `read` (with `orderId`), with an expected `status` and either a
 `body` or an `errorCode`, compared exactly as the cases are. Failures are reported per step
-as `OS-NN.S` (scenario and 1-based step).
+as `OS-NN.S` (scenario and 1-based step). The checker:
+
+- branches on whether the step expects a `body` or an `errorCode` (not on the status);
+- compares nested objects field by field, reporting paths such as `result.decision` and
+  `result.lines[0].allocatedQuantity` (and `lines[0].quantity` for read-back bodies);
+- reports a step that expected an error but got a body as `status` and `error.code`, and one
+  that expected a body but got an error as `status` and `body`;
+- maps a Delphi command-line run to a status: exit 0 is `201` for a save with `saved` true and
+  `200` otherwise; exit 2 is `400`; exit 3 is `404`.
 
 All use C002 as of 2026-12-01 unless noted. Check bodies are the full 20 fields, as the
 matching credit check would give.
@@ -260,9 +277,14 @@ scenarios: the scenarios simply pass under those bugs. (The builder check confir
 
 ### Demos 1 to 6 (existing)
 
-Unchanged, with the same expected failure sets. Their scripts run `check.ps1`, which now also
-runs the scenarios; each demo's API or command line must therefore be started with a fresh
-database and, for the APIs, `--allow-reset`. Their expectation files do not change.
+Unchanged, with the same expected failure sets: every scenario passes under each of their
+bugs (C002 has no payments or invoices; no scenario quantity sits on a later break; OS-03's
+split is well within stock; OS-04's whole order is within credit; every reduction also lowers
+the total). Their scripts run `check.ps1`, which now also runs the scenarios, so demos 1, 2, 4
+and 5 start their APIs with `--db <scratch folder>/orders.db` and `--allow-reset` (an
+explicit `--db`, so the repository's default file is never touched). Demos 3 and 6 need no
+change: `check.ps1` gives the Delphi command line a fresh file per scenario. Their
+expectation files do not change.
 
 ### Demo 7 (new, C#): a held order is saved anyway
 
@@ -273,11 +295,17 @@ occurs exactly once. It builds and starts the API from the copy with a fresh dat
 `spec/demo-held-order-saved-expected.json` exactly. It deletes the copy and stops the API in a
 `finally`.
 
-Under the bug, every held save or amendment is stored anyway. The failing steps are those in
-OS-02, OS-07 and OS-12 that answer differently: the held save or amendment itself (status,
-`orderId`, `saved`) and the steps after it that see the stored change (a read that now finds
-an order, a read with the changed lines and total, a later save that gets a higher number).
-The exact field list is written by the plan's first task and confirmed by the builder check.
+Under the bug, every held save or amendment is stored anyway (the check itself runs first,
+so `result` never differs). Exactly these 13 fields in 6 steps fail, target `csharp`:
+
+| Step | Fields |
+|---|---|
+| OS-02.1 (held save) | `status`, `orderId`, `saved` |
+| OS-02.2 (read 1 now finds it) | `status`, `error.code` |
+| OS-07.2 (held amendment; still 200, same order) | `saved` |
+| OS-07.3 (read shows the held lines) | `orderTotalCents`, `lines[0].productId`, `lines[0].quantity` |
+| OS-12.2 (held save) | `status`, `orderId`, `saved` |
+| OS-12.3 (the next save gets 3, not 2) | `orderId` |
 
 ## Checks and scripts
 
@@ -286,11 +314,13 @@ The exact field list is written by the plan's first task and confirmed by the bu
   - APIs: `POST /api/test/reset` before each scenario; if it answers anything but 204, the
     target fails with a clear message ("start the API with --allow-reset").
   - The summary line per target reports both, e.g. `csharp: 102/102 cases, 12/12 scenarios`.
-- Its self-test and fake command line move in the same commit as the scenarios file.
+- Its self-test and fake command line move in the same commit as the scenarios file. The
+  self-test's exact summary texts change to the new format. The fake command line keeps its
+  state in a small file at the `--db` path, so it can answer scenarios.
 - `check-all.ps1` starts both APIs with `--db` (a scratch file each) and `--allow-reset`,
   runs demo 7 after demo 6, and adds port 5195 to its "port must be free" checks. Demos 1, 2,
   4 and 5 start their APIs the same way.
-- CI starts both APIs with `--db` in the runner's temp folder and `--allow-reset`.
+- CI starts both APIs with `--db "$RUNNER_TEMP/orders-<stack>.db"` and `--allow-reset`.
 
 ## Build order and done
 
