@@ -39,6 +39,16 @@ public sealed class OrderStoreTests : IDisposable
     }
 
     [Fact]
+    public void RunsOnSqlite3()
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT sqlite_version()";
+        Assert.StartsWith("3.", (string)command.ExecuteScalar()!);
+    }
+
+    [Fact]
     public void MissingOrderIsNull() => Assert.Null(_store.Load(7));
 
     [Fact]

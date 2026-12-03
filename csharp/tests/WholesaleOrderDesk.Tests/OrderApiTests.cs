@@ -162,6 +162,8 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     [Theory]
     [InlineData("""{"customerId":"C002","orderTotal":"100.00","asOfDate":"2026-12-01"}""")]
     [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}""")]
+    [InlineData("""{"customerId":"C002","orderTotal":"100.00","lines":[{"productId":"P001","quantity":"0"}]}""")]
+    [InlineData("""{"customerId":"C002","orderTotal":"100.00"}""")]
     [InlineData("""{"customerId":"C002","asOfDate":"2026-12-01"}""")]
     [InlineData("""{"customerId":"C002","orderTotal":"100.00","lines":[{"productId":"P001","quantity":"20"}]}""")]
     [InlineData("not json")]
@@ -180,6 +182,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}]}""")]
     [InlineData("""{"lines":[{"productId":"P001","quantity":"20"}],"orderTotal":"100.00"}""")]
     [InlineData("""{"lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}""")]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"0"}]}""")]
     [InlineData("""{"asOfDate":"2026-12-01"}""")]
     public async Task InvalidAmendShapeIs400(string body)
     {
