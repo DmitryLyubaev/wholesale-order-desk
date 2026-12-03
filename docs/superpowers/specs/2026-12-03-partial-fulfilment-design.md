@@ -383,3 +383,9 @@ green for C# and Rust on 87 out of 87.
 - Checkbox placement and the result line's styling, keeping the sketch's content.
 - How the Delphi command line reports `--allow-partial` given with a typed total, within the
   existing exit 1 convention.
+
+## Amendments
+
+- 3 December 2026 (release 6): every 200 body in the shared cases gained `originalTotalCents` and
+  `amendmentDeltaCents` (both `null` here) after `backOrderTotalCents`. See
+  `2026-12-03-order-amendments-design.md`.
