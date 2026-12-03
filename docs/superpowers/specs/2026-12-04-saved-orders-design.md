@@ -71,7 +71,7 @@ Dmitry asked Claude to pick the direction.
 
 1. **One SQLite file per application, same schema (picked).** SQLite needs no server.
    Delphi 10.2 already ships FireDAC's SQLite driver; C# takes `Microsoft.Data.Sqlite`; Rust
-   takes `rusqlite` (Windows' own SQLite on this machine, its bundled SQLite on CI). Separate
+   takes `rusqlite` (Windows' own SQLite on this machine, its bundled SQLite elsewhere). Separate
    files keep the C# and Rust runs in `check-all.ps1` (which run side by side) from numbering
    each other's orders.
 2. One shared file. Rejected: concurrent runs would interleave order numbers and break the
@@ -93,16 +93,21 @@ Dmitry asked Claude to pick the direction.
 - New dependencies are allowed in this release only for SQLite: `Microsoft.Data.Sqlite`
   10.0.9 (C#; already in the local NuGet cache) and `rusqlite` `=0.37.0` (Rust; added with a
   targeted lockfile update, never a blanket `cargo update`, keeping the README's existing pins).
-  On Windows the crate links against `winsqlite3.dll`, the SQLite that ships in
-  `C:\Windows\System32` (3.43.2 here): this machine has no working C compiler (the GNU
-  toolchain's gcc has no `cc1`; Visual Studio 2026 has `cl.exe` but no C++ libraries or
-  Windows SDK), so the `bundled` feature cannot be compiled. `rust/build.rs`, on the
-  `windows-gnu` target only, writes an empty `libsqlite3.a` into `OUT_DIR` (so the `-lsqlite3`
-  that `libsqlite3-sys` asks for resolves) and passes the DLL's path to the linker
-  (`cargo:rustc-link-arg`), which links to it directly. Off Windows (CI on `ubuntu-latest`)
-  the dependency takes the `bundled` feature, through `[target.'cfg(...)'.dependencies]`
-  sections. Proved in a throwaway crate: `cargo run` and `cargo test` link and report
-  `sqlite_version()` 3.43.2. Delphi uses FireDAC (already installed; `FireDAC.inc` links
+  On the `windows-gnu` target (this machine's toolchain) the crate links against
+  `winsqlite3.dll`, the SQLite that ships in `C:\Windows\System32` (3.43.2 here): this
+  machine has no working C compiler (the GNU toolchain's gcc has no `cc1`; Visual Studio 2026
+  has `cl.exe` but no C++ libraries or Windows SDK), so the `bundled` feature cannot be
+  compiled. `rust/build.rs`, on `windows-gnu` only, requires `target_arch` `x86_64` (32-bit
+  `winsqlite3.dll` is `__stdcall`; any other architecture panics with a message saying so),
+  writes an empty `libsqlite3.a` into `OUT_DIR` (so the `-lsqlite3` that `libsqlite3-sys` asks
+  for resolves) and passes the DLL's path to the linker (`cargo:rustc-link-arg`), which links
+  to it directly. Every other target, the Windows default MSVC toolchain included (and CI on
+  `ubuntu-latest`), takes the `bundled` feature, which compiles SQLite with that toolchain's C
+  compiler (on MSVC, the C compiler that comes with the MSVC build tools). The split is two
+  sections, `[target.'cfg(all(windows, target_env = "gnu"))'.dependencies]` without features
+  and `[target.'cfg(not(all(windows, target_env = "gnu")))'.dependencies]` with `bundled`;
+  `Cargo.lock` is the same for both. Proved in a throwaway crate: `cargo run` and `cargo test`
+  link and report `sqlite_version()` 3.43.2. Delphi uses FireDAC (already installed; `FireDAC.inc` links
   SQLite statically on Win32, so no `sqlite3.dll` is needed; the command line needs
   `FireDAC.ConsoleUI.Wait` and the form `FireDAC.VCLUI.Wait`). Nothing else is added.
 - That static SQLite is 3.9.2 (proved with a throwaway `dcc32` console build), so the SQL in
@@ -141,6 +146,17 @@ CREATE TABLE IF NOT EXISTS order_lines (
   none (SQLite's rowid rule without `AUTOINCREMENT`), so after a reset numbering starts at 1.
 - Saving writes the order and its lines in one transaction; amending replaces the lines and
   the total in one transaction. `line_no` is 1-based in request order.
+- Write transactions take the write lock when they begin (`BEGIN IMMEDIATE`), so two writers
+  queue rather than fail on a lock upgrade: C# with `BeginTransaction(deferred: false)`, Rust
+  with an immediate transaction, Delphi with `TxOptions.Isolation := xiSnapshot`, which
+  FireDAC 10.2's SQLite driver starts as `BEGIN IMMEDIATE`.
+- The Delphi store overrides FireDAC's SQLite defaults, which would hold the file locked for as
+  long as the connection is open and skip syncing to disk: `LockingMode=Normal` (another form
+  window or the command line can use the same file), `Synchronous=Full` (a committed order
+  survives a crash), `SharedCache=False` (each connection locks the file on its own, as
+  another process does; FireDAC's static SQLite otherwise shares one cache across the process)
+  and `UpdateOptions.LockWait` True (FireDAC applies its 10 s `BusyTimeout` only with it;
+  without it a busy file fails at once).
 - Reset deletes every row from both tables.
 
 ### Save
@@ -182,6 +198,10 @@ customer. Then:
 - approve: the stored lines and total are replaced; answer `200` with
   `{"orderId": <n>, "saved": true, "result": <20-field body>}`;
 - hold: nothing changes; answer `200` with `{"orderId": <n>, "saved": false, "result": …}`.
+
+If the stored lines can no longer be priced (a stored product has left the catalogue), the
+answer is `500 STORAGE_ERROR` and nothing changes; the Delphi command line exits 1 with a
+message on stderr (the save/amend layer raises `EStoredOrderUnpriced`).
 
 C# connection pooling keeps SQLite files open on Windows; the C# store opens connections
 with pooling off, so tests and demos can delete their files.
@@ -232,7 +252,12 @@ Both screens gain, beside Check:
   `Not saved: the order is held.`
 - **Order number** field and **Load order** button: loads a saved order — selects its
   customer, fills the lines, and starts an amendment with those lines as the original,
-  labelled `Amending order {n} ({N} lines)`. An unknown number shows `No order {n}.`
+  labelled `Amending order {n} ({N} lines)`. An unknown number shows `No order {n}.`, where
+  `{n}` is the number's value when the text is a valid order number (`001` shows
+  `No order 1.`) and the text as typed otherwise (`abc` shows `No order abc.`); both screens
+  show the same text. The browser page refuses an order that refers to a customer or product
+  missing from the loaded lists; while those lists have not loaded it shows their load error
+  instead.
 - While amending a loaded order, **Save order** reads **Save amendment** and is enabled while
   there are lines. It amends and shows the result, plus `Order {n} amended.` or
   `Not saved: the amendment is held.` A saved amendment ends the amendment (the lines stay).
@@ -346,7 +371,7 @@ so `result` never differs). Exactly these 13 fields in 6 steps fail, target `csh
 4. C#: the order store (`Microsoft.Data.Sqlite`), the four endpoints, `--db`,
    `--allow-reset`, tests. Demos 1 and 4 pass unchanged.
 5. Demo 7 (C#).
-6. Rust: the same (`rusqlite`; `winsqlite3.dll` on Windows, bundled elsewhere). Demos 2 and
+6. Rust: the same (`rusqlite`; `winsqlite3.dll` on windows-gnu, bundled elsewhere). Demos 2 and
    5 pass unchanged.
 7. Browser page: the same controls.
 8. `check-all.ps1`, CI, README: release 7 scope, dated measured results, all seven demos, new

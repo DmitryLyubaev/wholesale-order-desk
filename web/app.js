@@ -74,6 +74,14 @@
     return outcome.saved ? "Saved as order " + outcome.orderId + "." : "Not saved: the order is held.";
   }
 
+  // Message line for an order number that is not stored, as the Delphi form shows it: a valid
+  // number (1 to 9 ASCII digits, above 0) by its value ("001" -> "No order 1."), anything
+  // else as typed.
+  function notFoundMessage(text) {
+    var valid = /^[0-9]{1,9}$/.test(text) && Number(text) > 0;
+    return "No order " + (valid ? String(Number(text)) : text) + ".";
+  }
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -94,7 +102,8 @@
     // Loaded by Node for an ad hoc check of the pure functions.
     module.exports = {
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
-      formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage, localDateString: localDateString, errorText: errorText
+      formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
+      notFoundMessage: notFoundMessage, localDateString: localDateString, errorText: errorText
     };
     return;
   }
@@ -164,6 +173,7 @@
   }
 
   var productsError = "";  // product-list load failure; stays visible until products load
+  var customersError = ""; // customer-list load failure, for Load order's refusal
 
   function clearResult() {
     changeToken++;
@@ -353,6 +363,7 @@
     var previous = els.customer.value;
     clearResult();
     customers = [];
+    customersError = "";
     els.customer.textContent = "";
     els.summary.textContent = "";
     updateCheck();
@@ -361,9 +372,9 @@
     fetch(BACKENDS[used].base + "/api/customers")
       .then(function (r) {
         if (token !== loadToken) return null;
-        if (!r.ok) { showError("Request failed (HTTP " + r.status + ")"); return null; }
+        if (!r.ok) { customersFailed("Request failed (HTTP " + r.status + ")"); return null; }
         return r.json().catch(function () {
-          showError("Request failed (HTTP " + r.status + ")");
+          customersFailed("Request failed (HTTP " + r.status + ")");
           return null;
         });
       })
@@ -382,8 +393,13 @@
         updateCheck();
       }, function () {
         if (token !== loadToken) return;
-        showError(notReachable(used));
+        customersFailed(notReachable(used));
       });
+  }
+
+  function customersFailed(text) {
+    customersError = text;
+    showError(text);
   }
 
   function showResult(d, used) {
@@ -481,7 +497,7 @@
     if (busy) return;
     clearResult();
     sentChange = changeToken;
-    if (text === "") { showSaved("No order " + text + "."); return; }
+    if (text === "") { showSaved(notFoundMessage(text)); return; }
 
     fetch(BACKENDS[used].base + "/api/orders/" + encodeURIComponent(text))
       .then(function (r) {
@@ -493,6 +509,12 @@
         if (token !== loadToken || sentChange !== changeToken) return;
         var b = res.body;
         if (res.status === 200 && b && Array.isArray(b.lines) && typeof b.orderId === "number") {
+          // Without a loaded catalogue every order would look like it refers to missing
+          // data; say why the catalogue is missing instead.
+          if (customers.length === 0 || products.length === 0) {
+            showError(productsError || customersError || notReachable(used));
+            return;
+          }
           if (!orderDataAvailable(b)) {
             showSaved("Cannot load order " + b.orderId + ": it refers to data that is no longer available.");
             return;
@@ -509,7 +531,7 @@
           els.amend.textContent = "Cancel amendment";
           renderLines();
         } else if (res.status === 404) {
-          showSaved("No order " + text + ".");
+          showSaved(notFoundMessage(text));
         } else {
           showError(errorText(res.status, b && b.error));
         }

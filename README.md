@@ -1,8 +1,9 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (102 of them, as of release 6) and, since release 7, twelve
-order scenarios, on which all three show identical answers. Every later feature is added to the same three applications.
+ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, twelve
+order scenarios, on which all three show identical answers. Every later feature is added to the
+same three applications.
 
 ## Release 1: customer credit check
 
@@ -332,8 +333,8 @@ an API started with `--allow-reset` and a scratch database, for example
 (`--db` and `--allow-reset` work the same on the Rust API).
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
-Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs all seven failure demonstrations. The APIs run
+Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
+scenarios, and stops the APIs again (also on failure), then runs all seven failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
 for `--save` without `--db`. It refuses to start
@@ -354,22 +355,29 @@ windows-sys / windows-link crates that failed to build (no `dlltool`). Do not ru
 `cargo update` there. With the MSVC build tools installed the pins can probably be lifted; that
 is untested. CI builds with `--locked`.
 
-Release 7 adds `rusqlite` (0.37.0). On Windows it is declared without features, and
-`rust/build.rs` links it to `winsqlite3.dll`, the SQLite that ships in `C:\Windows\System32`:
-this machine has no working C compiler, so the `bundled` SQLite cannot be compiled. The script
-writes an empty `libsqlite3.a` into the build's output folder, so the library the crate asks for
-resolves, and passes the DLL's path to the linker. It does nothing off Windows or on the MSVC
-target. Off Windows (CI on `ubuntu-latest`) the dependency takes the `bundled` feature, so
-nothing needs installing. Delphi needs nothing either: FireDAC links its own SQLite 3.9.2.
+Release 7 adds `rusqlite` (0.37.0). On the `windows-gnu` target, the toolchain this machine
+builds with, it is declared without features, and `rust/build.rs` links it to `winsqlite3.dll`,
+the SQLite that ships in `C:\Windows\System32`: this machine has no working C compiler, so the
+`bundled` SQLite cannot be compiled. The script writes an empty `libsqlite3.a` into the build's
+output folder, so the library the crate asks for resolves, and passes the DLL's path to the
+linker. It needs an x86_64 target (the 32-bit `winsqlite3.dll` uses `__stdcall`) and stops with
+a message on any other `windows-gnu` architecture; on every other target it does nothing.
+
+Every other target takes the `bundled` feature, which compiles SQLite from source with the
+target's C compiler. On MSVC, the default Windows toolchain, that is the C compiler that comes
+with the MSVC build tools, so a Windows machine with those installed builds the crate without
+`winsqlite3.dll`; off Windows (CI on `ubuntu-latest`) it is the system's C compiler. The MSVC
+build has not been run: this machine has no Windows SDK. `Cargo.lock` is the same for every
+target. Delphi needs nothing: FireDAC links its own SQLite 3.9.2.
 
 ## Continuous integration
 
 GitHub Actions (push and pull request) runs two jobs on `ubuntu-latest`: C# (xUnit tests, the
 checker's own self-test, start the API, run the shared cases and scenarios) and Rust (`cargo test`,
 build, start the API, run the shared cases and scenarios). Each API starts with a scratch `--db`
-in the runner's temporary folder and `--allow-reset`. The failure demonstrations are not run in CI. **Delphi is built and
-checked locally only**, because hosted runners have no Delphi compiler. CI therefore says nothing
-about the Delphi implementation.
+in the runner's temporary folder and `--allow-reset`. The failure demonstrations are not run in
+CI. **Delphi is built and checked locally only**, because hosted runners have no Delphi compiler.
+CI therefore says nothing about the Delphi implementation.
 
 ## Failure demonstrations
 
@@ -623,7 +631,8 @@ accepted order. Hosted CI has not been run for release 6.
 
 Not proven for release 7: Delphi and all seven demos were run on this machine only (CI runs C#
 and Rust). On this machine Rust links Windows' own SQLite (3.43.2) and Delphi its static SQLite
-3.9.2, while CI's Rust build uses the bundled SQLite, so the Linux build has not been run.
+3.9.2, while CI's Rust build uses the bundled SQLite, so the Linux build has not been run. Nor
+has the Rust build on the MSVC toolchain, which also compiles the bundled SQLite.
 The two screens were checked by hand only for the saved orders in the release 7 screenshots;
 the other scenarios reach the screens only through the API checks. Hosted CI has not been run
 for release 7.
