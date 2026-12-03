@@ -71,7 +71,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         error(
             StatusCode::BAD_REQUEST,
             "INVALID_REQUEST",
-            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).",
+            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).",
         )
     };
     let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
