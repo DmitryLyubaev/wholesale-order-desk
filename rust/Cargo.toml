@@ -14,3 +14,10 @@ tower-http = { version = "0.6", features = ["cors", "fs"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+# Windows uses the system winsqlite3.dll (see build.rs); everything else compiles SQLite in.
+[target.'cfg(windows)'.dependencies]
+rusqlite = "=0.37.0"
+
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
