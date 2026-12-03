@@ -33,6 +33,11 @@
         <button type="button" id="add" disabled>Add</button>
       </div>
 
+      <div class="amend-row">
+        <p id="amending" class="amending"></p>
+        <button type="button" id="amend" disabled>Start amendment</button>
+      </div>
+
       <div class="lines-wrap">
         <table id="lines" class="lines" hidden>
           <thead>
@@ -63,6 +68,7 @@
     <section id="result" class="result" aria-live="polite" hidden>
       <p class="available">Available credit <strong id="available"></strong></p>
       <p id="shipment" class="shipment" hidden></p>
+      <p id="amendment" class="amendment" hidden></p>
       <p id="decision" class="decision"></p>
       <p id="reason" class="reason"></p>
       <p id="answered" class="answered"></p>
