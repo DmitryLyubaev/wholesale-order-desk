@@ -1,7 +1,7 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (87 of them, as of release 5) on
+ported to C# and Rust, with one frozen set of synthetic cases (102 of them, as of release 6) on
 which all three show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -157,6 +157,52 @@ the whole order.
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-12-03-partial-fulfilment-design.md](docs/superpowers/specs/2026-12-03-partial-fulfilment-design.md).
 
+## Release 6: order amendments
+
+The clerk can now check an amendment: the request carries the order as it was placed beside the
+order as it is now. An amendment that only takes things away is approved as it stands; any other
+amendment is checked as a fresh order, and the result says how much it adds or takes off.
+
+- **The original order is in the request.** An optional `originalLines` array, in the same shape
+  as `lines` and allowed only with `lines` (a typed total has nothing to compare; `null`, `[]` and
+  a bad element are `400 INVALID_REQUEST`). The original lines are priced by the release 3 rules,
+  combined per product; they are not allocated against stock and do not appear in the result,
+  only their total does.
+- **A pure reduction is approved as it stands.** The amendment reduces the order when, per
+  product and using combined quantities, nothing is more than it was, at least one product is
+  less (a dropped line counts), and the amended total is no higher than the original total. A cut
+  can only lower what the customer owes, so holding it for an old overdue invoice or for credit
+  helps nobody. The decision is approve with the new reason code `AMENDMENT_REDUCES_ORDER` and no
+  hold reasons (CC-92, CC-93). The result still reports every other fact a fresh check reports.
+- **Anything else is a fresh check.** An addition, a swap to a new product, or no change at all
+  gets exactly release 5's result with one last sentence: `The amendment adds $105.00.`, `The
+  amendment takes off $54.03.` or `The amendment leaves the total unchanged.` An addition does
+  not get round an overdue hold (CC-94).
+- **Combined quantities.** How the clerk split a product across lines, in either order, does not
+  matter (CC-98).
+- **The total condition.** Fewer cartons can cost more when a price break is lost: 48 of P001
+  cost $504.00, more than 55 at $495.00. That is an addition in money, so it is a fresh check
+  (CC-90, CC-91). This condition is exactly what demo 6 removes.
+- **Nothing stored.** Nothing is saved and no original order is looked up. `originalLines` is
+  trusted as the clerk supplies it; checking that it was ever accepted needs saved orders, which
+  is a later release.
+- **Contract.** Every 200 body gains `originalTotalCents` and `amendmentDeltaCents` after
+  `backOrderTotalCents` (20 fields in all), both `null` unless `originalLines` was sent. The
+  delta is the amended total minus the original total. The Delphi command line gains a repeatable
+  `--original-line <productId> <quantity>`, given after the `--line` options and valid only with
+  `--line`. An original-line pricing error uses the same codes as a line error.
+- **Screens.** Both screens have a "Start amendment" button, which takes the current lines as
+  the original order, and "Cancel amendment". After Check they show `Original ... · Change ...`
+  under the available credit. Neither screen computes either amount; the browser page shows what
+  the API returns.
+- **Cases.** `spec/credit-check-cases.json` now defines 102 cases (67 successful checks and 35
+  errors). CC-01 to CC-86 gained `originalTotalCents` and `amendmentDeltaCents`, both `null`, in
+  a fifth dated amendment (3 December 2026, recorded in the file's `amendments` entry); their
+  decisions, amounts and reason texts are unchanged. CC-88 to CC-102 are new.
+
+The rules, cases and API contract are in
+[docs/superpowers/specs/2026-12-03-order-amendments-design.md](docs/superpowers/specs/2026-12-03-order-amendments-design.md).
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -196,6 +242,18 @@ The browser page with the same order, on the C# backend:
 
 ![Browser page (C# backend) showing the same order: ships $540.00, back order $3,600.00, approved](docs/screenshots/web-partial.jpg)
 
+For release 6, the Delphi form with customer C002 and an amendment that adds to the order, so the
+result shows `Original $210.00 · Change +$105.00`. An addition is not a reduction, so it is a
+fresh check. A line cannot be removed when driving the form, so this shot shows an addition:
+
+![Delphi desktop app showing an amendment: Original $210.00, Change +$105.00](docs/screenshots/delphi-amendment.png)
+
+The browser page, on the C# backend, with the CC-92 cut: one P005 line of 2 amended to 1. A fresh
+check would hold $5,000.00 against $3,000.00 of credit, but the cut only lowers the order, so it
+is approved (`Original $10,000.00 · Change -$5,000.00`):
+
+![Browser page (C# backend) showing a cut: Original $10,000.00, Change -$5,000.00, approved](docs/screenshots/web-amendment.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -208,6 +266,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-break-off-by-one-bug.ps1
 ./scripts/demo-full-stock-per-line-bug.ps1
 ./scripts/demo-whole-order-credit-bug.ps1
+./scripts/demo-quantities-only-reduction-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -215,7 +274,8 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs all five failure demonstrations. It refuses to start
+stops the APIs again (also on failure), then runs all six failure demonstrations. It also checks that
+the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total. It refuses to start
 if port 5101, 5102, 5196, 5197, 5198 or 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
@@ -249,7 +309,7 @@ passes only if exactly the expected set of failures occurs and nothing else fail
 shared cases detect that one mistake; none shows they detect every possible one.
 
 - **Demo 1, `./scripts/demo-pending-bug.ps1` (C#, port 5199):** the cleared-payments filter counts
-  pending payments as cleared. 13 of the 87 cases are expected to fail. The headline case is CC-04
+  pending payments as cleared. 13 of the 102 cases are expected to fail. The headline case is CC-04
   (C001, order 3000.00): the hold becomes an approve.
 - **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
   reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
@@ -272,12 +332,51 @@ shared cases detect that one mistake; none shows they detect every possible one.
   not yet use. 3 cases are expected to fail (CC-79, CC-81, CC-83). The headline case is CC-79
   (C002, a P006 line of 2 and a P001 line of 60, partial): the shipment of $540.00 fits within
   credit, but the whole order of $4,140.00 does not, so the approve becomes a hold.
+- **Demo 6, `./scripts/demo-quantities-only-reduction-bug.ps1` (Delphi, no port):** the "reduces"
+  decision drops its total test and looks at quantities only, so fewer cartons always count as a
+  cut even when they cost more. 2 cases are expected to fail (CC-90, CC-91). The headline case is
+  CC-91 (C002, original P005 × 1 and P002 × 26, amended P005 × 1 and P002 × 24): the amended order
+  is $128.00 dearer because 24 of P002 lose the price break that 26 reach, and a fresh check holds
+  it for credit, but under the bug it is approved as a reduction.
 
 ## Measured results
 
-Release 5, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit a472cc5 (the
-branch head before this README commit; the final-review fixes were uncommitted at the time):
+Release 6, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit f48738d (the
+branch head before this README commit; the script change that adds the CLI step and demo 6 was
+uncommitted at the time):
+
+- the checker's self-test passed
+- the Delphi CLI steps (`--allow-partial` with a typed total, and `--original-line` with a typed
+  total) passed, each asserting exit code 1
+- delphi: 102/102 passed
+- csharp: 102/102 passed
+- rust: 102/102 passed
+- unit tests: DUnitX 177 passed, xUnit 268 passed, cargo 65 + 35 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 passed` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 passed` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 passed` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 passed` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 passed` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 passed` and
+  `Demo passed: exactly the expected 2 cases failed`. For CC-91 it reported:
+  - `decision: expected "hold", actual "approve"`
+  - `reasonCode: expected "EXCEEDS_AVAILABLE_CREDIT", actual "AMENDMENT_REDUCES_ORDER"`
+  - `shortfallCents: expected 264800, actual 0`
+  - `holdReasons: expected ["EXCEEDS_AVAILABLE_CREDIT"], actual []`
+  - `reasonText`, which also differs (five failing fields in all)
+- Nothing was left listening on ports 5101, 5102 or 5196 to 5199 afterwards.
+
+There is no hosted CI result for release 6 in this section yet.
+
+Release 5 (history), local, same machine, 3 December 2026, one `check-all.ps1` run (exit code 0)
+on commit a472cc5 (the branch head before that README commit; the final-review fixes were
+uncommitted at the time). These are historical numbers, when the cases file defined 87 cases:
 
 - the checker's self-test passed
 - the Delphi CLI step (`--allow-partial` with a typed total) passed, which asserts exit code 1
@@ -300,7 +399,7 @@ branch head before this README commit; the final-review fixes were uncommitted a
 - `demo-whole-order-credit-bug.ps1` printed `rust: 84/87 passed` and
   `Demo passed: exactly the expected 3 cases failed`.
 
-There is no hosted CI result for release 5 in this section yet.
+There is no hosted CI result for release 5 in this section yet either.
 
 Release 4 (history), local, same machine, 30 November 2026, one `check-all.ps1` run (exit code 0)
 on commit 5be5756 (the branch head before that README commit; the script change that adds demo 4
@@ -389,14 +488,24 @@ Rust). The browser page was checked by hand on both backends for CC-69 and CC-67
 width, and the Delphi form was driven for the CC-69 order (30 November 2026); the other cases reach
 the screens only through the API checks.
 
-Not proven for release 5: Delphi and all five demos were run on this machine only (CI runs C#
+Not proven for release 5 (history): Delphi and all five demos were run on this machine only (CI runs C#
 and Rust). The two screens were checked by hand only for the CC-79 order captured in the release 5
 screenshots (the browser page on the C# backend); the other partial cases reach the screens only through the API checks.
 On the Delphi form, removing the last line unticking and disabling the checkbox is code-reviewed, not driven, and is left for a hand check.
 The Delphi CLI's exit 1 for `--allow-partial` with a typed total is asserted by check-all. The browser page was checked by hand
 against both backends: CC-79 ticked, untick, CC-80, removing the last line, and 375px width.
 
+Not proven for release 6: Delphi and all six demos were run on this machine only (CI runs C#
+and Rust). The two screens were checked by hand only for the amendments in the release 6
+screenshots (the Delphi form with an addition, the browser page on the C# backend with the
+CC-92 cut); the other amendment cases reach the screens only through the API checks. On the
+Delphi form, removing a line during an amendment is not driven, so the Delphi screenshot shows
+an addition rather than a cut. The Delphi CLI's exit 1 for `--original-line` with a typed total is
+asserted by check-all. `originalLines` is trusted as supplied: nothing checks that it was ever an
+accepted order. Hosted CI has not been run for release 6.
+
 ## Later releases
 
-Not part of releases 1 to 5, to be added to the existing apps: order amendments. Also out of scope for now:
-editing customers, invoices or payments, a database, authentication and deployment.
+Not part of releases 1 to 6, to be added to the existing apps: saved orders (with the database
+they need). Also out of scope for now: editing customers, invoices or payments, authentication
+and deployment.

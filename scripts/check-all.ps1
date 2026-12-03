@@ -1,10 +1,11 @@
 #requires -Version 7
 <#
-One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total, runs the unit tests of all three stacks, starts the C# and
+One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
+and for --original-line with a typed total, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the five failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+the six failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
-demo-whole-order-credit-bug.ps1 on 5196.
+demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
@@ -60,6 +61,13 @@ try {
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
     }
+    Invoke-Step 'Delphi CLI rejects --original-line with a typed total' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') C002 2500 --original-line P001 1 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
@@ -108,6 +116,9 @@ try {
     }
     Invoke-Step 'Demo 5: credit checked against the whole order (Rust)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-whole-order-credit-bug.ps1') -Port $Demo5Port
+    }
+    Invoke-Step 'Demo 6: a reduction judged on quantities only (Delphi)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-quantities-only-reduction-bug.ps1')
     }
     $exitCode = 0
 }
