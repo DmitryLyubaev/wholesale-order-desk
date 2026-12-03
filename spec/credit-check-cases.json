@@ -9,6 +9,11 @@
       "date": "2026-11-30",
       "release": 3,
       "summary": "CC-01..CC-38 gain \"lines\": null; decisions, amounts and reasonText unchanged. CC-39..CC-66 added."
+    },
+    {
+      "date": "2026-11-30",
+      "release": 4,
+      "summary": "Every line in CC-39..CC-51 gains allocatedQuantity (equal to quantity) and shortQuantity 0; decisions, amounts, holdReasons and reasonText unchanged. CC-67..CC-76 added."
     }
   ],
   "cases": [
@@ -961,7 +966,9 @@
               "pricedQuantity": 1,
               "unitPriceCents": 1200,
               "breakMinQuantity": 1,
-              "lineTotalCents": 1200
+              "lineTotalCents": 1200,
+              "allocatedQuantity": 1,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1006,7 +1013,9 @@
               "pricedQuantity": 9,
               "unitPriceCents": 1200,
               "breakMinQuantity": 1,
-              "lineTotalCents": 10800
+              "lineTotalCents": 10800,
+              "allocatedQuantity": 9,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1051,7 +1060,9 @@
               "pricedQuantity": 10,
               "unitPriceCents": 1050,
               "breakMinQuantity": 10,
-              "lineTotalCents": 10500
+              "lineTotalCents": 10500,
+              "allocatedQuantity": 10,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1096,7 +1107,9 @@
               "pricedQuantity": 49,
               "unitPriceCents": 1050,
               "breakMinQuantity": 10,
-              "lineTotalCents": 51450
+              "lineTotalCents": 51450,
+              "allocatedQuantity": 49,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1141,7 +1154,9 @@
               "pricedQuantity": 50,
               "unitPriceCents": 900,
               "breakMinQuantity": 50,
-              "lineTotalCents": 45000
+              "lineTotalCents": 45000,
+              "allocatedQuantity": 50,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1188,7 +1203,9 @@
               "pricedQuantity": 9999,
               "unitPriceCents": 1999,
               "breakMinQuantity": 1,
-              "lineTotalCents": 19988001
+              "lineTotalCents": 19988001,
+              "allocatedQuantity": 9999,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1235,7 +1252,9 @@
               "pricedQuantity": 9999,
               "unitPriceCents": 500000,
               "breakMinQuantity": 1,
-              "lineTotalCents": 4999500000
+              "lineTotalCents": 4999500000,
+              "allocatedQuantity": 9999,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1284,7 +1303,9 @@
               "pricedQuantity": 12,
               "unitPriceCents": 1050,
               "breakMinQuantity": 10,
-              "lineTotalCents": 6300
+              "lineTotalCents": 6300,
+              "allocatedQuantity": 6,
+              "shortQuantity": 0
             },
             {
               "productId": "P001",
@@ -1293,7 +1314,9 @@
               "pricedQuantity": 12,
               "unitPriceCents": 1050,
               "breakMinQuantity": 10,
-              "lineTotalCents": 6300
+              "lineTotalCents": 6300,
+              "allocatedQuantity": 6,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1346,7 +1369,9 @@
               "pricedQuantity": 5,
               "unitPriceCents": 2700,
               "breakMinQuantity": 5,
-              "lineTotalCents": 8100
+              "lineTotalCents": 8100,
+              "allocatedQuantity": 3,
+              "shortQuantity": 0
             },
             {
               "productId": "P001",
@@ -1355,7 +1380,9 @@
               "pricedQuantity": 2,
               "unitPriceCents": 1200,
               "breakMinQuantity": 1,
-              "lineTotalCents": 2400
+              "lineTotalCents": 2400,
+              "allocatedQuantity": 2,
+              "shortQuantity": 0
             },
             {
               "productId": "P002",
@@ -1364,7 +1391,9 @@
               "pricedQuantity": 5,
               "unitPriceCents": 2700,
               "breakMinQuantity": 5,
-              "lineTotalCents": 5400
+              "lineTotalCents": 5400,
+              "allocatedQuantity": 2,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1419,7 +1448,9 @@
               "pricedQuantity": 1,
               "unitPriceCents": 250000,
               "breakMinQuantity": 1,
-              "lineTotalCents": 250000
+              "lineTotalCents": 250000,
+              "allocatedQuantity": 1,
+              "shortQuantity": 0
             },
             {
               "productId": "P002",
@@ -1428,7 +1459,9 @@
               "pricedQuantity": 25,
               "unitPriceCents": 2000,
               "breakMinQuantity": 25,
-              "lineTotalCents": 50000
+              "lineTotalCents": 50000,
+              "allocatedQuantity": 25,
+              "shortQuantity": 0
             },
             {
               "productId": "P003",
@@ -1437,7 +1470,9 @@
               "pricedQuantity": 1,
               "unitPriceCents": 1999,
               "breakMinQuantity": 1,
-              "lineTotalCents": 1999
+              "lineTotalCents": 1999,
+              "allocatedQuantity": 1,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1486,7 +1521,9 @@
               "pricedQuantity": 1,
               "unitPriceCents": 250000,
               "breakMinQuantity": 1,
-              "lineTotalCents": 250000
+              "lineTotalCents": 250000,
+              "allocatedQuantity": 1,
+              "shortQuantity": 0
             },
             {
               "productId": "P002",
@@ -1495,7 +1532,9 @@
               "pricedQuantity": 25,
               "unitPriceCents": 2000,
               "breakMinQuantity": 25,
-              "lineTotalCents": 50000
+              "lineTotalCents": 50000,
+              "allocatedQuantity": 25,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1543,7 +1582,9 @@
               "pricedQuantity": 1,
               "unitPriceCents": 1999,
               "breakMinQuantity": 1,
-              "lineTotalCents": 1999
+              "lineTotalCents": 1999,
+              "allocatedQuantity": 1,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1588,7 +1629,9 @@
               "pricedQuantity": 10,
               "unitPriceCents": 1050,
               "breakMinQuantity": 10,
-              "lineTotalCents": 10500
+              "lineTotalCents": 10500,
+              "allocatedQuantity": 10,
+              "shortQuantity": 0
             }
           ]
         }
@@ -1870,6 +1913,539 @@
       "expect": {
         "status": 400,
         "errorCode": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "CC-67",
+      "title": "exactly the stock",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "60"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 54000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 60,
+              "pricedQuantity": 60,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 54000,
+              "allocatedQuantity": 60,
+              "shortQuantity": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-68",
+      "title": "one over the stock",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "61"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 54900,
+          "decision": "hold",
+          "reasonCode": "INSUFFICIENT_STOCK",
+          "reasonText": "Held: not enough stock of P001 (61 ordered, 60 available).",
+          "shortfallCents": 0,
+          "holdReasons": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 61,
+              "pricedQuantity": 61,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 54900,
+              "allocatedQuantity": 60,
+              "shortQuantity": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-69",
+      "title": "split lines over the stock",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "40"
+          },
+          {
+            "productId": "P001",
+            "quantity": "21"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 54900,
+          "decision": "hold",
+          "reasonCode": "INSUFFICIENT_STOCK",
+          "reasonText": "Held: not enough stock of P001 (61 ordered, 60 available).",
+          "shortfallCents": 0,
+          "holdReasons": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 40,
+              "pricedQuantity": 61,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 36000,
+              "allocatedQuantity": 40,
+              "shortQuantity": 0
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 21,
+              "pricedQuantity": 61,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 18900,
+              "allocatedQuantity": 20,
+              "shortQuantity": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-70",
+      "title": "split lines exactly at the stock",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "30"
+          },
+          {
+            "productId": "P001",
+            "quantity": "30"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 54000,
+          "decision": "approve",
+          "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+          "reasonText": "Approved: order is within available credit of $3,000.00.",
+          "shortfallCents": 0,
+          "holdReasons": [],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 30,
+              "pricedQuantity": 60,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 27000,
+              "allocatedQuantity": 30,
+              "shortQuantity": 0
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 30,
+              "pricedQuantity": 60,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 27000,
+              "allocatedQuantity": 30,
+              "shortQuantity": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-71",
+      "title": "nothing available",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P006",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 180000,
+          "decision": "hold",
+          "reasonCode": "INSUFFICIENT_STOCK",
+          "reasonText": "Held: not enough stock of P006 (1 ordered, 0 available).",
+          "shortfallCents": 0,
+          "holdReasons": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P006",
+              "productName": "Commercial ice machine",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 180000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 180000,
+              "allocatedQuantity": 0,
+              "shortQuantity": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-72",
+      "title": "over credit and over stock",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P004",
+            "quantity": "6"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 1380000,
+          "decision": "hold",
+          "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+          "reasonText": "Held: order exceeds available credit of $3,000.00 by $10,800.00. There is also not enough stock of P004 (6 ordered, 4 available).",
+          "shortfallCents": 1080000,
+          "holdReasons": [
+            "EXCEEDS_AVAILABLE_CREDIT",
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P004",
+              "productName": "Cool-room shelving unit",
+              "quantity": 6,
+              "pricedQuantity": 6,
+              "unitPriceCents": 230000,
+              "breakMinQuantity": 5,
+              "lineTotalCents": 1380000,
+              "allocatedQuantity": 4,
+              "shortQuantity": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-73",
+      "title": "all three reasons",
+      "request": {
+        "customerId": "C006",
+        "lines": [
+          {
+            "productId": "P006",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2027-01-15"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C006",
+          "customerName": "Eastside Wholesale",
+          "creditLimitCents": 100000,
+          "balanceOwedCents": 120000,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": -20000,
+          "orderTotalCents": 180000,
+          "decision": "hold",
+          "reasonCode": "OVERDUE_INVOICE",
+          "reasonText": "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $2,000.00. There is also not enough stock of P006 (1 ordered, 0 available).",
+          "shortfallCents": 200000,
+          "holdReasons": [
+            "OVERDUE_INVOICE",
+            "EXCEEDS_AVAILABLE_CREDIT",
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 120000,
+          "oldestOverdueInvoiceId": "INV-6001",
+          "oldestOverdueDays": 64,
+          "lines": [
+            {
+              "productId": "P006",
+              "productName": "Commercial ice machine",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 180000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 180000,
+              "allocatedQuantity": 0,
+              "shortQuantity": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-74",
+      "title": "two short products, interleaved",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "31"
+          },
+          {
+            "productId": "P006",
+            "quantity": "1"
+          },
+          {
+            "productId": "P001",
+            "quantity": "30"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 234900,
+          "decision": "hold",
+          "reasonCode": "INSUFFICIENT_STOCK",
+          "reasonText": "Held: not enough stock of P001 (61 ordered, 60 available), P006 (1 ordered, 0 available).",
+          "shortfallCents": 0,
+          "holdReasons": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 31,
+              "pricedQuantity": 61,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 27900,
+              "allocatedQuantity": 31,
+              "shortQuantity": 0
+            },
+            {
+              "productId": "P006",
+              "productName": "Commercial ice machine",
+              "quantity": 1,
+              "pricedQuantity": 1,
+              "unitPriceCents": 180000,
+              "breakMinQuantity": 1,
+              "lineTotalCents": 180000,
+              "allocatedQuantity": 0,
+              "shortQuantity": 1
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 30,
+              "pricedQuantity": 61,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 27000,
+              "allocatedQuantity": 29,
+              "shortQuantity": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-75",
+      "title": "an earlier line takes it all",
+      "request": {
+        "customerId": "C002",
+        "lines": [
+          {
+            "productId": "P001",
+            "quantity": "60"
+          },
+          {
+            "productId": "P001",
+            "quantity": "5"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "customerId": "C002",
+          "customerName": "Ridgeway Catering",
+          "creditLimitCents": 300000,
+          "balanceOwedCents": 0,
+          "pendingPaymentsCents": 0,
+          "availableCreditCents": 300000,
+          "orderTotalCents": 58500,
+          "decision": "hold",
+          "reasonCode": "INSUFFICIENT_STOCK",
+          "reasonText": "Held: not enough stock of P001 (65 ordered, 60 available).",
+          "shortfallCents": 0,
+          "holdReasons": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "overdueCents": 0,
+          "oldestOverdueInvoiceId": null,
+          "oldestOverdueDays": null,
+          "lines": [
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 60,
+              "pricedQuantity": 65,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 54000,
+              "allocatedQuantity": 60,
+              "shortQuantity": 0
+            },
+            {
+              "productId": "P001",
+              "productName": "Crushed tomatoes, carton of 12",
+              "quantity": 5,
+              "pricedQuantity": 65,
+              "unitPriceCents": 900,
+              "breakMinQuantity": 50,
+              "lineTotalCents": 4500,
+              "allocatedQuantity": 0,
+              "shortQuantity": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CC-76",
+      "title": "unknown customer, short order",
+      "request": {
+        "customerId": "C999",
+        "lines": [
+          {
+            "productId": "P006",
+            "quantity": "1"
+          }
+        ],
+        "asOfDate": "2026-12-01"
+      },
+      "expect": {
+        "status": 404,
+        "errorCode": "CUSTOMER_NOT_FOUND"
       }
     }
   ]

@@ -49,8 +49,8 @@ try {
                 Assert-True (($null -eq $v) -or ($v -is [array])) "$($c.id) lines must be an array or null"
                 if ($null -ne $v) {
                     foreach ($l in $v) {
-                        Assert-True (@($l.PSObject.Properties).Count -eq 7) "$($c.id) every priced line must hold 7 fields"
-                        foreach ($q in @('quantity', 'pricedQuantity', 'unitPriceCents', 'breakMinQuantity', 'lineTotalCents')) {
+                        Assert-True (@($l.PSObject.Properties).Count -eq 9) "$($c.id) every priced line must hold 9 fields"
+                        foreach ($q in @('quantity', 'pricedQuantity', 'unitPriceCents', 'breakMinQuantity', 'lineTotalCents', 'allocatedQuantity', 'shortQuantity')) {
                             Assert-True (Test-IsInteger $l.$q) "$($c.id) line $q must be a JSON integer"
                         }
                     }
@@ -58,14 +58,14 @@ try {
             }
         }
     }
-    Assert-True ($guarded -eq 36) "type guard should cover 36 success bodies, covered $guarded"
+    Assert-True ($guarded -eq 45) "type guard should cover 45 success bodies, covered $guarded"
 
     # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of,
     #    CC-55's empty quantity and CC-66's full-width digits).
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 66/66 passed')) "clean run should report 'delphi: 66/66 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 76/76 passed')) "clean run should report 'delphi: 76/76 passed'`n$out"
 
     # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
     $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')

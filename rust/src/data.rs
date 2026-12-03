@@ -65,6 +65,12 @@ fn parse_product(entry: &serde_json::Value, position: usize) -> Result<Product, 
         Some(name) if !name.is_empty() => name,
         _ => return Err(format!("product {id} has an empty or missing name")),
     };
+    let available_quantity = entry
+        .get("availableQuantity")
+        .and_then(|v| v.as_u64())
+        .filter(|q| *q <= u64::from(MAX_QUANTITY))
+        .ok_or_else(|| format!("product {id} has an availableQuantity that is not an integer from 0 to 9999"))?
+        as u32;
     let raw_breaks = match entry.get("breaks").and_then(|v| v.as_array()) {
         Some(list) if !list.is_empty() => list,
         _ => return Err(format!("product {id} has missing or empty breaks")),
@@ -93,7 +99,7 @@ fn parse_product(entry: &serde_json::Value, position: usize) -> Result<Product, 
         }
         breaks.push(PriceBreak { min_quantity, unit_price_cents });
     }
-    Ok(Product { id: id.to_string(), name: name.to_string(), breaks })
+    Ok(Product { id: id.to_string(), name: name.to_string(), available_quantity, breaks })
 }
 
 /// Walks up from `start` looking for `data/customers.json`.
@@ -227,28 +233,61 @@ mod tests {
             .unwrap()
             .with_file_name("products.json");
         let products = load_products(&path).unwrap();
-        assert_eq!(products.len(), 5);
+        assert_eq!(products.len(), 6);
         assert_eq!(products[0].id, "P001");
         assert_eq!(products[0].breaks.len(), 3);
         assert_eq!(products[0].breaks[1].min_quantity, 10);
         assert_eq!(products[0].breaks[1].unit_price_cents, 1050);
+        let stock: Vec<(&str, u32)> =
+            products.iter().map(|p| (p.id.as_str(), p.available_quantity)).collect();
+        assert_eq!(
+            stock,
+            vec![("P001", 60), ("P002", 30), ("P003", 9999), ("P004", 4), ("P005", 9999), ("P006", 0)]
+        );
+    }
+
+    #[test]
+    fn available_quantity_loader_table() {
+        let with = |field: &str| {
+            format!(r#"{{"products":[{{"id":"PX","name":"N",{field}"breaks":[{{"minQuantity":1,"unitPriceCents":100}}]}}]}}"#)
+        };
+        for (label, field) in [
+            ("missing", ""),
+            ("negative", r#""availableQuantity":-1,"#),
+            ("over 9999", r#""availableQuantity":10000,"#),
+            ("string", r#""availableQuantity":"4","#),
+            ("fraction", r#""availableQuantity":1.5,"#),
+            ("null", r#""availableQuantity":null,"#),
+        ] {
+            let err = products_error(&with(field));
+            assert!(err.starts_with("Cannot load product data from "), "{label}: {err}");
+            assert!(err.contains("PX") && err.contains("availableQuantity"), "{label}: {err}");
+        }
+        for (field, expected) in [(r#""availableQuantity":0,"#, 0), (r#""availableQuantity":9999,"#, 9999)] {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(100);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = write_temp(&format!("products-ok-{n}.json"), &with(field));
+            let products = load_products(&path).unwrap();
+            std::fs::remove_file(&path).ok();
+            assert_eq!(products[0].available_quantity, expected);
+        }
     }
 
     #[test]
     fn catalogue_load_errors_name_the_product() {
         let cases: Vec<(&str, String)> = vec![
-            ("first break not 1", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":5,"unitPriceCents":100}]}"#.into()),
-            ("not increasing", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}"#.into()),
-            ("min over 9999", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10000,"unitPriceCents":90}]}"#.into()),
-            ("price zero", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":0}]}"#.into()),
-            ("price over limit", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":100000000000}]}"#.into()),
-            ("price string", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":"1200"}]}"#.into()),
-            ("price fraction", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":12.5}]}"#.into()),
-            ("min fraction", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1.0,"unitPriceCents":100}]}"#.into()),
-            ("min string", r#"{"id":"PX","name":"N","breaks":[{"minQuantity":"1","unitPriceCents":100}]}"#.into()),
-            ("empty name", r#"{"id":"PX","name":"","breaks":[{"minQuantity":1,"unitPriceCents":100}]}"#.into()),
-            ("empty breaks", r#"{"id":"PX","name":"N","breaks":[]}"#.into()),
-            ("missing breaks", r#"{"id":"PX","name":"N"}"#.into()),
+            ("first break not 1", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":5,"unitPriceCents":100}]}"#.into()),
+            ("not increasing", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10,"unitPriceCents":90},{"minQuantity":10,"unitPriceCents":80}]}"#.into()),
+            ("min over 9999", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100},{"minQuantity":10000,"unitPriceCents":90}]}"#.into()),
+            ("price zero", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":0}]}"#.into()),
+            ("price over limit", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100000000000}]}"#.into()),
+            ("price string", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":"1200"}]}"#.into()),
+            ("price fraction", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":12.5}]}"#.into()),
+            ("min fraction", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1.0,"unitPriceCents":100}]}"#.into()),
+            ("min string", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":"1","unitPriceCents":100}]}"#.into()),
+            ("empty name", r#"{"id":"PX","name":"","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100}]}"#.into()),
+            ("empty breaks", r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[]}"#.into()),
+            ("missing breaks", r#"{"id":"PX","name":"N","availableQuantity":5}"#.into()),
         ];
         for (label, product) in cases {
             let err = products_error(&format!(r#"{{"products":[{product}]}}"#));
@@ -259,10 +298,10 @@ mod tests {
 
     #[test]
     fn catalogue_duplicate_and_empty_ids_are_errors() {
-        let one = r#"{"id":"PX","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":100}]}"#;
+        let one = r#"{"id":"PX","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100}]}"#;
         let err = products_error(&format!(r#"{{"products":[{one},{one}]}}"#));
         assert!(err.contains("PX") && err.contains("duplicate"), "{err}");
-        let err = products_error(r#"{"products":[{"id":"","name":"N","breaks":[{"minQuantity":1,"unitPriceCents":100}]}]}"#);
+        let err = products_error(r#"{"products":[{"id":"","name":"N","availableQuantity":5,"breaks":[{"minQuantity":1,"unitPriceCents":100}]}]}"#);
         assert!(err.contains("product 1"), "{err}");
     }
 

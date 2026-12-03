@@ -2,8 +2,8 @@
 <#
 One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the three failure demonstrations (demo-pending-bug.ps1 on port 5199, demo-newest-first-bug.ps1 on 5198,
-demo-break-off-by-one-bug.ps1 on Delphi, no port).
+the four failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
 #>
 [CmdletBinding()]
@@ -11,7 +11,8 @@ param(
     [int]$CSharpPort = 5101,
     [int]$RustPort = 5102,
     [int]$Demo1Port = 5199,
-    [int]$Demo2Port = 5198
+    [int]$Demo2Port = 5198,
+    [int]$Demo4Port = 5197
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -46,6 +47,7 @@ try {
     Assert-PortFree $RustPort
     Assert-PortFree $Demo1Port
     Assert-PortFree $Demo2Port
+    Assert-PortFree $Demo4Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
@@ -90,6 +92,9 @@ try {
     }
     Invoke-Step 'Demo 3: break off by one (Delphi)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-break-off-by-one-bug.ps1')
+    }
+    Invoke-Step 'Demo 4: full stock for every line (C#)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-full-stock-per-line-bug.ps1') -Port $Demo4Port
     }
     $exitCode = 0
 }

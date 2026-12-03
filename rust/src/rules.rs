@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::date::{IsoDate, parse_iso_date};
 use crate::money::format_money;
 use crate::overdue::summarise_overdue;
-use crate::pricing::{PricedLine, PricedOrder};
+use crate::pricing::{PricedLine, PricedOrder, Product};
+use crate::stock::{StockShortage, allocate, shortages};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -126,6 +127,17 @@ pub fn pending_payments_cents(c: &Customer) -> i64 {
 /// Holds on an overdue invoice or when the order exceeds available credit
 /// (limit minus balance owed, unclamped); otherwise approves.
 pub fn check_credit(c: &Customer, order_total_cents: i64, as_of: &IsoDate) -> CreditCheckResult {
+    evaluate(c, order_total_cents, &[], as_of)
+}
+
+/// The shared routine: credit and overdue as `check_credit` always did, then stock shortages
+/// (empty for a typed total), with the pending sentence closing every hold.
+fn evaluate(
+    c: &Customer,
+    order_total_cents: i64,
+    short: &[StockShortage],
+    as_of: &IsoDate,
+) -> CreditCheckResult {
     let balance = balance_owed_cents(c);
     let pending = pending_payments_cents(c);
     let available = c.credit_limit_cents - balance;
@@ -156,6 +168,24 @@ pub fn check_credit(c: &Customer, order_total_cents: i64, as_of: &IsoDate) -> Cr
             format_money(available),
             format_money(shortfall)
         ));
+    }
+    if !short.is_empty() {
+        let items: Vec<String> = short
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} ({} ordered, {} available)",
+                    s.product_id, s.ordered_quantity, s.available_quantity
+                )
+            })
+            .collect();
+        let lead = if hold_reasons.is_empty() {
+            "Held: not enough stock of"
+        } else {
+            "There is also not enough stock of"
+        };
+        hold_reasons.push("INSUFFICIENT_STOCK");
+        sentences.push(format!("{lead} {}.", items.join(", ")));
     }
     let (decision, reason_code) = match hold_reasons.first() {
         Some(first) => ("hold", *first),
@@ -199,9 +229,17 @@ pub fn check_credit(c: &Customer, order_total_cents: i64, as_of: &IsoDate) -> Cr
 }
 
 /// Checks a priced order: the credit and overdue rules are `check_credit`'s, the lines ride along.
-pub fn check_priced_order(c: &Customer, order: PricedOrder, as_of: &IsoDate) -> CreditCheckResult {
-    let mut result = check_credit(c, order.order_total_cents, as_of);
-    result.lines = Some(order.lines);
+pub fn check_priced_order(
+    c: &Customer,
+    products: &[Product],
+    order: PricedOrder,
+    as_of: &IsoDate,
+) -> CreditCheckResult {
+    let mut lines = order.lines;
+    allocate(products, &mut lines);
+    let short = shortages(products, &lines);
+    let mut result = evaluate(c, order.order_total_cents, &short, as_of);
+    result.lines = Some(lines);
     result
 }
 #[cfg(test)]
@@ -386,7 +424,7 @@ mod tests {
 
     fn cc48_catalogue() -> Vec<Product> {
         let pb = |min_quantity, unit_price_cents| PriceBreak { min_quantity, unit_price_cents };
-        let p = |id: &str, name: &str, breaks| Product { id: id.into(), name: name.into(), breaks };
+        let p = |id: &str, name: &str, breaks| Product { id: id.into(), name: name.into(), available_quantity: 9999, breaks };
         vec![
             p("P002", "Basmati rice, 10 kg sack", vec![pb(1, 2850), pb(5, 2700), pb(25, 2000)]),
             p("P003", "Paper napkins, case of 2000", vec![pb(1, 1999)]),
@@ -407,7 +445,7 @@ mod tests {
         let priced =
             price_order(&cc48_catalogue(), &[line("P004", "1"), line("P002", "25"), line("P003", "1")])
                 .unwrap();
-        let r = check_priced_order(&c002, priced, &asof());
+        let r = check_priced_order(&c002, &cc48_catalogue(), priced, &asof());
         assert_eq!(r.order_total_cents, 301999);
         assert_eq!(r.decision, "hold");
         assert_eq!(r.reason_code, "EXCEEDS_AVAILABLE_CREDIT");
@@ -422,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn priced_line_serializes_exactly_seven_keys() {
+    fn priced_line_serializes_exactly_nine_keys_in_order() {
         let line = PricedLine {
             product_id: "P001".into(),
             product_name: "Tomatoes".into(),
@@ -431,11 +469,14 @@ mod tests {
             unit_price_cents: 1050,
             break_min_quantity: 10,
             line_total_cents: 6300,
+            allocated_quantity: 6,
+            short_quantity: 0,
         };
         let value = serde_json::to_value(&line).unwrap();
-        let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(|k| k.as_str()).collect();
-        keys.sort();
-        let mut expected = vec![
+        assert_eq!(value.as_object().unwrap().len(), 9);
+        let text = serde_json::to_string(&line).unwrap();
+        let mut from = 0;
+        for key in [
             "productId",
             "productName",
             "quantity",
@@ -443,10 +484,102 @@ mod tests {
             "unitPriceCents",
             "breakMinQuantity",
             "lineTotalCents",
-        ];
-        expected.sort();
-        assert_eq!(keys, expected);
+            "allocatedQuantity",
+            "shortQuantity",
+        ] {
+            let at = text[from..].find(&format!("\"{key}\":")).unwrap_or_else(|| panic!("{key} out of order: {text}"));
+            from += at;
+        }
         assert_eq!(value["quantity"], 6);
         assert_eq!(value["pricedQuantity"], 12);
+    }
+
+    fn stock_catalogue() -> Vec<Product> {
+        let pb = |min_quantity, unit_price_cents| PriceBreak { min_quantity, unit_price_cents };
+        let p = |id: &str, name: &str, available, breaks| Product {
+            id: id.into(),
+            name: name.into(),
+            available_quantity: available,
+            breaks,
+        };
+        vec![
+            p("P001", "Crushed tomatoes, carton of 12", 60, vec![pb(1, 1200), pb(10, 1050), pb(50, 900)]),
+            p("P002", "Basmati rice, 10 kg sack", 30, vec![pb(1, 2850), pb(5, 2700), pb(25, 2000)]),
+            p("P003", "Paper napkins, case of 2000", 9999, vec![pb(1, 1999)]),
+            p("P004", "Cool-room shelving unit", 4, vec![pb(1, 250000), pb(5, 230000)]),
+            p("P005", "Walk-in cool room, prefabricated", 9999, vec![pb(1, 500000)]),
+            p("P006", "Commercial ice machine", 0, vec![pb(1, 180000)]),
+        ]
+    }
+
+    fn priced_check(customer_id: &str, as_of: &str, product: &str, quantity: &str) -> CreditCheckResult {
+        let products = stock_catalogue();
+        let input = OrderLineInput { product_id: product.into(), quantity: quantity.into() };
+        let priced = price_order(&products, &[input]).unwrap();
+        check_priced_order(&customer(customer_id), &products, priced, &at(as_of))
+    }
+
+    #[test]
+    fn shared_text_table() {
+        let all = vec!["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"];
+        let cases: Vec<(&str, &str, &str, &str, Vec<&str>, &str)> = vec![
+            (
+                "C002", "2026-12-01", "P001", "61",
+                vec!["INSUFFICIENT_STOCK"],
+                "Held: not enough stock of P001 (61 ordered, 60 available).",
+            ),
+            (
+                "C002", "2026-12-01", "P004", "6",
+                vec!["EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"],
+                "Held: order exceeds available credit of $3,000.00 by $10,800.00. There is also not enough stock of P004 (6 ordered, 4 available).",
+            ),
+            (
+                "C006", "2027-01-15", "P006", "1",
+                all,
+                "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $2,000.00. There is also not enough stock of P006 (1 ordered, 0 available).",
+            ),
+            (
+                "C001", "2026-12-01", "P006", "1",
+                vec!["INSUFFICIENT_STOCK"],
+                "Held: not enough stock of P006 (1 ordered, 0 available). $700.00 in pending payments not yet counted.",
+            ),
+        ];
+        for (customer_id, as_of, product, quantity, reasons, text) in cases {
+            let r = priced_check(customer_id, as_of, product, quantity);
+            assert_eq!(r.decision, "hold", "{customer_id}");
+            assert_eq!(r.hold_reasons, reasons, "{customer_id}");
+            assert_eq!(r.reason_text, text, "{customer_id}");
+        }
+    }
+
+    #[test]
+    fn stock_only_hold_has_no_credit_shortfall() {
+        let r = priced_check("C001", "2026-12-01", "P006", "1");
+        assert_eq!(r.shortfall_cents, 0);
+        assert_eq!(r.reason_code, "INSUFFICIENT_STOCK");
+        let lines = r.lines.unwrap();
+        assert_eq!((lines[0].allocated_quantity, lines[0].short_quantity), (0, 1));
+    }
+
+    #[test]
+    fn stock_items_follow_each_products_first_line() {
+        let products = stock_catalogue();
+        let line = |p: &str, q: &str| OrderLineInput { product_id: p.into(), quantity: q.into() };
+        let priced =
+            price_order(&products, &[line("P006", "1"), line("P001", "61"), line("P006", "1")]).unwrap();
+        let r = check_priced_order(&customer("C002"), &products, priced, &asof());
+        assert!(
+            r.reason_text.ends_with(
+                "not enough stock of P006 (2 ordered, 0 available), P001 (61 ordered, 60 available)."
+            ),
+            "{}",
+            r.reason_text
+        );
+    }
+
+    #[test]
+    fn typed_total_never_gets_insufficient_stock() {
+        let r = check_credit(&customer("C002"), 100, &asof());
+        assert!(!r.hold_reasons.contains(&"INSUFFICIENT_STOCK"));
     }
 }

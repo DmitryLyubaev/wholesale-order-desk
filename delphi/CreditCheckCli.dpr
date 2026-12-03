@@ -18,6 +18,7 @@ uses
   OverdueRules in 'src\OverdueRules.pas',
   CreditRules in 'src\CreditRules.pas',
   PricingRules in 'src\PricingRules.pas',
+  StockRules in 'src\StockRules.pas',
   ProductData in 'src\ProductData.pas',
   CustomerData in 'src\CustomerData.pas',
   CreditCheckJson in 'src\CreditCheckJson.pas';
@@ -204,7 +205,7 @@ begin
   end;
 
   if Req.HasLines then
-    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Priced, AsOf)))
+    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf)))
   else
     WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
   Result := 0;

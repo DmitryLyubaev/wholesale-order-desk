@@ -42,11 +42,12 @@
     return (negative ? "-" : "") + String(Math.floor(abs / 100)) + "." + (rest < 10 ? "0" : "") + rest;
   }
 
-  // Catalogue breaks line: "$12.00 \u00b7 10+ $10.50 \u00b7 50+ $9.00" (first break shows only its price).
-  function formatBreaks(breaks) {
-    return breaks.map(function (b, i) {
+  // Catalogue line: "$12.00 · 10+ $10.50 · 50+ $9.00 · 60 available"
+  // (first break shows only its price).
+  function formatProduct(product) {
+    return product.breaks.map(function (b, i) {
       return (i === 0 ? "" : b.minQuantity + "+ ") + formatMoney(b.unitPriceCents);
-    }).join(" \u00b7 ");
+    }).join(" · ") + " · " + product.availableQuantity + " available";
   }
 
   var INVALID_QUANTITY_TEXT =
@@ -65,7 +66,7 @@
   if (typeof document === "undefined") {
     // Loaded by Node for an ad hoc check of the pure functions.
     module.exports = {
-      formatMoney: formatMoney, plainMoney: plainMoney, formatBreaks: formatBreaks,
+      formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       localDateString: localDateString, errorText: errorText
     };
     return;
@@ -154,6 +155,8 @@
       cell(tr, p ? formatMoney(p.unitPriceCents) : "");
       cell(tr, p ? p.breakMinQuantity + "+" : "");
       cell(tr, p ? formatMoney(p.lineTotalCents) : "");
+      cell(tr, p ? String(p.allocatedQuantity) : "");
+      cell(tr, p ? String(p.shortQuantity) : "");
       var td = document.createElement("td");
       var rm = document.createElement("button");
       rm.type = "button";
@@ -184,7 +187,7 @@
 
   function renderBreaks() {
     var p = selectedProduct();
-    els.breaks.textContent = p ? formatBreaks(p.breaks) : "";
+    els.breaks.textContent = p ? formatProduct(p) : "";
     els.add.disabled = !p;
   }
 

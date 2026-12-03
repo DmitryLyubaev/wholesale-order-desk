@@ -1,0 +1,79 @@
+{
+  "failures": [
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "holdReasons"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "lines[1].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-69",
+      "field": "lines[1].shortQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-74",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-74",
+      "field": "lines[2].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-74",
+      "field": "lines[2].shortQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "decision"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "holdReasons"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "lines[1].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-75",
+      "field": "lines[1].shortQuantity"
+    }
+  ]
+}

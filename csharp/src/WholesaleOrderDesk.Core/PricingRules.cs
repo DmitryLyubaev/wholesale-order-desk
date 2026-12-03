@@ -64,7 +64,7 @@ public static class PricingRules
             total += lineTotal;
             if (total > MaxOrderTotalCents) return Failure(PricingError.OrderTotalTooLarge, 0);
             priced.Add(new PricedLine(product.Id, product.Name, quantity, pricedQuantity,
-                brk.UnitPriceCents, brk.MinQuantity, lineTotal));
+                brk.UnitPriceCents, brk.MinQuantity, lineTotal, 0, 0));
         }
         return new PricingResult(PricingError.None, 0, priced, total);
     }

@@ -201,7 +201,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         """{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"},{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}""";
 
     [Fact]
-    public async Task LinesOrderGivesSixteenFieldsAndSevenFieldLines()
+    public async Task LinesOrderGivesSixteenFieldsAndNineFieldLines()
     {
         var resp = await Post(TwoP001Lines);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
@@ -213,12 +213,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(2, lines.GetArrayLength());
         foreach (var line in lines.EnumerateArray())
         {
-            Assert.Equal(7, line.EnumerateObject().Count());
+            Assert.Equal(9, line.EnumerateObject().Count());
             Assert.Equal(6, line.GetProperty("quantity").GetInt32());
             Assert.Equal(12, line.GetProperty("pricedQuantity").GetInt32());
             Assert.Equal(1050, line.GetProperty("unitPriceCents").GetInt64());
             Assert.Equal(10, line.GetProperty("breakMinQuantity").GetInt32());
             Assert.Equal(6300, line.GetProperty("lineTotalCents").GetInt64());
+            Assert.Equal(6, line.GetProperty("allocatedQuantity").GetInt32());
+            Assert.Equal(0, line.GetProperty("shortQuantity").GetInt32());
         }
     }
 
@@ -231,15 +233,47 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task ProductsListsFiveInFileOrder()
+    public async Task ProductsListsSixInFileOrder()
     {
         var resp = await _client.GetAsync("/api/products");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-        Assert.Equal(5, doc.RootElement.GetArrayLength());
+        Assert.Equal(6, doc.RootElement.GetArrayLength());
         Assert.Equal(
-            """{"id":"P001","name":"Crushed tomatoes, carton of 12","breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
+            """{"id":"P001","name":"Crushed tomatoes, carton of 12","availableQuantity":60,"breaks":[{"minQuantity":1,"unitPriceCents":1200},{"minQuantity":10,"unitPriceCents":1050},{"minQuantity":50,"unitPriceCents":900}]}""",
             doc.RootElement[0].GetRawText());
+    }
+
+    [Fact]
+    public async Task LineKeysComeInTheNineFieldOrder()
+    {
+        var resp = await Post(TwoP001Lines);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var keys = doc.RootElement.GetProperty("lines")[0].EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.Equal(new[]
+        {
+            "productId", "productName", "quantity", "pricedQuantity", "unitPriceCents",
+            "breakMinQuantity", "lineTotalCents", "allocatedQuantity", "shortQuantity",
+        }, keys);
+    }
+
+    [Fact]
+    public async Task ProductP006HasNoStock()
+    {
+        var resp = await _client.GetAsync("/api/products");
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var p006 = doc.RootElement.EnumerateArray().Single(p => p.GetProperty("id").GetString() == "P006");
+        Assert.Equal(0, p006.GetProperty("availableQuantity").GetInt32());
+    }
+
+    [Fact]
+    public async Task Cc69SecondLineIsPartlyAllocatedInRawJson()
+    {
+        var resp = await Post("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"40"},{"productId":"P001","quantity":"21"}],"asOfDate":"2026-12-01"}""");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Contains("\"allocatedQuantity\":20,\"shortQuantity\":1",
+            doc.RootElement.GetProperty("lines")[1].GetRawText());
     }
 
     public static TheoryData<string> BadLineShapes() => new()

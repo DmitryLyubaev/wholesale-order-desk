@@ -5,7 +5,7 @@ namespace WholesaleOrderDesk.Tests;
 public class PricingRulesTests
 {
     private static Product P(string id, string name, params (int Min, long Cents)[] breaks) =>
-        new(id, name, breaks.Select(b => new PriceBreak(b.Min, b.Cents)).ToList());
+        new(id, name, 9999, breaks.Select(b => new PriceBreak(b.Min, b.Cents)).ToList());
 
     private static readonly IReadOnlyList<Product> Catalogue =
     [
@@ -77,7 +77,7 @@ public class PricingRulesTests
         Assert.Equal(PricingError.None, r.Error);
         Assert.Equal(10800, r.OrderTotalCents);
         var line = Assert.Single(r.Lines);
-        Assert.Equal(new PricedLine("P001", "Crushed tomatoes, carton of 12", 9, 9, 1200, 1, 10800), line);
+        Assert.Equal(new PricedLine("P001", "Crushed tomatoes, carton of 12", 9, 9, 1200, 1, 10800, 0, 0), line);
     }
 
     [Theory]

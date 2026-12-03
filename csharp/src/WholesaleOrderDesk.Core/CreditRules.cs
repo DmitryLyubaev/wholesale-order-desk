@@ -16,13 +16,17 @@ public static class CreditRules
         c.Payments.Where(p => p.Status == PaymentStatus.Pending).Sum(p => p.AmountCents);
 
     public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf) =>
-        Evaluate(c, orderTotalCents, asOf, null);
+        Evaluate(c, orderTotalCents, asOf, null, []);
 
-    public static CreditCheckResult CheckPricedOrder(Customer c, PricingResult priced, DateOnly asOf) =>
-        Evaluate(c, priced.OrderTotalCents, asOf, priced.Lines);
+    public static CreditCheckResult CheckPricedOrder(Customer c, IReadOnlyList<Product> catalogue,
+        PricingResult priced, DateOnly asOf)
+    {
+        var allocated = StockRules.Allocate(catalogue, priced.Lines);
+        return Evaluate(c, priced.OrderTotalCents, asOf, allocated, StockRules.Shortages(catalogue, allocated));
+    }
 
     private static CreditCheckResult Evaluate(Customer c, long orderTotalCents, DateOnly asOf,
-        IReadOnlyList<PricedLine>? lines)
+        IReadOnlyList<PricedLine>? lines, IReadOnlyList<StockShortage> shortages)
     {
         var owed = BalanceOwedCents(c);
         var pending = PendingPaymentsCents(c);
@@ -34,6 +38,7 @@ public static class CreditRules
         var exceeds = orderTotalCents > available;
         if (exceeds) reasons.Add("EXCEEDS_AVAILABLE_CREDIT");
         var shortfall = exceeds ? orderTotalCents - available : 0;
+        if (shortages.Count > 0) reasons.Add("INSUFFICIENT_STOCK");
 
         var sentences = new List<string>();
         if (reasons.Count == 0)
@@ -48,6 +53,13 @@ public static class CreditRules
             if (exceeds)
                 sentences.Add((overdue.OverdueCents > 0 ? "It also exceeds" : "Held: order exceeds") +
                     $" available credit of {Money.Format(available)} by {Money.Format(shortfall)}.");
+            if (shortages.Count > 0)
+            {
+                var items = string.Join(", ", shortages.Select(s =>
+                    $"{s.ProductId} ({s.OrderedQuantity} ordered, {s.AvailableQuantity} available)"));
+                sentences.Add((sentences.Count > 0 ? "There is also not enough" : "Held: not enough") +
+                    $" stock of {items}.");
+            }
             if (pending > 0)
                 sentences.Add($"{Money.Format(pending)} in pending payments not yet counted.");
         }

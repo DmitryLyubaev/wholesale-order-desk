@@ -15,6 +15,7 @@ pub struct PriceBreak {
 pub struct Product {
     pub id: String,
     pub name: String,
+    pub available_quantity: u32,
     pub breaks: Vec<PriceBreak>,
 }
 
@@ -34,6 +35,8 @@ pub struct PricedLine {
     pub unit_price_cents: i64,
     pub break_min_quantity: u32,
     pub line_total_cents: i64,
+    pub allocated_quantity: u32,
+    pub short_quantity: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +134,8 @@ pub fn price_order(
             unit_price_cents: price_break.unit_price_cents,
             break_min_quantity: price_break.min_quantity,
             line_total_cents: line_total,
+            allocated_quantity: 0,
+            short_quantity: 0,
         });
     }
     Ok(PricedOrder {
@@ -150,21 +155,23 @@ mod tests {
         }
     }
 
-    fn product(id: &str, name: &str, breaks: Vec<PriceBreak>) -> Product {
+    fn product(id: &str, name: &str, available: u32, breaks: Vec<PriceBreak>) -> Product {
         Product {
             id: id.into(),
             name: name.into(),
+            available_quantity: available,
             breaks,
         }
     }
 
     pub(crate) fn catalogue() -> Vec<Product> {
         vec![
-            product("P001", "Crushed tomatoes, carton of 12", vec![pb(1, 1200), pb(10, 1050), pb(50, 900)]),
-            product("P002", "Basmati rice, 10 kg sack", vec![pb(1, 2850), pb(5, 2700), pb(25, 2000)]),
-            product("P003", "Paper napkins, case of 2000", vec![pb(1, 1999)]),
-            product("P004", "Cool-room shelving unit", vec![pb(1, 250000), pb(5, 230000)]),
-            product("P005", "Walk-in cool room, prefabricated", vec![pb(1, 500000)]),
+            product("P001", "Crushed tomatoes, carton of 12", 60, vec![pb(1, 1200), pb(10, 1050), pb(50, 900)]),
+            product("P002", "Basmati rice, 10 kg sack", 30, vec![pb(1, 2850), pb(5, 2700), pb(25, 2000)]),
+            product("P003", "Paper napkins, case of 2000", 9999, vec![pb(1, 1999)]),
+            product("P004", "Cool-room shelving unit", 4, vec![pb(1, 250000), pb(5, 230000)]),
+            product("P005", "Walk-in cool room, prefabricated", 9999, vec![pb(1, 500000)]),
+            product("P006", "Commercial ice machine", 0, vec![pb(1, 180000)]),
         ]
     }
 
@@ -280,8 +287,8 @@ mod tests {
     #[test]
     fn total_limit() {
         let cat = vec![
-            product("X", "X", vec![pb(1, 99_999_999_999)]),
-            product("Y", "Y", vec![pb(1, 1)]),
+            product("X", "X", 9999, vec![pb(1, 99_999_999_999)]),
+            product("Y", "Y", 9999, vec![pb(1, 1)]),
         ];
         let run = |pairs: &[(&str, &str)]| price_order(&cat, &input(pairs));
         assert_eq!(run(&[("X", "1")]).unwrap().order_total_cents, 99_999_999_999);

@@ -220,7 +220,7 @@ async fn cc46_two_lines_over_http() {
     let lines = v["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
     for line in lines {
-        assert_eq!(line.as_object().unwrap().len(), 7);
+        assert_eq!(line.as_object().unwrap().len(), 9);
     }
     assert_eq!(v["orderTotalCents"], 12600);
 }
@@ -233,12 +233,12 @@ async fn cc01_typed_total_writes_lines_null() {
 }
 
 #[tokio::test]
-async fn products_lists_five_in_file_order() {
+async fn products_lists_six_in_file_order() {
     let (status, text, _) = send(Request::get("/api/products").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     let items = v.as_array().unwrap();
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 6);
     assert_eq!(items[0]["id"], "P001");
     assert_eq!(
         items[0]["breaks"],
@@ -314,4 +314,70 @@ fn a_bad_catalogue_file_is_an_error() {
     std::fs::write(&path, "not json").unwrap();
     assert!(load_products(&path).is_err());
     assert!(load_products(&dir.join("missing.json")).is_err());
+}
+
+fn keys_in_order(text: &str, keys: &[&str]) {
+    let mut from = 0;
+    for key in keys {
+        let needle = format!("\"{key}\":");
+        let at = text[from..].find(&needle).unwrap_or_else(|| panic!("{key} missing or out of order in {text}"));
+        from += at + needle.len();
+    }
+}
+
+#[tokio::test]
+async fn line_keys_come_in_documented_order() {
+    let (status, text) = post_raw(
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"6"}],"asOfDate":"2026-12-01"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let start = text.find(r#""lines":[{"#).unwrap() + r#""lines":["#.len();
+    let end = start + text[start..].find('}').unwrap();
+    let line = &text[start..end];
+    keys_in_order(
+        line,
+        &[
+            "productId",
+            "productName",
+            "quantity",
+            "pricedQuantity",
+            "unitPriceCents",
+            "breakMinQuantity",
+            "lineTotalCents",
+            "allocatedQuantity",
+            "shortQuantity",
+        ],
+    );
+    assert_eq!(line.matches("\":").count(), 9, "{line}");
+}
+
+#[tokio::test]
+async fn products_carry_stock_in_documented_key_order() {
+    let (status, text, _) = send(Request::get("/api/products").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        text.starts_with(r#"[{"id":"P001","name":""#),
+        "{text}"
+    );
+    let first_end = text.find("}]").unwrap();
+    keys_in_order(&text[..first_end], &["id", "name", "availableQuantity", "breaks"]);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let items = v.as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    let p006 = items.iter().find(|p| p["id"] == "P006").unwrap();
+    assert_eq!(p006["availableQuantity"], 0);
+}
+
+#[tokio::test]
+async fn cc69_second_line_is_allocated_from_remaining_stock() {
+    let (status, text) = post_raw(
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"40"},{"productId":"P001","quantity":"21"}],"asOfDate":"2026-12-01"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["lines"][1]["allocatedQuantity"], 20);
+    assert_eq!(v["lines"][1]["shortQuantity"], 1);
+    assert!(text.contains(r#""allocatedQuantity":20,"shortQuantity":1"#), "{text}");
 }

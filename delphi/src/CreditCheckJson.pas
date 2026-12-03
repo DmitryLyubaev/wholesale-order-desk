@@ -68,6 +68,8 @@ begin
         LineObj.AddPair('unitPriceCents', TJSONNumber.Create(Line.UnitPriceCents));
         LineObj.AddPair('breakMinQuantity', TJSONNumber.Create(Line.BreakMinQuantity));
         LineObj.AddPair('lineTotalCents', TJSONNumber.Create(Line.LineTotalCents));
+        LineObj.AddPair('allocatedQuantity', TJSONNumber.Create(Line.AllocatedQuantity));
+        LineObj.AddPair('shortQuantity', TJSONNumber.Create(Line.ShortQuantity));
       end;
     end
     else
