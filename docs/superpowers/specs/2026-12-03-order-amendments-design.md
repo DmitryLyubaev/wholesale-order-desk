@@ -131,10 +131,12 @@ These are API unit tests, not shared cases, because the command line cannot expr
 ### Validation order (amends release 3)
 
 1. Request shape (`INVALID_REQUEST`, API only).
-2. `lines`, as in release 3 (`INVALID_QUANTITY`, `UNKNOWN_PRODUCT`; message `Line N: …`).
-3. `originalLines`, by the same rules and codes, message `Original line N: …` with the same
-   wording after the prefix. The first bad original line wins, quantity before product, and
-   a combined original quantity above 9999 is `INVALID_QUANTITY`.
+2. `lines`, as in release 3 (`INVALID_QUANTITY`, `UNKNOWN_PRODUCT`, and
+   `INVALID_ORDER_TOTAL` when the priced total is above the release 1 maximum).
+3. `originalLines`, by the same rules and codes. The first bad original line wins, quantity
+   before product, and a combined original quantity above 9999 is `INVALID_QUANTITY`. The
+   `message` stays free text and is not compared (release 3), but it must say the line is an
+   original line and give its 1-based number, so the clerk can tell which list is wrong.
 4. `asOfDate`, then the customer, as before.
 
 An amendment is never an error in itself: every 400 and 404 of release 5 still wins.
@@ -323,6 +325,8 @@ Decision, reason code, shortfall, hold reasons and text:
 | CC-101 original lines checked before customer | P001: "20" | P999: "1" | customer C999 | 400 | UNKNOWN_PRODUCT |
 | CC-102 lines checked before original lines | P001: "0" | P999: "1" | | 400 | INVALID_QUANTITY |
 
+Where the table gives no customer or date, the case uses C002 and 2026-12-01.
+
 That makes 102 cases in total: 67 successful and 35 errors.
 
 What the new cases pin:
@@ -382,8 +386,8 @@ not a reduction under both (something is added or nothing is less).
   `originalTotalCents` and `amendmentDeltaCents` join the named exceptions to its "every
   `*Cents` field is an integer" rule: an integer or `null`.
 - The self-test's fake command line (`scripts/tests/fake-cli.ps1`) moves in the same commit:
-  it takes `--original-line` pairs, and matches a case on its original lines as well
-  (otherwise CC-88, CC-96 and CC-97, which share customer, amended lines and date, could not
+  it takes `--original-line` pairs, and matches a case on its original lines as well, both
+  ways (a case without original lines matches only when none were passed; otherwise CC-88, CC-96 and CC-97, which share customer, amended lines and date, could not
   be told apart).
 - `check-all.ps1` gains a step "Delphi CLI rejects --original-line with a typed total"
   (exit 1), and runs demo 6 after demos 1 to 5.
@@ -406,8 +410,12 @@ not a reduction under both (something is added or nothing is less).
 7. README: release 6 scope, dated measured results, all six demos, new screenshots;
    `check-all.ps1` runs demo 6 and the new command line step.
 
-Growing the body to 20 fields breaks the existing unit tests that count 18 fields; they move
-to 20 in the same task as the code that adds the fields (the plan lists them by name).
+Growing the body to 20 fields breaks the existing unit tests that count 18 fields or pin how
+the body ends, and the new `INVALID_REQUEST` text breaks the tests that pin the old one; they
+move in the same task as the code that changes them (the plan lists them by name).
+
+Original lines are priced with each stack's existing pricing function, so no line that a demo
+replaces (demos 1 to 5's hook lines) gains a second copy.
 
 Release 6 is done when `check-all.ps1` reports 102 out of 102 for each of Delphi, C# and Rust
 on this machine, all six demos pass with exactly their expected failure sets, and CI is green
