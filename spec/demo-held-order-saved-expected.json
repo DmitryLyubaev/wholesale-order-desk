@@ -1,0 +1,69 @@
+{
+  "failures": [
+    {
+      "target": "csharp",
+      "case": "OS-02.1",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-02.1",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-02.1",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-02.2",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-02.2",
+      "field": "error.code"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-07.2",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-07.3",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-07.3",
+      "field": "lines[0].productId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-07.3",
+      "field": "lines[0].quantity"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.2",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.2",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.2",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "orderId"
+    }
+  ]
+}
