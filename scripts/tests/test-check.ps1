@@ -34,11 +34,14 @@ try {
     foreach ($c in $guardCases) {
         if ($c.expect.status -ne 200) { continue }
         $guarded++
-        Assert-True (@($c.expect.body.PSObject.Properties).Count -eq 18) "$($c.id) every success body must hold 18 fields"
+        Assert-True (@($c.expect.body.PSObject.Properties).Count -eq 20) "$($c.id) every success body must hold 20 fields"
         foreach ($p in $c.expect.body.PSObject.Properties) {
             $n = $p.Name; $v = $p.Value
             if ($n -ceq 'shipTotalCents' -or $n -ceq 'backOrderTotalCents') {
                 # Named exception to the *Cents integer rule: an integer, or null when allowPartial is not true.
+                Assert-True (($null -eq $v) -or (Test-IsInteger $v)) "$($c.id) $n must be an integer or null"
+            } elseif ($n -ceq 'originalTotalCents' -or $n -ceq 'amendmentDeltaCents') {
+                # Named exception to the *Cents integer rule: an integer, or null when no originalLines were given.
                 Assert-True (($null -eq $v) -or (Test-IsInteger $v)) "$($c.id) $n must be an integer or null"
             } elseif ($n -like '*Cents') {
                 Assert-True (Test-IsInteger $v) "$($c.id) $n must be a JSON integer, got $(ConvertTo-Json -InputObject $v -Compress)"
@@ -62,14 +65,14 @@ try {
             }
         }
     }
-    Assert-True ($guarded -eq 55) "type guard should cover 55 success bodies, covered $guarded"
+    Assert-True ($guarded -eq 67) "type guard should cover 67 success bodies, covered $guarded"
 
     # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of,
     #    CC-55's empty quantity and CC-66's full-width digits).
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 87/87 passed')) "clean run should report 'delphi: 87/87 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 102/102 passed')) "clean run should report 'delphi: 102/102 passed'`n$out"
 
     # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
     $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')
@@ -80,6 +83,11 @@ try {
     $r = Invoke-Subset @('CC-77')
     Assert-True ($r.Code -eq 0) "CC-77 alone should pass (needs --allow-partial), got $($r.Code)`n$($r.Out)"
     Assert-True ($r.Out.Contains('delphi: 1/1 passed')) "CC-77 alone should report 'delphi: 1/1 passed'`n$($r.Out)"
+
+    # 1d. --original-line is passed through: CC-88 matches the fake CLI's case only when its original line is given.
+    $r = Invoke-Subset @('CC-88')
+    Assert-True ($r.Code -eq 0) "CC-88 alone should pass (needs --original-line), got $($r.Code)`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 passed')) "CC-88 alone should report 'delphi: 1/1 passed'`n$($r.Out)"
 
     # 2-4. Mutated CC-04 fails with the exact line and result file.
     $env:FAKE_MUTATE = 'CC-04'

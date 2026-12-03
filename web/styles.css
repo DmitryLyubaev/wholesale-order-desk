@@ -84,6 +84,20 @@ select, input {
 .row-add { margin-bottom: 12px; }
 .row-add .field { flex: 0 0 7rem; }
 
+.amend-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.amending { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.amend-row button {
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.amend-row button:disabled { opacity: 0.6; cursor: default; }
+
 .lines-wrap { overflow-x: auto; margin-bottom: 12px; }
 .lines { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .lines th, .lines td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
@@ -128,7 +142,7 @@ select, input {
 .decision { font-size: 2rem; font-weight: 700; letter-spacing: 0.04em; }
 .decision.approve { color: var(--approve); }
 .decision.hold { color: var(--hold); }
-.shipment { color: var(--muted); }
+.shipment, .amendment { color: var(--muted); }
 .answered { color: var(--muted); font-size: 0.85rem; }
 
 [hidden] { display: none !important; }

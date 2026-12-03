@@ -28,6 +28,8 @@ type
     lblInputError: TLabel;
     lblAvailable: TLabel;
     lblShipment: TLabel;
+    lblAmendment: TLabel;
+    lblAmending: TLabel;
     lblDecision: TLabel;
     lblReason: TLabel;
     lblProduct: TLabel;
@@ -39,6 +41,7 @@ type
     lvLines: TListView;
     btnRemoveLine: TButton;
     chkShipPartial: TCheckBox;
+    btnAmend: TButton;
     procedure FormCreate(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
@@ -47,11 +50,16 @@ type
     procedure btnAddLineClick(Sender: TObject);
     procedure btnRemoveLineClick(Sender: TObject);
     procedure chkShipPartialClick(Sender: TObject);
+    procedure btnAmendClick(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
     FTotalIsComputed: Boolean;
+    FAmending: Boolean;
+    FOriginalLines: TArray<TOrderLineInput>;
     procedure ClearResult;
+    procedure UpdateAmendButton;
+    procedure CancelAmendment;
     procedure ShowSummary;
     procedure ShowBreaks;
     procedure SetTotalReadOnly(ReadOnly: Boolean);
@@ -128,6 +136,7 @@ begin
   ShowBreaks;
   ShowSummary;
   ClearResult;
+  UpdateAmendButton;
 end;
 
 procedure TfrmMain.ClearResult;
@@ -145,8 +154,48 @@ begin
   lblInputError.Caption := '';
   lblAvailable.Caption := '';
   lblShipment.Caption := '';
+  lblAmendment.Caption := '';
   lblDecision.Caption := '';
   lblReason.Caption := '';
+end;
+
+procedure TfrmMain.UpdateAmendButton;
+begin
+  btnAmend.Enabled := FAmending or (lvLines.Items.Count > 0);
+end;
+
+procedure TfrmMain.CancelAmendment;
+begin
+  FAmending := False;
+  SetLength(FOriginalLines, 0);
+  lblAmending.Caption := '';
+  btnAmend.Caption := 'Start amendment';
+  UpdateAmendButton;
+end;
+
+procedure TfrmMain.btnAmendClick(Sender: TObject);
+var
+  I: Integer;
+begin
+  if FAmending then
+    CancelAmendment
+  else
+  begin
+    SetLength(FOriginalLines, lvLines.Items.Count);
+    for I := 0 to High(FOriginalLines) do
+    begin
+      FOriginalLines[I].ProductId := FProducts[Integer(lvLines.Items[I].Data)].Id;
+      FOriginalLines[I].QuantityText := lvLines.Items[I].SubItems[0];
+    end;
+    FAmending := True;
+    if Length(FOriginalLines) = 1 then
+      lblAmending.Caption := 'Amending an order of 1 line'
+    else
+      lblAmending.Caption := 'Amending an order of ' + IntToStr(Length(FOriginalLines)) + ' lines';
+    btnAmend.Caption := 'Cancel amendment';
+    UpdateAmendButton;
+  end;
+  ClearResult;
 end;
 
 procedure TfrmMain.ShowSummary;
@@ -219,6 +268,7 @@ begin
     Item.SubItems.Add('');
   SetTotalReadOnly(True);
   chkShipPartial.Enabled := True;
+  UpdateAmendButton;
   edQuantity.Text := '';
   ClearResult;
 end;
@@ -236,6 +286,7 @@ begin
     chkShipPartial.Checked := False;
     chkShipPartial.Enabled := False;
   end;
+  UpdateAmendButton;
   ClearResult;
 end;
 
@@ -261,6 +312,7 @@ end;
 
 procedure TfrmMain.cbCustomerChange(Sender: TObject);
 begin
+  CancelAmendment;
   ShowSummary;
   ClearResult;
 end;
@@ -280,8 +332,9 @@ var
   TotalCents: Int64;
   R: TCreditCheckResult;
   Inputs: TArray<TOrderLineInput>;
-  Priced: TPricingResult;
+  Priced, OriginalPriced: TPricingResult;
   I: Integer;
+  Delta: Int64;
 begin
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
@@ -312,14 +365,51 @@ begin
           Exit;
         end;
     end;
+    if FAmending then
+    begin
+      OriginalPriced := PriceOrder(FProducts, FOriginalLines);
+      case OriginalPriced.Error of
+        peInvalidQuantity:
+          begin
+            lblInputError.Caption := 'Original line ' + IntToStr(OriginalPriced.ErrorLine) +
+              ': ' + InvalidQuantityMessage;
+            Exit;
+          end;
+        peUnknownProduct:
+          begin
+            lblInputError.Caption := 'Unknown product on original line ' +
+              IntToStr(OriginalPriced.ErrorLine) + '.';
+            Exit;
+          end;
+        peOrderTotalTooLarge:
+          begin
+            lblInputError.Caption := 'The original order total is too large.';
+            Exit;
+          end;
+      end;
+    end;
     edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
     FTotalIsComputed := True;
-    R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
-      IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked);
+    if FAmending then
+      R := CheckAmendedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
+        OriginalPriced, IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked)
+    else
+      R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
+        IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked);
     ShowPriced(R.Lines);
     if R.HasPartialTotals then
       lblShipment.Caption := 'Ships ' + FormatMoney(R.ShipTotalCents) + BreakSeparator +
         'Back order ' + FormatMoney(R.BackOrderTotalCents);
+    if R.HasAmendment then
+    begin
+      Delta := R.AmendmentDeltaCents;
+      if Delta > 0 then
+        lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
+          'Change +' + FormatMoney(Delta)
+      else
+        lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
+          'Change ' + FormatMoney(Delta);
+    end;
   end
   else
   begin

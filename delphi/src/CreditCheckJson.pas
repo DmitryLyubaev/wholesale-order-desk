@@ -84,6 +84,16 @@ begin
       Obj.AddPair('shipTotalCents', TJSONNull.Create);
       Obj.AddPair('backOrderTotalCents', TJSONNull.Create);
     end;
+    if R.HasAmendment then
+    begin
+      Obj.AddPair('originalTotalCents', TJSONNumber.Create(R.OriginalTotalCents));
+      Obj.AddPair('amendmentDeltaCents', TJSONNumber.Create(R.AmendmentDeltaCents));
+    end
+    else
+    begin
+      Obj.AddPair('originalTotalCents', TJSONNull.Create);
+      Obj.AddPair('amendmentDeltaCents', TJSONNull.Create);
+    end;
     Result := Obj.ToString;
   finally
     Obj.Free;

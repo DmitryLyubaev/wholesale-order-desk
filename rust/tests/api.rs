@@ -46,10 +46,10 @@ async fn one_cent_over_is_held() {
 }
 
 #[tokio::test]
-async fn overdue_and_over_limit_gives_eighteen_fields_and_both_reasons() {
+async fn overdue_and_over_limit_gives_twenty_fields_and_both_reasons() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"2500.01","asOfDate":"2026-12-21"}"#).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 18);
+    assert_eq!(v.as_object().unwrap().len(), 20);
     assert_eq!(v["holdReasons"], serde_json::json!(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"]));
 }
 
@@ -58,7 +58,7 @@ async fn approve_writes_explicit_null_oldest_overdue_invoice() {
     let (status, v) = post(r#"{"customerId":"C001","orderTotal":"10.00","asOfDate":"2026-12-20"}"#).await;
     assert_eq!(status, StatusCode::OK);
     let o = v.as_object().unwrap();
-    assert_eq!(o.len(), 18);
+    assert_eq!(o.len(), 20);
     assert!(o["oldestOverdueInvoiceId"].is_null());
     assert!(o["oldestOverdueDays"].is_null());
     assert_eq!(v["holdReasons"], serde_json::json!([]));
@@ -216,7 +216,7 @@ async fn cc46_two_lines_over_http() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v.as_object().unwrap().len(), 18);
+    assert_eq!(v.as_object().unwrap().len(), 20);
     let lines = v["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
     for line in lines {
@@ -383,7 +383,7 @@ async fn cc69_second_line_is_allocated_from_remaining_stock() {
 }
 
 const PARTIAL_LINES: &str = r#"[{"productId":"P006","quantity":"2"},{"productId":"P001","quantity":"60"}]"#;
-const NEW_INVALID_MESSAGE: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+const NEW_INVALID_MESSAGE: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
 
 #[tokio::test]
 async fn cc79_allow_partial_true_ships_what_is_in_stock() {
@@ -392,7 +392,7 @@ async fn cc79_allow_partial_true_ships_what_is_in_stock() {
     ))
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text.ends_with(r#""shipTotalCents":54000,"backOrderTotalCents":360000}"#), "{text}");
+    assert!(text.ends_with(r#""shipTotalCents":54000,"backOrderTotalCents":360000,"originalTotalCents":null,"amendmentDeltaCents":null}"#), "{text}");
 }
 
 #[tokio::test]
@@ -426,4 +426,81 @@ async fn bad_allow_partial_is_invalid_request() {
         assert_eq!(v["error"]["code"], "INVALID_REQUEST", "{body}");
         assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE, "{body}");
     }
+}
+
+#[tokio::test]
+async fn amendment_that_only_reduces_the_order_ends_with_the_two_new_fields() {
+    let (status, text) = post_raw(
+        r#"{"customerId":"C002","lines":[{"productId":"P005","quantity":"1"}],"originalLines":[{"productId":"P005","quantity":"2"}],"asOfDate":"2026-12-01"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text.ends_with(r#""originalTotalCents":1000000,"amendmentDeltaCents":-500000}"#), "{text}");
+    assert!(text.contains("Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00."), "{text}");
+    assert!(text.contains(r#""reasonCode":"AMENDMENT_REDUCES_ORDER""#), "{text}");
+}
+
+const ONE_LINE: &str = r#""lines":[{"productId":"P001","quantity":"1"}]"#;
+
+#[tokio::test]
+async fn bad_original_lines_shape_is_invalid_request() {
+    let fields = [
+        r#""originalLines":null"#,
+        r#""originalLines":[]"#,
+        r#""originalLines":"P001""#,
+        r#""originalLines":[{"productId":"P001"}]"#,
+        r#""originalLines":[{"productId":"P001","quantity":1}]"#,
+        r#""originalLines":[1]"#,
+    ];
+    for field in fields {
+        let body = format!(r#"{{"customerId":"C002",{ONE_LINE},{field}}}"#);
+        let (status, v) = post(&body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(v["error"]["code"], "INVALID_REQUEST", "{body}");
+        assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn hundred_and_one_original_lines_is_invalid_request() {
+    let element = r#"{"productId":"P001","quantity":"1"}"#;
+    let originals = vec![element; 101].join(",");
+    let body = format!(r#"{{"customerId":"C002",{ONE_LINE},"originalLines":[{originals}]}}"#);
+    let (status, v) = post(&body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["code"], "INVALID_REQUEST");
+    assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE);
+}
+
+#[tokio::test]
+async fn original_lines_with_order_total_is_invalid_request() {
+    let (status, v) = post(
+        r#"{"customerId":"C002","orderTotal":"10.00","originalLines":[{"productId":"P001","quantity":"1"}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["code"], "INVALID_REQUEST");
+    assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE);
+}
+
+#[tokio::test]
+async fn bad_original_quantity_names_the_original_line() {
+    let (status, v) = post(&format!(
+        r#"{{"customerId":"C002",{ONE_LINE},"originalLines":[{{"productId":"P001","quantity":"0"}}]}}"#
+    ))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["code"], "INVALID_QUANTITY");
+    assert!(v["error"]["message"].as_str().unwrap().contains("original line 1"), "{v}");
+}
+
+#[tokio::test]
+async fn lines_error_comes_before_original_lines_error() {
+    let (status, v) = post(
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"0"}],"originalLines":[{"productId":"P001","quantity":"0"}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["code"], "INVALID_QUANTITY");
+    assert!(!v["error"]["message"].as_str().unwrap().contains("original"), "{v}");
 }

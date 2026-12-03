@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::date::{IsoDate, parse_iso_date};
@@ -95,6 +97,8 @@ pub struct CreditCheckResult {
     pub lines: Option<Vec<PricedLine>>,
     pub ship_total_cents: Option<i64>,
     pub back_order_total_cents: Option<i64>,
+    pub original_total_cents: Option<i64>,
+    pub amendment_delta_cents: Option<i64>,
 }
 
 /// Open invoices minus cleared payments. Cancelled invoices and pending payments are ignored.
@@ -259,6 +263,8 @@ fn evaluate(
         lines: None,
         ship_total_cents: (allow_partial && lines.is_some()).then_some(ship_total_cents),
         back_order_total_cents: (allow_partial && lines.is_some()).then_some(back_order_total_cents),
+        original_total_cents: None,
+        amendment_delta_cents: None,
     }
 }
 
@@ -278,6 +284,73 @@ pub fn check_priced_order(
     result.lines = Some(lines);
     result
 }
+
+/// Combined (priced) quantity per product: every line of a product carries the same one.
+fn combined_quantities(lines: &[PricedLine]) -> HashMap<&str, u32> {
+    lines.iter().map(|l| (l.product_id.as_str(), l.priced_quantity)).collect()
+}
+
+/// Checks an amended order against the original it replaces. The priced check decides as usual; the
+/// amendment then either reduces the order (approved outright) or adds one closing sentence on the delta.
+pub fn check_amended_order(
+    c: &Customer,
+    products: &[Product],
+    order: PricedOrder,
+    original: PricedOrder,
+    as_of: &IsoDate,
+    allow_partial: bool,
+) -> CreditCheckResult {
+    let mut result = check_priced_order(c, products, order, as_of, allow_partial);
+    let original_total = original.order_total_cents;
+    let delta = result.order_total_cents - original_total;
+    result.original_total_cents = Some(original_total);
+    result.amendment_delta_cents = Some(delta);
+
+    let amended_qty = combined_quantities(result.lines.as_deref().unwrap_or(&[]));
+    let original_qty = combined_quantities(&original.lines);
+    let none_increased = amended_qty
+        .iter()
+        .all(|(id, q)| *q <= original_qty.get(id).copied().unwrap_or(0));
+    let some_reduced = original_qty
+        .iter()
+        .any(|(id, q)| amended_qty.get(id).copied().unwrap_or(0) < *q);
+    let reduces = none_increased && some_reduced && result.order_total_cents <= original_total;
+
+    if !reduces {
+        let sentence = if delta > 0 {
+            format!("The amendment adds {}.", format_money(delta))
+        } else if delta < 0 {
+            format!("The amendment takes off {}.", format_money(-delta))
+        } else {
+            "The amendment leaves the total unchanged.".to_string()
+        };
+        result.reason_text = format!("{} {sentence}", result.reason_text);
+        return result;
+    }
+
+    let lines = result.lines.as_deref().unwrap_or(&[]);
+    let partial = allow_partial
+        && lines.iter().any(|l| l.allocated_quantity > 0)
+        && lines.iter().any(|l| l.short_quantity > 0);
+    let mut text = format!(
+        "Approved: the amendment only reduces the order, from {} to {}.",
+        format_money(original_total),
+        format_money(result.order_total_cents)
+    );
+    if partial {
+        text.push_str(&format!(
+            " {} on back order.",
+            format_money(result.back_order_total_cents.unwrap_or(0))
+        ));
+    }
+    result.decision = "approve";
+    result.reason_code = "AMENDMENT_REDUCES_ORDER";
+    result.shortfall_cents = 0;
+    result.hold_reasons = Vec::new();
+    result.reason_text = text;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,10 +490,10 @@ mod tests {
     }
 
     #[test]
-    fn result_serializes_exactly_the_eighteen_contract_fields() {
+    fn result_serializes_exactly_the_twenty_contract_fields() {
         let r = check_credit(&customer("C001"), 250001, &asof());
         let value = serde_json::to_value(&r).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 18);
+        assert_eq!(value.as_object().unwrap().len(), 20);
         let text = serde_json::to_string(&r).unwrap();
         let mut from = 0;
         for key in [
@@ -442,6 +515,8 @@ mod tests {
             "lines",
             "shipTotalCents",
             "backOrderTotalCents",
+            "originalTotalCents",
+            "amendmentDeltaCents",
         ] {
             let at = text[from..]
                 .find(&format!("\"{key}\":"))
@@ -453,7 +528,11 @@ mod tests {
         assert!(value["lines"].is_null());
         assert!(value["shipTotalCents"].is_null());
         assert!(value["backOrderTotalCents"].is_null());
-        assert!(text.ends_with(r#""lines":null,"shipTotalCents":null,"backOrderTotalCents":null}"#));
+        assert!(value["originalTotalCents"].is_null());
+        assert!(value["amendmentDeltaCents"].is_null());
+        assert!(text.ends_with(
+            r#""lines":null,"shipTotalCents":null,"backOrderTotalCents":null,"originalTotalCents":null,"amendmentDeltaCents":null}"#
+        ));
     }
 
     #[test]
@@ -462,6 +541,7 @@ mod tests {
         assert!(r.lines.is_none());
         assert_eq!(r.ship_total_cents, None);
         assert_eq!(r.back_order_total_cents, None);
+        assert_eq!((r.original_total_cents, r.amendment_delta_cents), (None, None));
     }
 
     #[test]
@@ -589,7 +669,7 @@ mod tests {
         let totals: Vec<i64> = lines.iter().map(|l| l.line_total_cents).collect();
         assert_eq!(totals, vec![250000, 50000, 1999]);
         let value = serde_json::to_value(&r).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 18);
+        assert_eq!(value.as_object().unwrap().len(), 20);
         assert_eq!(value["lines"].as_array().unwrap().len(), 3);
     }
 
@@ -709,6 +789,101 @@ mod tests {
             "{}",
             r.reason_text
         );
+    }
+
+    fn amend(
+        customer_id: &str,
+        as_of: &str,
+        original: &[(&str, &str)],
+        amended: &[(&str, &str)],
+        allow_partial: bool,
+    ) -> CreditCheckResult {
+        let products = stock_catalogue();
+        let price = |lines: &[(&str, &str)]| {
+            let inputs: Vec<OrderLineInput> = lines
+                .iter()
+                .map(|(p, q)| OrderLineInput { product_id: (*p).into(), quantity: (*q).into() })
+                .collect();
+            price_order(&products, &inputs).unwrap()
+        };
+        check_amended_order(&customer(customer_id), &products, price(amended), price(original), &at(as_of), allow_partial)
+    }
+
+    #[test]
+    fn shared_amendment_table() {
+        const DAY: &str = "2026-12-01";
+        const OVERDUE: &str = "2027-01-15";
+        let none: Vec<&str> = vec![];
+        let reduces = |from: &str, to: &str| format!("Approved: the amendment only reduces the order, from {from} to {to}.");
+        let within = |tail: &str| format!("Approved: order is within available credit of $3,000.00. {tail}");
+        #[allow(clippy::type_complexity)]
+        let cases: Vec<(&str, &str, Vec<(&str, &str)>, Vec<(&str, &str)>, bool, i64, i64, &str, &str, Vec<&str>, i64, String)> = vec![
+            ("C002", DAY, vec![("P001", "30")], vec![("P001", "20")], false, 31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$315.00", "$210.00")),
+            ("C002", DAY, vec![("P001", "20")], vec![("P001", "30")], false, 21000, 10500, "approve", "WITHIN_AVAILABLE_CREDIT", none.clone(), 0, within("The amendment adds $105.00.")),
+            ("C002", DAY, vec![("P001", "55")], vec![("P001", "48")], false, 49500, 900, "approve", "WITHIN_AVAILABLE_CREDIT", none.clone(), 0, within("The amendment adds $9.00.")),
+            (
+                "C002", DAY, vec![("P005", "1"), ("P002", "26")], vec![("P005", "1"), ("P002", "24")], false, 552000, 12800,
+                "hold", "EXCEEDS_AVAILABLE_CREDIT", vec!["EXCEEDS_AVAILABLE_CREDIT"], 264800,
+                "Held: order exceeds available credit of $3,000.00 by $2,648.00. The amendment adds $128.00.".into(),
+            ),
+            ("C002", DAY, vec![("P005", "2")], vec![("P005", "1")], false, 1000000, -500000, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$10,000.00", "$5,000.00")),
+            ("C006", OVERDUE, vec![("P001", "30")], vec![("P001", "20")], false, 31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$315.00", "$210.00")),
+            (
+                "C006", OVERDUE, vec![("P001", "20")], vec![("P001", "30")], false, 21000, 10500,
+                "hold", "OVERDUE_INVOICE", vec!["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], 51500,
+                "Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. It also exceeds available credit of -$200.00 by $515.00. The amendment adds $105.00.".into(),
+            ),
+            ("C002", DAY, vec![("P002", "4")], vec![("P003", "3")], false, 11400, -5403, "approve", "WITHIN_AVAILABLE_CREDIT", none.clone(), 0, within("The amendment takes off $54.03.")),
+            ("C002", DAY, vec![("P001", "20")], vec![("P001", "20")], false, 21000, 0, "approve", "WITHIN_AVAILABLE_CREDIT", none.clone(), 0, within("The amendment leaves the total unchanged.")),
+            ("C002", DAY, vec![("P001", "20"), ("P003", "5")], vec![("P001", "20")], false, 30995, -9995, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$309.95", "$210.00")),
+            ("C002", DAY, vec![("P001", "16"), ("P001", "14")], vec![("P001", "27")], false, 31500, -3150, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$315.00", "$283.50")),
+            (
+                "C002", DAY, vec![("P001", "70")], vec![("P001", "61")], true, 63000, -8100, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0,
+                format!("{} $9.00 on back order.", reduces("$630.00", "$549.00")),
+            ),
+            ("C002", DAY, vec![("P001", "70")], vec![("P001", "61")], false, 63000, -8100, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$630.00", "$549.00")),
+            ("C002", DAY, vec![("P001", "30")], vec![("P001", "12"), ("P001", "8")], false, 31500, -10500, "approve", "AMENDMENT_REDUCES_ORDER", none.clone(), 0, reduces("$315.00", "$210.00")),
+            (
+                "C001", DAY, vec![("P005", "1")], vec![("P005", "1"), ("P003", "5")], false, 500000, 9995,
+                "hold", "EXCEEDS_AVAILABLE_CREDIT", vec!["EXCEEDS_AVAILABLE_CREDIT"], 259995,
+                "Held: order exceeds available credit of $2,500.00 by $2,599.95. $700.00 in pending payments not yet counted. The amendment adds $99.95.".into(),
+            ),
+            ("C001", DAY, vec![("P005", "2")], vec![("P005", "1")], false, 1000000, -500000, "approve", "AMENDMENT_REDUCES_ORDER", none, 0, reduces("$10,000.00", "$5,000.00")),
+        ];
+        for (n, (customer_id, as_of, original, amended, partial, orig, delta, decision, code, reasons, shortfall, text)) in
+            cases.into_iter().enumerate()
+        {
+            let row = n + 1;
+            let r = amend(customer_id, as_of, &original, &amended, partial);
+            assert_eq!(r.original_total_cents, Some(orig), "row {row}");
+            assert_eq!(r.amendment_delta_cents, Some(delta), "row {row}");
+            assert_eq!(r.decision, decision, "row {row}");
+            assert_eq!(r.reason_code, code, "row {row}");
+            assert_eq!(r.hold_reasons, reasons, "row {row}");
+            assert_eq!(r.shortfall_cents, shortfall, "row {row}");
+            assert_eq!(r.reason_text, text, "row {row}");
+        }
+    }
+
+    #[test]
+    fn amendment_that_reduces_keeps_the_priced_checks_other_fields() {
+        let r = amend("C006", "2027-01-15", &[("P001", "30")], &[("P001", "20")], false);
+        assert_eq!(r.overdue_cents, 120000);
+        assert_eq!(r.oldest_overdue_invoice_id.as_deref(), Some("INV-6001"));
+        assert_eq!(r.oldest_overdue_days, Some(64));
+
+        let r = amend("C002", "2026-12-01", &[("P001", "70")], &[("P001", "61")], true);
+        assert_eq!((r.ship_total_cents, r.back_order_total_cents), (Some(54000), Some(900)));
+        let r = amend("C002", "2026-12-01", &[("P001", "70")], &[("P001", "61")], false);
+        assert_eq!((r.ship_total_cents, r.back_order_total_cents), (None, None));
+        let lines = r.lines.unwrap();
+        assert_eq!((lines[0].allocated_quantity, lines[0].short_quantity), (60, 1));
+    }
+
+    #[test]
+    fn plain_priced_check_has_no_amendment_amounts() {
+        let r = priced_check("C002", "2026-12-01", "P001", "20");
+        assert_eq!((r.original_total_cents, r.amendment_delta_cents), (None, None));
     }
 
     #[test]

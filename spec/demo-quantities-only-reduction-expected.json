@@ -1,0 +1,39 @@
+{
+  "failures": [
+    {
+      "target": "delphi",
+      "case": "CC-90",
+      "field": "reasonCode"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-90",
+      "field": "reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-91",
+      "field": "decision"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-91",
+      "field": "reasonCode"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-91",
+      "field": "reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-91",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "delphi",
+      "case": "CC-91",
+      "field": "holdReasons"
+    }
+  ]
+}

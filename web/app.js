@@ -57,6 +57,15 @@
     return "Ships " + formatMoney(d.shipTotalCents) + " · Back order " + formatMoney(d.backOrderTotalCents);
   }
 
+  // "Original $X · Change +$Y", or null when the check had no original lines.
+  // The amounts come from the API; the page never computes them.
+  function formatAmendment(d) {
+    if (typeof d.originalTotalCents !== "number" || typeof d.amendmentDeltaCents !== "number") return null;
+    var delta = d.amendmentDeltaCents;
+    var change = delta > 0 ? "+" + formatMoney(delta) : formatMoney(delta);
+    return "Original " + formatMoney(d.originalTotalCents) + " · Change " + change;
+  }
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -65,7 +74,10 @@
   function errorText(status, err) {
     if (status === 400 && err && err.code === "INVALID_ORDER_TOTAL") return INVALID_TOTAL_TEXT;
     if (status === 400 && err && err.code === "INVALID_AS_OF_DATE") return INVALID_DATE_TEXT;
-    if (status === 400 && err && err.code === "INVALID_QUANTITY") return INVALID_QUANTITY_TEXT;
+    if (status === 400 && err && err.code === "INVALID_QUANTITY") {
+      var inOriginal = typeof err.message === "string" && err.message.indexOf("original line") !== -1;
+      return (inOriginal ? "In the original order: " : "") + INVALID_QUANTITY_TEXT;
+    }
     if (err && err.message) return err.message;
     return "Request failed (HTTP " + status + ")";
   }
@@ -74,7 +86,7 @@
     // Loaded by Node for an ad hoc check of the pure functions.
     module.exports = {
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
-      formatShipment: formatShipment, localDateString: localDateString, errorText: errorText
+      formatShipment: formatShipment, formatAmendment: formatAmendment, localDateString: localDateString, errorText: errorText
     };
     return;
   }
@@ -97,6 +109,7 @@
   var lines = [];      // { productId, name, quantity } - quantity exactly as typed
   var priced = null;   // response lines from the last Check, or null
   var computedTotal = "";
+  var originalLines = null; // [{ productId, quantity }] while amending, else null
   var changeToken = 0; // bumped whenever the result is cleared
   var loadToken = 0;
 
@@ -112,6 +125,9 @@
     total: document.getElementById("total"),
     partial: document.getElementById("partial"),
     shipment: document.getElementById("shipment"),
+    amendment: document.getElementById("amendment"),
+    amend: document.getElementById("amend"),
+    amending: document.getElementById("amending"),
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
     form: document.getElementById("form"),
@@ -141,12 +157,38 @@
     els.result.hidden = true;
     els.shipment.hidden = true;
     els.shipment.textContent = "";
+    els.amendment.hidden = true;
+    els.amendment.textContent = "";
     showError(productsError);
     if (priced || computedTotal) {
       priced = null;
       computedTotal = "";
       renderLines();
     }
+  }
+
+  function updateAmendButton() {
+    els.amend.disabled = !originalLines && lines.length === 0;
+  }
+
+  function cancelAmendment() {
+    originalLines = null;
+    els.amending.textContent = "";
+    els.amend.textContent = "Start amendment";
+    updateAmendButton();
+  }
+
+  function toggleAmendment() {
+    if (originalLines) {
+      cancelAmendment();
+    } else {
+      originalLines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
+      els.amending.textContent = "Amending an order of " + originalLines.length +
+        (originalLines.length === 1 ? " line" : " lines");
+      els.amend.textContent = "Cancel amendment";
+      updateAmendButton();
+    }
+    clearResult();
   }
 
   function cell(tr, text) {
@@ -184,6 +226,7 @@
     });
     els.linesTable.hidden = lines.length === 0;
     els.partial.disabled = lines.length === 0;
+    updateAmendButton();
     if (lines.length === 0) els.partial.checked = false;
     var wasReadOnly = els.total.readOnly;
     els.total.readOnly = lines.length > 0;
@@ -329,6 +372,7 @@
     if (lines.length > 0) {
       payload.lines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
       if (els.partial.checked) payload.allowPartial = true;
+      if (originalLines) payload.originalLines = originalLines;
     } else {
       payload.orderTotal = els.total.value;
     }
@@ -357,6 +401,9 @@
           var shipment = formatShipment(d);
           els.shipment.textContent = shipment || "";
           els.shipment.hidden = !shipment;
+          var amendment = formatAmendment(d);
+          els.amendment.textContent = amendment || "";
+          els.amendment.hidden = !amendment;
           if (Array.isArray(d.lines) && d.lines.length === lines.length) {
             priced = d.lines;
             computedTotal = plainMoney(d.orderTotalCents);
@@ -401,7 +448,8 @@
     if (e.key === "Enter") { e.preventDefault(); els.add.click(); }
   });
 
-  els.customer.addEventListener("change", function () { renderSummary(); clearResult(); });
+  els.amend.addEventListener("click", toggleAmendment);
+  els.customer.addEventListener("change", function () { cancelAmendment(); renderSummary(); clearResult(); });
   els.partial.addEventListener("change", clearResult);
   els.asOf.addEventListener("input", clearResult);
   els.asOf.addEventListener("change", clearResult);

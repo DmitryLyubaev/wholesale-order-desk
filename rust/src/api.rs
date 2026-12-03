@@ -16,7 +16,8 @@ use crate::date::{parse_iso_date, today_utc};
 use crate::money::parse_order_total;
 use crate::pricing::{OrderLineInput, PricingError, Product, price_order};
 use crate::rules::{
-    Customer, balance_owed_cents, check_credit, check_priced_order, pending_payments_cents,
+    Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
+    pending_payments_cents,
 };
 
 const MAX_LINES: usize = 100;
@@ -70,7 +71,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         error(
             StatusCode::BAD_REQUEST,
             "INVALID_REQUEST",
-            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).",
+            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).",
         )
     };
     let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
@@ -91,28 +92,20 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         };
         typed_total = Some(text);
     } else if let Some(lines) = lines_field {
-        let Value::Array(items) = lines else {
+        let Some(inputs) = read_lines(lines) else {
             return invalid();
         };
-        if items.is_empty() || items.len() > MAX_LINES {
+        line_inputs = Some(inputs);
+    }
+    let mut original_inputs: Option<Vec<OrderLineInput>> = None;
+    if let Some(original) = fields.get("originalLines") {
+        if total_field.is_some() {
             return invalid();
         }
-        let mut inputs = Vec::with_capacity(items.len());
-        for item in items {
-            let Value::Object(line) = item else {
-                return invalid();
-            };
-            let (Some(Value::String(product_id)), Some(Value::String(quantity))) =
-                (line.get("productId"), line.get("quantity"))
-            else {
-                return invalid();
-            };
-            inputs.push(OrderLineInput {
-                product_id: product_id.clone(),
-                quantity: quantity.clone(),
-            });
-        }
-        line_inputs = Some(inputs);
+        let Some(inputs) = read_lines(original) else {
+            return invalid();
+        };
+        original_inputs = Some(inputs);
     }
     if fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
         return invalid();
@@ -125,7 +118,7 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
     let (cents, priced) = if let Some(inputs) = &line_inputs {
         match price_order(&state.products, inputs) {
             Ok(order) => (order.order_total_cents, Some(order)),
-            Err(e) => return line_error(e),
+            Err(e) => return line_error(e, "line"),
         }
     } else {
         match typed_total.and_then(parse_order_total) {
@@ -138,6 +131,13 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
                 );
             }
         }
+    };
+    let original = match &original_inputs {
+        Some(inputs) => match price_order(&state.products, inputs) {
+            Ok(order) => Some(order),
+            Err(e) => return line_error(e, "original line"),
+        },
+        None => None,
     };
     let as_of = match fields.get("asOfDate").and_then(Value::as_str) {
         None => today_utc(),
@@ -159,24 +159,61 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
             &format!("No customer with id {customer_id}."),
         );
     };
-    let result = match priced {
-        Some(order) => check_priced_order(customer, &state.products, order, &as_of, allow_partial),
-        None => check_credit(customer, cents, &as_of),
+    let result = match (priced, original) {
+        (Some(order), Some(original)) => check_amended_order(
+            customer,
+            &state.products,
+            order,
+            original,
+            &as_of,
+            allow_partial,
+        ),
+        (Some(order), None) => {
+            check_priced_order(customer, &state.products, order, &as_of, allow_partial)
+        }
+        (None, _) => check_credit(customer, cents, &as_of),
     };
     axum::Json(result).into_response()
 }
 
-fn line_error(e: PricingError) -> Response {
+/// Reads a `lines`-shaped array: 1 to 100 objects with string `productId` and `quantity`.
+fn read_lines(value: &Value) -> Option<Vec<OrderLineInput>> {
+    let Value::Array(items) = value else {
+        return None;
+    };
+    if items.is_empty() || items.len() > MAX_LINES {
+        return None;
+    }
+    let mut inputs = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Object(line) = item else {
+            return None;
+        };
+        let (Some(Value::String(product_id)), Some(Value::String(quantity))) =
+            (line.get("productId"), line.get("quantity"))
+        else {
+            return None;
+        };
+        inputs.push(OrderLineInput {
+            product_id: product_id.clone(),
+            quantity: quantity.clone(),
+        });
+    }
+    Some(inputs)
+}
+
+/// `which` is "line" or "original line", so the message names the right array.
+fn line_error(e: PricingError, which: &str) -> Response {
     match e {
         PricingError::InvalidQuantity { line } => error(
             StatusCode::BAD_REQUEST,
             "INVALID_QUANTITY",
-            &format!("Quantity on line {line} must be a whole number from 1 to 9999, and lines for the same product must add up to 9999 or less."),
+            &format!("Quantity on {which} {line} must be a whole number from 1 to 9999, and lines for the same product must add up to 9999 or less."),
         ),
         PricingError::UnknownProduct { line } => error(
             StatusCode::BAD_REQUEST,
             "UNKNOWN_PRODUCT",
-            &format!("The product on line {line} is not in the catalogue."),
+            &format!("The product on {which} {line} is not in the catalogue."),
         ),
         PricingError::OrderTotalTooLarge => error(
             StatusCode::BAD_REQUEST,

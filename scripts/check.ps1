@@ -49,6 +49,11 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
         # Each line is forwarded as it is, an empty quantity included.
         $cliArgs += @([string]$request.customerId)
         foreach ($l in $reqLines) { $cliArgs += @('--line', [string]$l.productId, [string]$l.quantity) }
+        # Original lines (amendments) follow the last --line, each as --original-line <productId> <quantity>.
+        $reqOriginal = Get-Prop $request 'originalLines'
+        if ($null -ne $reqOriginal) {
+            foreach ($l in $reqOriginal) { $cliArgs += @('--original-line', [string]$l.productId, [string]$l.quantity) }
+        }
     } else {
         $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
     }
@@ -73,6 +78,11 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
         $body['lines'] = @($reqLines | ForEach-Object { [ordered]@{ productId = [string]$_.productId; quantity = [string]$_.quantity } })
     } else {
         $body['orderTotal'] = $request.orderTotal
+    }
+    # originalLines goes to the API as the case holds it, after lines.
+    $reqOriginal = Get-Prop $request 'originalLines'
+    if ($null -ne $reqOriginal) {
+        $body['originalLines'] = @($reqOriginal | ForEach-Object { [ordered]@{ productId = [string]$_.productId; quantity = [string]$_.quantity } })
     }
     # allowPartial goes to the API exactly as the case holds it (true or false), as a JSON boolean.
     if ($null -ne (Get-Prop $request 'allowPartial')) { $body['allowPartial'] = [bool](Get-Prop $request 'allowPartial') }
