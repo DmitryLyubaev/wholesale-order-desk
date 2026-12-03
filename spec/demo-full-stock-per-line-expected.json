@@ -74,6 +74,31 @@
       "target": "csharp",
       "case": "CC-75",
       "field": "lines[1].shortQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-84",
+      "field": "lines[1].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-84",
+      "field": "lines[1].shortQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-84",
+      "field": "shipTotalCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-84",
+      "field": "backOrderTotalCents"
+    },
+    {
+      "target": "csharp",
+      "case": "CC-84",
+      "field": "reasonText"
     }
   ]
 }

@@ -42,6 +42,8 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
     $cliArgs = @('--data', $data, '--products', $products)
     # An empty asOfDate is forwarded as an empty --as-of value; an omitted one adds no option.
     if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
+    # allowPartial true adds --allow-partial (after --as-of, before the customer id); false adds nothing.
+    if ((Get-Prop $request 'allowPartial') -eq $true) { $cliArgs += '--allow-partial' }
     $reqLines = Get-Prop $request 'lines'
     if ($null -ne $reqLines) {
         # Each line is forwarded as it is, an empty quantity included.
@@ -72,6 +74,8 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
     } else {
         $body['orderTotal'] = $request.orderTotal
     }
+    # allowPartial goes to the API exactly as the case holds it (true or false), as a JSON boolean.
+    if ($null -ne (Get-Prop $request 'allowPartial')) { $body['allowPartial'] = [bool](Get-Prop $request 'allowPartial') }
     if ($null -ne (Get-Prop $request 'asOfDate')) { $body['asOfDate'] = [string](Get-Prop $request 'asOfDate') }
     $payload = ConvertTo-Json -InputObject $body -Compress -Depth 5
     $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($payload)
