@@ -427,9 +427,8 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 7, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0) on commit 26c898c (the
-branch head before this README commit; the `check-all.ps1` and CI changes were uncommitted at
-the time):
+host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 410 s) on commit
+b5345e4 (the branch head before this README commit, with nothing uncommitted):
 
 - the checker's self-test passed
 - the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
@@ -438,7 +437,7 @@ the time):
 - delphi: 102/102 cases, 12/12 scenarios
 - csharp: 102/102 cases, 12/12 scenarios
 - rust: 102/102 cases, 12/12 scenarios
-- unit tests: DUnitX 202 passed, xUnit 319 passed, cargo 75 + 49 passed (two test targets)
+- unit tests: DUnitX 205 passed, xUnit 319 passed, cargo 75 + 49 passed (two test targets)
 - `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 12/12 scenarios` and
   `Demo passed: exactly the expected 13 cases failed`.
 - `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 12/12 scenarios` and
@@ -457,6 +456,8 @@ the time):
   - `orderId: expected null, actual 1`
   - `saved: expected false, actual true`
   - and OS-02.2 then found the held order: `status: expected 404, actual 200`
+  - the other failed steps were OS-07.2 and OS-07.3 (a held amendment saved) and OS-12.2 and
+    OS-12.3 (a held save that took order number 2)
 - Nothing was left listening on ports 5101, 5102 or 5195 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
