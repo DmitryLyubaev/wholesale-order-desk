@@ -465,11 +465,20 @@
     return "";
   }
 
+  // True when the stored customer and every stored product are in the loaded catalogue.
+  function orderDataAvailable(order) {
+    var known = customers.some(function (c) { return c.id === order.customerId; });
+    return known && order.lines.every(function (l) {
+      return products.some(function (p) { return p.id === l.productId; });
+    });
+  }
+
   function runLoad() {
     var token = loadToken;
     var used = backend;
     var text = els.orderNumber.value;
     var sentChange;
+    if (busy) return;
     clearResult();
     sentChange = changeToken;
     if (text === "") { showSaved("No order " + text + "."); return; }
@@ -484,6 +493,10 @@
         if (token !== loadToken || sentChange !== changeToken) return;
         var b = res.body;
         if (res.status === 200 && b && Array.isArray(b.lines) && typeof b.orderId === "number") {
+          if (!orderDataAvailable(b)) {
+            showSaved("Cannot load order " + b.orderId + ": it refers to data that is no longer available.");
+            return;
+          }
           els.customer.value = b.customerId;
           renderSummary();
           lines = b.lines.map(function (l) {
