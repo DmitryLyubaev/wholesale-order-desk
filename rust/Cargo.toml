@@ -15,9 +15,10 @@ tower-http = { version = "0.6", features = ["cors", "fs"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 
-# Windows uses the system winsqlite3.dll (see build.rs); everything else compiles SQLite in.
-[target.'cfg(windows)'.dependencies]
+# windows-gnu (the dev machine, no C compiler) links the system winsqlite3.dll (see build.rs);
+# every other target, MSVC included, compiles the bundled SQLite with its C compiler.
+[target.'cfg(all(windows, target_env = "gnu"))'.dependencies]
 rusqlite = "=0.37.0"
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(not(all(windows, target_env = "gnu")))'.dependencies]
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
