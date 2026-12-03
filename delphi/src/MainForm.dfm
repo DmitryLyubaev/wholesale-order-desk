@@ -2,7 +2,7 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'Credit check'
-  ClientHeight = 550
+  ClientHeight = 570
   ClientWidth = 640
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -62,7 +62,7 @@ object frmMain: TfrmMain
     Caption = 'Order total'
   end
   object lblAsOf: TLabel
-    Left = 252
+    Left = 212
     Top = 333
     Width = 32
     Height = 15
@@ -86,9 +86,15 @@ object frmMain: TfrmMain
     Width = 3
     Height = 15
   end
+  object lblShipment: TLabel
+    Left = 16
+    Top = 420
+    Width = 3
+    Height = 15
+  end
   object lblDecision: TLabel
     Left = 16
-    Top = 425
+    Top = 445
     Width = 4
     Height = 32
     Font.Charset = DEFAULT_CHARSET
@@ -100,7 +106,7 @@ object frmMain: TfrmMain
   end
   object lblReason: TLabel
     Left = 16
-    Top = 465
+    Top = 485
     Width = 608
     Height = 70
     AutoSize = False
@@ -202,7 +208,7 @@ object frmMain: TfrmMain
   object edOrderTotal: TEdit
     Left = 100
     Top = 330
-    Width = 140
+    Width = 100
     Height = 23
     TabOrder = 6
   end
@@ -213,17 +219,27 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Check'
     Default = True
-    TabOrder = 8
+    TabOrder = 9
     OnClick = btnCheckClick
   end
   object dtAsOf: TDateTimePicker
-    Left = 296
+    Left = 252
     Top = 330
-    Width = 148
+    Width = 110
     Height = 23
     Date = 46000.000000000000000000
     Time = 46000.000000000000000000
     TabOrder = 7
     OnChange = dtAsOfChange
+  end
+  object chkShipPartial: TCheckBox
+    Left = 376
+    Top = 332
+    Width = 150
+    Height = 19
+    Caption = 'Ship what'#39's in stock'
+    Enabled = False
+    TabOrder = 8
+    OnClick = chkShipPartialClick
   end
 end
