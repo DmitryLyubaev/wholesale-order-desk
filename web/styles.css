@@ -135,6 +135,12 @@ select, input {
 .check input { width: auto; margin: 0; }
 .check label { margin: 0; white-space: nowrap; }
 
+/* Saved-order row: wraps on narrow screens. */
+.row-saved { flex-wrap: wrap; margin-top: 12px; }
+.row-saved .field-order { flex: 1 1 9rem; }
+.row .secondary { border: 1px solid var(--border); background: transparent; color: var(--text); }
+.saved { margin: 8px 0 0; color: var(--text); font-weight: 600; }
+
 .error { margin: 8px 0 0; color: var(--error); }
 
 .result { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }

@@ -62,6 +62,15 @@
         </div>
         <button type="submit" id="check">Check</button>
       </div>
+      <div class="row row-saved">
+        <div class="field field-order">
+          <label for="order-number">Order number</label>
+          <input id="order-number" type="text" inputmode="numeric" autocomplete="off" placeholder="1">
+        </div>
+        <button type="button" id="load-order" class="secondary">Load order</button>
+        <button type="button" id="save" disabled>Save order</button>
+      </div>
+      <p id="saved" class="saved" role="status" hidden></p>
       <p id="error" class="error" role="alert" hidden></p>
     </form>
 
