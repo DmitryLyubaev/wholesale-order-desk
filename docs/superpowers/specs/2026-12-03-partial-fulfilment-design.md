@@ -245,7 +245,7 @@ All use customer C002 (limit 300000, owed 0, pending 0, available 300000) and `a
 
 Prices: P001 lines all price at the 50 break ($9.00); combined quantities are 60 or 61.
 P006 is $1,800.00. P004 at 6 prices at the 5 break ($2,300.00). Priced quantities: P001 61 in
-CC-77, CC-83, CC-84 and CC-85; 60 in CC-78 and CC-79. Everything else prices as its own
+CC-77, CC-83, CC-84 and CC-85; 60 in CC-78, CC-79 and CC-80. Everything else prices as its own
 quantity.
 
 Decision, reason code, shortfall, hold reasons and text:
@@ -335,8 +335,13 @@ are unaffected because partial does not apply.
   false), and passes `--allow-partial` to the Delphi command line when it is true. Nested
   comparison already handles the new top-level fields.
 - Its self-test (`scripts/tests/test-check.ps1`) moves in the same commit as the cases file:
-  the clean run reports 87/87, the type guard covers 55 success bodies with 18 fields, and the
-  two new fields are an integer or `null`.
+  the clean run reports 87/87, the type guard covers 55 success bodies with 18 fields, and
+  `shipTotalCents` and `backOrderTotalCents` are written as a named exception to its "every
+  `*Cents` field is an integer" rule: an integer or `null`.
+- The self-test's fake command line (`scripts/tests/fake-cli.ps1`) moves in the same commit:
+  it accepts `--allow-partial` as a switch (today any unknown argument is taken as
+  positional), and matches a case on `allowPartial` as well as customer, lines and as-of date
+  (otherwise CC-77, CC-82, CC-84 and CC-86 would match CC-68, CC-71, CC-69 and CC-73).
 - `check-all.ps1` runs demo 5 after demos 1 to 4, and adds port 5196 to its "port must be
   free" checks.
 - CI's workflow file needs no change.
@@ -348,10 +353,20 @@ are unaffected because partial does not apply.
    note, `check.ps1`'s forwarding, and the self-test. This commit leaves all three
    implementations failing the amended cases until they catch up; the self-test stays green.
 2. Delphi: rules (amounts, "partial applies", credit amount, clerk text), the command line
-   switch, JSON output, the form's checkbox and result line, and tests.
+   switch, JSON output, the form's checkbox and result line, and tests. Demo 3 (which runs
+   the Delphi command line) must still pass unchanged.
 3. C#: the same, plus request parsing and its unit tests. Demos 1 and 4 must pass with their
    (amended) expected sets.
 4. Rust: the same, with the pinned line. Demo 5. Demo 2 must still pass unchanged.
+
+Growing the body to 18 fields breaks these existing unit tests, which move to 18 in the
+same task as the code that adds the fields (no Delphi test counts fields):
+- C# `ApiTests.cs`: `OverdueAndOverLimitGivesSixteenFieldsAndBothReasons`,
+  `ApproveWritesExplicitNullOldestOverdueInvoice`, `LinesOrderGivesSixteenFieldsAndNineFieldLines`;
+  `CreditRulesTests.cs`: `ResultSerializesSixteenCamelCaseKeysWithExplicitNulls`.
+- Rust `src/rules.rs`: `result_serializes_exactly_the_sixteen_contract_fields`;
+  `tests/api.rs`: `overdue_and_over_limit_gives_sixteen_fields_and_both_reasons`,
+  `approve_writes_explicit_null_oldest_overdue_invoice`, `cc46_two_lines_over_http`.
 5. Browser page: the checkbox and the result line.
 6. README: release 5 scope, dated measured results, all five demos, new screenshots.
 
