@@ -1,7 +1,7 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of synthetic cases (76 of them, as of release 4) on
+ported to C# and Rust, with one frozen set of synthetic cases (87 of them, as of release 5) on
 which all three show identical answers. Every later feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -16,7 +16,7 @@ Release 3 adds order lines; see below.
 - One plain browser page (`web/`) served by both APIs, with a C# / Rust switch.
 - `spec/credit-check-cases.json`: release 1's original cases, CC-01 to CC-21 (13 successful checks
   and 8 error cases), run against all three. The file has since been extended and amended; see
-  releases 3 and 4 below for its later contents.
+  releases 3 to 5 below for its later contents.
 - All money is whole cents in 64-bit integers. All data (`data/customers.json`) is synthetic.
 
 The rules, cases and API contract are in
@@ -120,6 +120,43 @@ available is held, with the shortfall listed beside any credit and overdue reaso
 The rules, cases and API contract are in
 [docs/superpowers/specs/2026-11-30-stock-allocation-design.md](docs/superpowers/specs/2026-11-30-stock-allocation-design.md).
 
+## Release 5: partial fulfilment
+
+The clerk can now say, per order, "ship what's in stock". With that on, the goods that are
+available ship, the rest is back-ordered, and credit is checked against what ships instead of
+the whole order.
+
+- **The clerk's choice, per order.** An optional `allowPartial` on the request, and a "Ship
+  what's in stock" checkbox on both screens. Off or absent, every result is exactly release 4's.
+  It is allowed only with lines; with a typed total it is `400 INVALID_REQUEST`.
+- **What ships and what is back-ordered.** Release 4's allocation decides what ships. Each line's
+  `allocatedQuantity` ships and its `shortQuantity` is back-ordered, both priced at the quoted
+  price (the break the whole ordered quantity reached), so nothing is re-priced.
+- **Credit on what ships.** The shipped value is checked against available credit; the back order
+  is not. A shortage alone no longer holds the order while something can ship, and
+  `INSUFFICIENT_STOCK` is not added. The clerk text says what ships and what is on back order
+  (`Approved: ships $540.00 now, within available credit of $3,000.00. $9.00 on back order.`).
+- **Overdue still holds.** An overdue invoice holds a partial order whatever ships (CC-83).
+- **Nothing short, or nothing shipping.** If no line is short the order reads as any release 4
+  order. If nothing ships there is nothing to part-ship, so it is held for stock as in release 4
+  with credit checked against the whole order (CC-82, CC-86).
+- **Nothing stored.** Nothing is saved, no back-order record is created and no stock is reserved;
+  the check is still a question, not a transaction.
+- **Contract.** Every 200 body gains `shipTotalCents` and `backOrderTotalCents` after `lines`
+  (18 fields in all), both `null` unless `allowPartial` is true on a lines order. `orderTotalCents`
+  stays the whole order's value. The Delphi command line gains an `--allow-partial` switch, valid
+  only with `--line`.
+- **Screens.** Both screens show `Ships ... · Back order ...` under the available credit when
+  partial is on. Neither screen computes either amount; the browser page shows what the API
+  returns.
+- **Cases.** `spec/credit-check-cases.json` now defines 87 cases (55 successful checks and 32
+  errors). CC-01 to CC-75 gained `shipTotalCents` and `backOrderTotalCents`, both `null`, in a
+  fourth dated amendment (3 December 2026, recorded in the file's `amendments` entry); their
+  decisions, amounts and reason texts are unchanged. CC-77 to CC-87 are new.
+
+The rules, cases and API contract are in
+[docs/superpowers/specs/2026-12-03-partial-fulfilment-design.md](docs/superpowers/specs/2026-12-03-partial-fulfilment-design.md).
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -148,6 +185,17 @@ The browser page with the same order, on the C# backend:
 
 ![Browser page (C# backend) showing the same two lines allocated 40/0 and 20/1, held](docs/screenshots/web-stock.jpg)
 
+For release 5, the Delphi form with customer C002, a P006 line of 2 and a P001 line of 60 and
+"Ship what's in stock" ticked, case CC-79 as defined in the cases file. Nothing is available of
+P006, so the 60 tomatoes ship ($540.00, within the $3,000.00 credit) and the ice machines are on
+back order ($3,600.00); the order is approved:
+
+![Delphi desktop app showing CC-79: ships $540.00, back order $3,600.00, approved](docs/screenshots/delphi-partial.png)
+
+The browser page with the same order, on the C# backend:
+
+![Browser page (C# backend) showing the same order: ships $540.00, back order $3,600.00, approved](docs/screenshots/web-partial.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -159,6 +207,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-newest-first-bug.ps1
 ./scripts/demo-break-off-by-one-bug.ps1
 ./scripts/demo-full-stock-per-line-bug.ps1
+./scripts/demo-whole-order-credit-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -166,8 +215,8 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases, and
-stops the APIs again (also on failure), then runs all four failure demonstrations. It refuses to start
-if port 5101, 5102, 5197, 5198 or 5199 is already in use, so stop any API you started manually first.
+stops the APIs again (also on failure), then runs all five failure demonstrations. It refuses to start
+if port 5101, 5102, 5196, 5197, 5198 or 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -200,7 +249,7 @@ passes only if exactly the expected set of failures occurs and nothing else fail
 shared cases detect that one mistake; none shows they detect every possible one.
 
 - **Demo 1, `./scripts/demo-pending-bug.ps1` (C#, port 5199):** the cleared-payments filter counts
-  pending payments as cleared. 13 of the 76 cases are expected to fail. The headline case is CC-04
+  pending payments as cleared. 13 of the 87 cases are expected to fail. The headline case is CC-04
   (C001, order 3000.00): the hold becomes an approve.
 - **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
   reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
@@ -214,14 +263,48 @@ shared cases detect that one mistake; none shows they detect every possible one.
   from the product's full available quantity instead of what is left, so splitting a product
   across lines gets round the stock hold. 3 cases are expected to fail (CC-69, CC-74, CC-75). The
   headline case is CC-69 (C002, P001 lines of 40 and 21, 60 available): the second line is
-  allocated 21 instead of 20 and the hold becomes an approve.
+  allocated 21 instead of 20 and the hold becomes an approve. *Amendment, 3 December 2026
+  (release 5):* the expected set gained CC-84 (split lines, partial), so it is now 4 cases
+  (CC-69, CC-74, CC-75, CC-84). Under the bug nothing is short, so partial no longer applies and
+  the shipment and back-order amounts and the text differ.
+- **Demo 5, `./scripts/demo-whole-order-credit-bug.ps1` (Rust, port 5196):** credit is checked
+  against the whole order instead of what ships, so a partial order is held for credit it does
+  not yet use. 3 cases are expected to fail (CC-79, CC-81, CC-83). The headline case is CC-79
+  (C002, a P006 line of 2 and a P001 line of 60, partial): the shipment of $540.00 fits within
+  credit, but the whole order of $4,140.00 does not, so the approve becomes a hold.
 
 ## Measured results
 
-Release 4, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 30 November 2026, one `check-all.ps1` run (exit code 0) on commit 5be5756 (the
-branch head before this README commit; the script change that adds demo 4 was uncommitted at the
+Release 5, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit 16aac53 (the
+branch head before this README commit; the script change that adds demo 5 was uncommitted at the
 time):
+
+- the checker's self-test passed
+- delphi: 87/87 passed
+- csharp: 87/87 passed
+- rust: 87/87 passed
+- unit tests: DUnitX 155 passed, xUnit 239 passed, cargo 61 + 29 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 74/87 passed` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 82/87 passed` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 81/87 passed` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 83/87 passed` and
+  `Demo passed: exactly the expected 4 cases failed`. For CC-84 (C002, P001 lines of 40 and 21,
+  partial) it reported:
+  - `shipTotalCents: expected 54000, actual 54900`
+  - `backOrderTotalCents: expected 900, actual 0`
+  - the second line's allocated and short quantities and `reasonText`, which also differ
+- `demo-whole-order-credit-bug.ps1` printed `rust: 84/87 passed` and
+  `Demo passed: exactly the expected 3 cases failed`.
+
+There is no hosted CI result for release 5 in this section yet.
+
+Release 4 (history), local, same machine, 30 November 2026, one `check-all.ps1` run (exit code 0)
+on commit 5be5756 (the branch head before that README commit; the script change that adds demo 4
+was uncommitted at the time). These are historical numbers, when the cases file defined 76 cases:
 
 - the checker's self-test passed
 - delphi: 76/76 passed
@@ -301,13 +384,16 @@ only. The browser page's lines controls were checked by hand only for CC-46 on b
 CC-57 on C#; the other cases reach the page only through the API checks. The Delphi form's
 read-only toggle, clearing and tab order are code-reviewed, not driven.
 
-Not proven for release 4: Delphi and demos 3 and 4 were run on this machine only (CI runs C# and
+Not proven for release 4 (history): Delphi and demos 3 and 4 were run on this machine only (CI runs C# and
 Rust). The browser page was checked by hand on both backends for CC-69 and CC-67 and at a 375px
 width, and the Delphi form was driven for the CC-69 order (30 November 2026); the other cases reach
 the screens only through the API checks.
 
+Not proven for release 5: Delphi and demos 3, 4 and 5 were run on this machine only (CI runs C#
+and Rust). The two screens were checked by hand only for the CC-79 order captured in the release 5
+screenshots (the browser page on the C# backend); the other partial cases reach the screens only through the API checks.
+
 ## Later releases
 
-Not part of releases 1 to 4, each to be added to the existing apps: partial
-fulfilment and order amendments. Also out of scope for now:
+Not part of releases 1 to 5, to be added to the existing apps: order amendments. Also out of scope for now:
 editing customers, invoices or payments, a database, authentication and deployment.
