@@ -244,7 +244,7 @@ The browser page with the same order, on the C# backend:
 
 For release 6, the Delphi form with customer C002 and an amendment that adds to the order, so the
 result shows `Original $210.00 · Change +$105.00`. An addition is not a reduction, so it is a
-fresh check. A line cannot be removed when driving the form, so this shot shows an addition:
+fresh check. A line cannot be selected and removed when the form is driven by script, so this shot shows an addition:
 
 ![Delphi desktop app showing an amendment: Original $210.00, Change +$105.00](docs/screenshots/delphi-amendment.png)
 
@@ -347,8 +347,9 @@ branch head before this README commit; the script change that adds the CLI step 
 uncommitted at the time):
 
 - the checker's self-test passed
-- the Delphi CLI steps (`--allow-partial` with a typed total, and `--original-line` with a typed
-  total) passed, each asserting exit code 1
+- the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
+  total, and `--original-line` before `--line`) passed, each asserting exit code 1 (the third was
+  added in the release 6 final-review fix commit; the run above predates it)
 - delphi: 102/102 passed
 - csharp: 102/102 passed
 - rust: 102/102 passed
@@ -371,6 +372,10 @@ uncommitted at the time):
   - `holdReasons: expected ["EXCEEDS_AVAILABLE_CREDIT"], actual []`
   - `reasonText`, which also differs (five failing fields in all)
 - Nothing was left listening on ports 5101, 5102 or 5196 to 5199 afterwards.
+
+A later `check-all.ps1` run on the final-review fix commit (exit code 0, with all three CLI
+steps) gave the same results: 102/102 for each language, the same unit-test counts and the same
+six demo outputs.
 
 There is no hosted CI result for release 6 in this section yet.
 
@@ -499,7 +504,7 @@ Not proven for release 6: Delphi and all six demos were run on this machine only
 and Rust). The two screens were checked by hand only for the amendments in the release 6
 screenshots (the Delphi form with an addition, the browser page on the C# backend with the
 CC-92 cut); the other amendment cases reach the screens only through the API checks. On the
-Delphi form, removing a line during an amendment is not driven, so the Delphi screenshot shows
+Delphi form, removing a line during an amendment is not driven by script, so the Delphi screenshot shows
 an addition rather than a cut. The Delphi CLI's exit 1 for `--original-line` with a typed total is
 asserted by check-all. `originalLines` is trusted as supplied: nothing checks that it was ever an
 accepted order. Hosted CI has not been run for release 6.

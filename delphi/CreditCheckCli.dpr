@@ -119,7 +119,7 @@ begin
   Inc(I);
   if Args[I] <> '--line' then
   begin
-    if (N <> I + 1) or Req.AllowPartial then
+    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);

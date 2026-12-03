@@ -222,7 +222,7 @@ object frmMain: TfrmMain
     Top = 330
     Width = 100
     Height = 23
-    TabOrder = 6
+    TabOrder = 7
   end
   object btnCheck: TButton
     Left = 534
@@ -231,7 +231,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Check'
     Default = True
-    TabOrder = 9
+    TabOrder = 10
     OnClick = btnCheckClick
   end
   object dtAsOf: TDateTimePicker
@@ -241,7 +241,7 @@ object frmMain: TfrmMain
     Height = 23
     Date = 46000.000000000000000000
     Time = 46000.000000000000000000
-    TabOrder = 7
+    TabOrder = 8
     OnChange = dtAsOfChange
   end
   object chkShipPartial: TCheckBox
@@ -251,7 +251,7 @@ object frmMain: TfrmMain
     Height = 19
     Caption = 'Ship what'#39's in stock'
     Enabled = False
-    TabOrder = 8
+    TabOrder = 9
     OnClick = chkShipPartialClick
   end
   object btnAmend: TButton
@@ -261,7 +261,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Start amendment'
     Enabled = False
-    TabOrder = 10
+    TabOrder = 6
     OnClick = btnAmendClick
   end
 end

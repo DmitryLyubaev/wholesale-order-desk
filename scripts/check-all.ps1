@@ -1,7 +1,7 @@
 #requires -Version 7
 <#
 One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
-and for --original-line with a typed total, runs the unit tests of all three stacks, starts the C# and
+for --original-line with a typed total and for --original-line before --line, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
 the six failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
@@ -64,6 +64,13 @@ try {
     Invoke-Step 'Delphi CLI rejects --original-line with a typed total' {
         & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
             --products (Join-Path $repoRoot 'data/products.json') C002 2500 --original-line P001 1 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
+    Invoke-Step 'Delphi CLI rejects --original-line before --line' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') C002 --original-line P001 1 --line P001 1 *> $null
         $cliExit = $LASTEXITCODE
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
