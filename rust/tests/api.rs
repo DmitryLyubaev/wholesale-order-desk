@@ -381,3 +381,49 @@ async fn cc69_second_line_is_allocated_from_remaining_stock() {
     assert_eq!(v["lines"][1]["shortQuantity"], 1);
     assert!(text.contains(r#""allocatedQuantity":20,"shortQuantity":1"#), "{text}");
 }
+
+const PARTIAL_LINES: &str = r#"[{"productId":"P006","quantity":"2"},{"productId":"P001","quantity":"60"}]"#;
+const NEW_INVALID_MESSAGE: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+
+#[tokio::test]
+async fn cc79_allow_partial_true_ships_what_is_in_stock() {
+    let (status, text) = post_raw(&format!(
+        r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":true,"asOfDate":"2026-12-01"}}"#
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text.ends_with(r#""shipTotalCents":54000,"backOrderTotalCents":360000}"#), "{text}");
+}
+
+#[tokio::test]
+async fn allow_partial_false_gives_null_amounts_and_release_four_text() {
+    let (status, text) = post_raw(&format!(
+        r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":false,"asOfDate":"2026-12-01"}}"#
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v["shipTotalCents"].is_null());
+    assert!(v["backOrderTotalCents"].is_null());
+    assert_eq!(
+        v["reasonText"],
+        "Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available)."
+    );
+}
+
+#[tokio::test]
+async fn bad_allow_partial_is_invalid_request() {
+    let bodies = [
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":"true"}}"#),
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":1}}"#),
+        format!(r#"{{"customerId":"C002","lines":{PARTIAL_LINES},"allowPartial":null}}"#),
+        r#"{"customerId":"C002","orderTotal":"10.00","allowPartial":true}"#.to_string(),
+        r#"{"customerId":"C002","orderTotal":"10.00","allowPartial":false}"#.to_string(),
+    ];
+    for body in bodies {
+        let (status, v) = post(&body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(v["error"]["code"], "INVALID_REQUEST", "{body}");
+        assert_eq!(v["error"]["message"], NEW_INVALID_MESSAGE, "{body}");
+    }
+}
