@@ -128,7 +128,7 @@ public class CreditRulesTests
     }
 
     [Fact]
-    public void ResultSerializesSixteenCamelCaseKeysWithExplicitNulls()
+    public void ResultSerializesEighteenCamelCaseKeysWithExplicitNulls()
     {
         var r = CreditRules.Check(C001(), 250000, Dec1);
         using var doc = JsonDocument.Parse(
@@ -139,12 +139,16 @@ public class CreditRulesTests
         [
             "availableCreditCents", "balanceOwedCents", "creditLimitCents", "customerId", "customerName",
             "decision", "holdReasons", "oldestOverdueDays", "oldestOverdueInvoiceId", "orderTotalCents",
-            "lines", "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents",
+            "lines", "overdueCents", "pendingPaymentsCents", "reasonCode", "reasonText", "shortfallCents", "shipTotalCents", "backOrderTotalCents",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal).ToArray(), keys);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueInvoiceId").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("oldestOverdueDays").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("lines").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("shipTotalCents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("backOrderTotalCents").ValueKind);
+        Assert.Equal("backOrderTotalCents", root.EnumerateObject().Last().Name);
+        Assert.Equal("shipTotalCents", root.EnumerateObject().Reverse().Skip(1).First().Name);
         Assert.Equal(0, root.GetProperty("holdReasons").GetArrayLength());
     }
 
@@ -244,4 +248,120 @@ public class CreditRulesTests
     [Fact]
     public void TypedTotalNeverGetsStockReason() =>
         Assert.DoesNotContain("INSUFFICIENT_STOCK", CreditRules.Check(C001(), 1, Dec1).HoldReasons);
+
+    private static readonly Customer C002Cust = new("C002", "Ridgeway Catering", 300000, [], []);
+
+    private static CreditCheckResult Partial(Customer c, DateOnly asOf, bool allowPartial,
+        params (string Id, string Qty)[] lines) =>
+        CreditRules.CheckPricedOrder(c, Shared,
+            PricingRules.Price(Shared, lines.Select(l => new OrderLineInput(l.Id, l.Qty)).ToArray()),
+            asOf, allowPartial);
+
+    [Fact]
+    public void PartialShipsWhatIsInStock()
+    {
+        var r = Partial(C002Cust, Dec1, true, ("P001", "61"));
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(900, r.BackOrderTotalCents);
+        Assert.Equal("approve", r.Decision);
+        Assert.Equal("WITHIN_AVAILABLE_CREDIT", r.ReasonCode);
+        Assert.Empty(r.HoldReasons);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal("Approved: ships $540.00 now, within available credit of $3,000.00. $9.00 on back order.", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialOnFullStockIsReleaseFourApprove()
+    {
+        var r = Partial(C002Cust, Dec1, true, ("P001", "60"));
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(0, r.BackOrderTotalCents);
+        Assert.Equal("approve", r.Decision);
+        Assert.Empty(r.HoldReasons);
+        Assert.Equal("Approved: order is within available credit of $3,000.00.", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialShipsInStockLineAndBackOrdersTheRest()
+    {
+        var r = Partial(C002Cust, Dec1, true, ("P006", "2"), ("P001", "60"));
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(360000, r.BackOrderTotalCents);
+        Assert.Equal("approve", r.Decision);
+        Assert.Empty(r.HoldReasons);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal("Approved: ships $540.00 now, within available credit of $3,000.00. $3,600.00 on back order.", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialOffKeepsReleaseFourHoldAndNullAmounts()
+    {
+        var r = Partial(C002Cust, Dec1, false, ("P006", "2"), ("P001", "60"));
+        Assert.Null(r.ShipTotalCents);
+        Assert.Null(r.BackOrderTotalCents);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal(["EXCEEDS_AVAILABLE_CREDIT", "INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal(114000, r.ShortfallCents);
+        Assert.Equal("Held: order exceeds available credit of $3,000.00 by $1,140.00. " +
+            "There is also not enough stock of P006 (2 ordered, 0 available).", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialShipmentOverCreditHolds()
+    {
+        var r = Partial(C002Cust, Dec1, true, ("P004", "6"));
+        Assert.Equal(920000, r.ShipTotalCents);
+        Assert.Equal(460000, r.BackOrderTotalCents);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("EXCEEDS_AVAILABLE_CREDIT", r.ReasonCode);
+        Assert.Equal(["EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
+        Assert.Equal(620000, r.ShortfallCents);
+        Assert.Equal("Held: the shipment exceeds available credit of $3,000.00 by $6,200.00. $4,600.00 on back order.", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialWithNothingInStockIsReleaseFourStockHold()
+    {
+        var r = Partial(C002Cust, Dec1, true, ("P006", "1"));
+        Assert.Equal(0, r.ShipTotalCents);
+        Assert.Equal(180000, r.BackOrderTotalCents);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal(["INSUFFICIENT_STOCK"], r.HoldReasons);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal("Held: not enough stock of P006 (1 ordered, 0 available).", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialOverdueThenShipmentCredit()
+    {
+        var r = Partial(C006(), new DateOnly(2027, 1, 15), true, ("P001", "61"));
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(900, r.BackOrderTotalCents);
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("OVERDUE_INVOICE", r.ReasonCode);
+        Assert.Equal(["OVERDUE_INVOICE", "EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
+        Assert.Equal(74000, r.ShortfallCents);
+        Assert.Equal("Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. " +
+            "It also exceeds available credit of -$200.00 by $740.00. $9.00 on back order.", r.ReasonText);
+    }
+
+    [Fact]
+    public void PartialKeepsBackOrderBeforePendingSentence()
+    {
+        var r = Partial(C001(), Dec1, true, ("P004", "6"));
+        Assert.Equal(920000, r.ShipTotalCents);
+        Assert.Equal(460000, r.BackOrderTotalCents);
+        Assert.Equal(["EXCEEDS_AVAILABLE_CREDIT"], r.HoldReasons);
+        Assert.Equal(670000, r.ShortfallCents);
+        Assert.Equal("Held: the shipment exceeds available credit of $2,500.00 by $6,700.00. " +
+            "$4,600.00 on back order. $700.00 in pending payments not yet counted.", r.ReasonText);
+    }
+
+    [Fact]
+    public void TypedTotalCheckHasNullPartialAmounts()
+    {
+        var r = CreditRules.Check(C001(), 250000, Dec1);
+        Assert.Null(r.ShipTotalCents);
+        Assert.Null(r.BackOrderTotalCents);
+    }
 }
