@@ -50,6 +50,8 @@ type
     Lines: TArray<TPricedLine>;
     HasPartialTotals: Boolean;
     ShipTotalCents, BackOrderTotalCents: Int64;
+    HasAmendment: Boolean;
+    OriginalTotalCents, AmendmentDeltaCents: Int64;
   end;
 
 /// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
@@ -68,6 +70,12 @@ function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
 /// is checked on the shipment alone and stock is no longer a hold reason.
 function CheckPricedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
   const Priced: TPricingResult; const AsOf: TIsoDate;
+  AllowPartial: Boolean = False): TCreditCheckResult;
+/// CheckPricedOrder on the amended order, then the amendment rules against the priced original
+/// lines: an amendment that only reduces the order is approved as such; any other amendment
+/// keeps the priced check's result and adds a closing sentence about the change in total.
+function CheckAmendedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
+  const Priced, OriginalPriced: TPricingResult; const AsOf: TIsoDate;
   AllowPartial: Boolean = False): TCreditCheckResult;
 function DecisionToString(D: TDecision): string;
 
@@ -223,6 +231,9 @@ begin
   Result.HasPartialTotals := False;
   Result.ShipTotalCents := 0;
   Result.BackOrderTotalCents := 0;
+  Result.HasAmendment := False;
+  Result.OriginalTotalCents := 0;
+  Result.AmendmentDeltaCents := 0;
 
   Exceeds := CreditCents > Result.AvailableCreditCents;
   if Exceeds then
@@ -351,6 +362,76 @@ begin
     Result.ShipTotalCents := ShipCents;
     Result.BackOrderTotalCents := BackCents;
   end;
+end;
+
+// The combined quantity of a product across priced lines (every line of a product carries it);
+// 0 when the product is absent.
+function CombinedQuantity(const Lines: TArray<TPricedLine>; const ProductId: string): Integer;
+var
+  Line: TPricedLine;
+begin
+  Result := 0;
+  for Line in Lines do
+    if Line.ProductId = ProductId then
+      Exit(Line.PricedQuantity);
+end;
+
+function CheckAmendedOrder(const Customer: TCustomer; const Products: TArray<TProduct>;
+  const Priced, OriginalPriced: TPricingResult; const AsOf: TIsoDate;
+  AllowPartial: Boolean = False): TCreditCheckResult;
+var
+  Line: TPricedLine;
+  NoneIncreased, SomeReduced, QuantitiesReduce, Reduces: Boolean;
+  AnyShips, AnyShort: Boolean;
+  Delta: Int64;
+begin
+  Result := CheckPricedOrder(Customer, Products, Priced, AsOf, AllowPartial);
+  Result.HasAmendment := True;
+  Result.OriginalTotalCents := OriginalPriced.OrderTotalCents;
+  Result.AmendmentDeltaCents := Result.OrderTotalCents - Result.OriginalTotalCents;
+
+  NoneIncreased := True;
+  for Line in Priced.Lines do
+    if Line.PricedQuantity > CombinedQuantity(OriginalPriced.Lines, Line.ProductId) then
+      NoneIncreased := False;
+  SomeReduced := False;
+  for Line in OriginalPriced.Lines do
+    if CombinedQuantity(Priced.Lines, Line.ProductId) < Line.PricedQuantity then
+      SomeReduced := True;
+  QuantitiesReduce := NoneIncreased and SomeReduced;
+  Reduces := QuantitiesReduce and (Result.OrderTotalCents <= Result.OriginalTotalCents);
+
+  if Reduces then
+  begin
+    AnyShips := False;
+    AnyShort := False;
+    for Line in Result.Lines do
+    begin
+      if Line.AllocatedQuantity > 0 then
+        AnyShips := True;
+      if Line.ShortQuantity > 0 then
+        AnyShort := True;
+    end;
+    Result.Decision := dcApprove;
+    Result.ReasonCode := 'AMENDMENT_REDUCES_ORDER';
+    Result.ShortfallCents := 0;
+    SetLength(Result.HoldReasons, 0);
+    Result.ReasonText := 'Approved: the amendment only reduces the order, from ' +
+      FormatMoney(Result.OriginalTotalCents) + ' to ' + FormatMoney(Result.OrderTotalCents) + '.';
+    if AllowPartial and AnyShips and AnyShort then
+      Result.ReasonText := Result.ReasonText + ' ' +
+        FormatMoney(Result.BackOrderTotalCents) + ' on back order.';
+    Exit;
+  end;
+
+  Delta := Result.AmendmentDeltaCents;
+  if Delta > 0 then
+    Result.ReasonText := Result.ReasonText + ' The amendment adds ' + FormatMoney(Delta) + '.'
+  else if Delta < 0 then
+    Result.ReasonText := Result.ReasonText + ' The amendment takes off ' +
+      FormatMoney(-Delta) + '.'
+  else
+    Result.ReasonText := Result.ReasonText + ' The amendment leaves the total unchanged.';
 end;
 
 end.

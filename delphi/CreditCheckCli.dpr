@@ -2,8 +2,10 @@ program CreditCheckCli;
 
 { Console entry point for the shared credit check cases.
   Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> [--as-of <YYYY-MM-DD>]
-    [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])
-  --allow-partial goes after --as-of and only with --line orders.
+    [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...]
+    [--original-line <productId> <quantity> ...])
+  --allow-partial goes after --as-of and only with --line orders. --original-line (an amended
+  order's earlier lines, at most 100) goes after the last --line and only with --line orders.
   Writes one UTF-8 JSON document (no BOM) to stdout.
   Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
   3 CUSTOMER_NOT_FOUND, 1 anything else. }
@@ -75,17 +77,18 @@ end;
 
 const
   Usage = 'Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> ' +
-    '[--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...])';
+    '[--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
+    '[--original-line <productId> <quantity> ...])';
   MaxLines = 100;
 
 type
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText: string;
     HasAsOf, HasLines, AllowPartial: Boolean;
-    Lines: TArray<TOrderLineInput>;
+    Lines, OriginalLines: TArray<TOrderLineInput>;
   end;
 
-// Positional parse. Each --line takes the next two arguments verbatim, even '' or '-1'.
+// Positional parse. Each --line and --original-line takes the next two arguments verbatim, even '' or '-1'.
 function TryParseArguments(const Args: TArray<string>; out Req: TCliRequest): Boolean;
 var
   I, N: Integer;
@@ -124,25 +127,40 @@ begin
   Req.HasLines := True;
   while I < N do
   begin
-    if (Args[I] <> '--line') or (N < I + 3) or (Length(Req.Lines) >= MaxLines) then
+    if N < I + 3 then
       Exit(False);
-    SetLength(Req.Lines, Length(Req.Lines) + 1);
-    Req.Lines[High(Req.Lines)].ProductId := Args[I + 1];
-    Req.Lines[High(Req.Lines)].QuantityText := Args[I + 2];
+    if (Args[I] = '--line') and (Length(Req.OriginalLines) = 0) then
+    begin
+      if Length(Req.Lines) >= MaxLines then
+        Exit(False);
+      SetLength(Req.Lines, Length(Req.Lines) + 1);
+      Req.Lines[High(Req.Lines)].ProductId := Args[I + 1];
+      Req.Lines[High(Req.Lines)].QuantityText := Args[I + 2];
+    end
+    else if Args[I] = '--original-line' then
+    begin
+      if Length(Req.OriginalLines) >= MaxLines then
+        Exit(False);
+      SetLength(Req.OriginalLines, Length(Req.OriginalLines) + 1);
+      Req.OriginalLines[High(Req.OriginalLines)].ProductId := Args[I + 1];
+      Req.OriginalLines[High(Req.OriginalLines)].QuantityText := Args[I + 2];
+    end
+    else
+      Exit(False);
     Inc(I, 3);
   end;
   Result := True;
 end;
 
-function PricingErrorOutput(const Priced: TPricingResult): Integer;
+function PricingErrorOutput(const Priced: TPricingResult; const Prefix: string): Integer;
 begin
   case Priced.Error of
     peInvalidQuantity:
-      WriteUtf8(ErrorToJson('INVALID_QUANTITY', 'Line ' + IntToStr(Priced.ErrorLine) +
+      WriteUtf8(ErrorToJson('INVALID_QUANTITY', Prefix + ' ' + IntToStr(Priced.ErrorLine) +
         ': quantity must be a whole number from 1 to 9999, and lines for the same product ' +
         'must add up to 9999 or less.'));
     peUnknownProduct:
-      WriteUtf8(ErrorToJson('UNKNOWN_PRODUCT', 'Line ' + IntToStr(Priced.ErrorLine) +
+      WriteUtf8(ErrorToJson('UNKNOWN_PRODUCT', Prefix + ' ' + IntToStr(Priced.ErrorLine) +
         ': no product with that id.'));
   else
     WriteUtf8(ErrorToJson('INVALID_ORDER_TOTAL',
@@ -159,7 +177,7 @@ var
   Products: TArray<TProduct>;
   Customer: TCustomer;
   TotalCents: Int64;
-  Priced: TPricingResult;
+  Priced, OriginalPriced: TPricingResult;
 begin
   if not TryParseArguments(GetArguments, Req) then
   begin
@@ -183,7 +201,13 @@ begin
   begin
     Priced := PriceOrder(Products, Req.Lines);
     if Priced.Error <> peNone then
-      Exit(PricingErrorOutput(Priced));
+      Exit(PricingErrorOutput(Priced, 'Line'));
+    if Length(Req.OriginalLines) > 0 then
+    begin
+      OriginalPriced := PriceOrder(Products, Req.OriginalLines);
+      if OriginalPriced.Error <> peNone then
+        Exit(PricingErrorOutput(OriginalPriced, 'Original line'));
+    end;
   end
   else if not TryParseOrderTotal(Req.TotalText, TotalCents) then
   begin
@@ -210,7 +234,10 @@ begin
     Exit(3);
   end;
 
-  if Req.HasLines then
+  if Req.HasLines and (Length(Req.OriginalLines) > 0) then
+    WriteUtf8(ResultToJson(CheckAmendedOrder(Customer, Products, Priced, OriginalPriced, AsOf,
+      Req.AllowPartial)))
+  else if Req.HasLines then
     WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf, Req.AllowPartial)))
   else
     WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));

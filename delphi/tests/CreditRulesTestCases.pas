@@ -311,9 +311,48 @@ type
     [Test]
     procedure TypedTotalLeavesAmountsNull;
     [Test]
-    procedure JsonHasEighteenKeysInOrder;
+    procedure JsonHasTwentyKeysInOrder;
     [Test]
     procedure JsonAmountsNullWhenNotPartial;
+  end;
+
+  [TestFixture]
+  TAmendmentTests = class
+  private
+    function Check(const CustomerId, AsOfText, OriginalSpec, AmendedSpec: string;
+      AllowPartial: Boolean): TCreditCheckResult;
+  public
+    [Test]
+    [TestCase('row 1', 'C002|2026-12-01|P001,30|P001,20|off|31500|-10500|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $315.00 to $210.00.', '|')]
+    [TestCase('row 2', 'C002|2026-12-01|P001,20|P001,30|off|21000|10500|approve|WITHIN_AVAILABLE_CREDIT||0|Approved: order is within available credit of $3,000.00. The amendment adds $105.00.', '|')]
+    [TestCase('row 3', 'C002|2026-12-01|P001,55|P001,48|off|49500|900|approve|WITHIN_AVAILABLE_CREDIT||0|Approved: order is within available credit of $3,000.00. The amendment adds $9.00.', '|')]
+    [TestCase('row 4', 'C002|2026-12-01|P005,1,P002,26|P005,1,P002,24|off|552000|12800|hold|EXCEEDS_AVAILABLE_CREDIT|EXCEEDS_AVAILABLE_CREDIT|264800|Held: order exceeds available credit of $3,000.00 by $2,648.00. The amendment adds $128.00.', '|')]
+    [TestCase('row 5', 'C002|2026-12-01|P005,2|P005,1|off|1000000|-500000|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00.', '|')]
+    [TestCase('row 6', 'C006|2027-01-15|P001,30|P001,20|off|31500|-10500|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $315.00 to $210.00.', '|')]
+    [TestCase('row 7', 'C006|2027-01-15|P001,20|P001,30|off|21000|10500|hold|OVERDUE_INVOICE|OVERDUE_INVOICE,EXCEEDS_AVAILABLE_CREDIT|51500|' +
+      'Held: $1,200.00 overdue; oldest unpaid invoice INV-6001 is 64 days past due. ' +
+      'It also exceeds available credit of -$200.00 by $515.00. The amendment adds $105.00.', '|')]
+    [TestCase('row 8', 'C002|2026-12-01|P002,4|P003,3|off|11400|-5403|approve|WITHIN_AVAILABLE_CREDIT||0|Approved: order is within available credit of $3,000.00. The amendment takes off $54.03.', '|')]
+    [TestCase('row 9', 'C002|2026-12-01|P001,20|P001,20|off|21000|0|approve|WITHIN_AVAILABLE_CREDIT||0|Approved: order is within available credit of $3,000.00. The amendment leaves the total unchanged.', '|')]
+    [TestCase('row 10', 'C002|2026-12-01|P001,20,P003,5|P001,20|off|30995|-9995|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $309.95 to $210.00.', '|')]
+    [TestCase('row 11', 'C002|2026-12-01|P001,16,P001,14|P001,27|off|31500|-3150|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $315.00 to $283.50.', '|')]
+    [TestCase('row 12', 'C002|2026-12-01|P001,70|P001,61|on|63000|-8100|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $630.00 to $549.00. $9.00 on back order.', '|')]
+    [TestCase('row 13', 'C002|2026-12-01|P001,70|P001,61|off|63000|-8100|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $630.00 to $549.00.', '|')]
+    [TestCase('row 14', 'C002|2026-12-01|P001,30|P001,12,P001,8|off|31500|-10500|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $315.00 to $210.00.', '|')]
+    [TestCase('row 15', 'C001|2026-12-01|P005,1|P005,1,P003,5|off|500000|9995|hold|EXCEEDS_AVAILABLE_CREDIT|EXCEEDS_AVAILABLE_CREDIT|259995|Held: order exceeds available credit of $2,500.00 by $2,599.95. $700.00 in pending payments not yet counted. The amendment adds $99.95.', '|')]
+    [TestCase('row 16', 'C001|2026-12-01|P005,2|P005,1|off|1000000|-500000|approve|AMENDMENT_REDUCES_ORDER||0|Approved: the amendment only reduces the order, from $10,000.00 to $5,000.00.', '|')]
+    procedure AmendmentTable(const CustomerId, AsOfText, OriginalSpec, AmendedSpec, Partial,
+      OriginalCents, DeltaCents, Decision, Code, Reasons, Shortfall, Text: string);
+    [Test]
+    procedure ReducingKeepsTheOverdueFields;
+    [Test]
+    procedure PartialReductionKeepsShipAndBackOrder;
+    [Test]
+    procedure PartialOffReductionKeepsLinesAndNullAmounts;
+    [Test]
+    procedure JsonHasTwentyKeysInOrderForAnAmendment;
+    [Test]
+    procedure CheckCreditLeavesTheAmendmentNull;
   end;
 
   [TestFixture]
@@ -1216,15 +1255,17 @@ begin
   R := CheckCredit(MakeC001, 250000, D(2026, 12, 1));
   Assert.IsFalse(R.HasPartialTotals);
   Json := ResultToJson(R);
-  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null}', Json) > 0, Json);
+  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null,"originalTotalCents":null,' +
+    '"amendmentDeltaCents":null}', Json) > 0, Json);
 end;
 
-procedure TPartialTests.JsonHasEighteenKeysInOrder;
+procedure TPartialTests.JsonHasTwentyKeysInOrder;
 const
-  Keys: array[0..17] of string = ('customerId', 'customerName', 'creditLimitCents',
+  Keys: array[0..19] of string = ('customerId', 'customerName', 'creditLimitCents',
     'balanceOwedCents', 'pendingPaymentsCents', 'availableCreditCents', 'orderTotalCents',
     'decision', 'reasonCode', 'reasonText', 'shortfallCents', 'holdReasons', 'overdueCents',
-    'oldestOverdueInvoiceId', 'oldestOverdueDays', 'lines', 'shipTotalCents', 'backOrderTotalCents');
+    'oldestOverdueInvoiceId', 'oldestOverdueDays', 'lines', 'shipTotalCents', 'backOrderTotalCents', 'originalTotalCents',
+    'amendmentDeltaCents');
 var
   Json: string;
   Last, At, I: Integer;
@@ -1237,7 +1278,8 @@ begin
     Assert.IsTrue(At > Last, 'key out of order: ' + Keys[I] + ' in ' + Json);
     Last := At;
   end;
-  Assert.IsTrue(Pos('"shipTotalCents":54000,"backOrderTotalCents":900}', Json) > 0, Json);
+  Assert.IsTrue(Pos('"shipTotalCents":54000,"backOrderTotalCents":900,"originalTotalCents":null,' +
+    '"amendmentDeltaCents":null}', Json) > 0, Json);
 end;
 
 procedure TPartialTests.JsonAmountsNullWhenNotPartial;
@@ -1245,7 +1287,120 @@ var
   Json: string;
 begin
   Json := ResultToJson(Check('C002', '2026-12-01', 'P001,61', False));
-  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null}', Json) > 0, Json);
+  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null,"originalTotalCents":null,' +
+    '"amendmentDeltaCents":null}', Json) > 0, Json);
+end;
+
+{ TAmendmentTests }
+
+function TAmendmentTests.Check(const CustomerId, AsOfText, OriginalSpec, AmendedSpec: string;
+  AllowPartial: Boolean): TCreditCheckResult;
+var
+  Customer: TCustomer;
+  AsOf: TIsoDate;
+  Products: TArray<TProduct>;
+
+  function Priced(const Spec: string): TPricingResult;
+  var
+    Parts: TArray<string>;
+    Inputs: TArray<TOrderLineInput>;
+    I: Integer;
+  begin
+    Parts := Spec.Split([',']);
+    SetLength(Inputs, Length(Parts) div 2);
+    for I := 0 to High(Inputs) do
+      Inputs[I] := MakeInput(Parts[I * 2], Parts[I * 2 + 1]);
+    Result := PriceOrder(Products, Inputs);
+  end;
+
+begin
+  if CustomerId = 'C001' then
+    Customer := MakeC001
+  else if CustomerId = 'C006' then
+    Customer := MakeC006
+  else
+    Customer := MakeC002;
+  Assert.IsTrue(TryParseIsoDate(AsOfText, AsOf));
+  Products := MakeCatalogue;
+  Result := CheckAmendedOrder(Customer, Products, Priced(AmendedSpec), Priced(OriginalSpec),
+    AsOf, AllowPartial);
+end;
+
+procedure TAmendmentTests.AmendmentTable(const CustomerId, AsOfText, OriginalSpec, AmendedSpec,
+  Partial, OriginalCents, DeltaCents, Decision, Code, Reasons, Shortfall, Text: string);
+var
+  R: TCreditCheckResult;
+begin
+  R := Check(CustomerId, AsOfText, OriginalSpec, AmendedSpec, Partial = 'on');
+  Assert.IsTrue(R.HasAmendment);
+  Assert.AreEqual(StrToInt64(OriginalCents), R.OriginalTotalCents);
+  Assert.AreEqual(StrToInt64(DeltaCents), R.AmendmentDeltaCents);
+  Assert.AreEqual(Decision, DecisionToString(R.Decision));
+  Assert.AreEqual(Code, R.ReasonCode);
+  Assert.AreEqual(Reasons, Join(R.HoldReasons));
+  Assert.AreEqual(StrToInt64(Shortfall), R.ShortfallCents);
+  Assert.AreEqual(Text, R.ReasonText);
+end;
+
+procedure TAmendmentTests.ReducingKeepsTheOverdueFields;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C006', '2027-01-15', 'P001,30', 'P001,20', False);
+  Assert.AreEqual(Int64(120000), R.OverdueCents);
+  Assert.IsTrue(R.HasOldestOverdue);
+  Assert.AreEqual('INV-6001', R.OldestOverdueInvoiceId);
+  Assert.AreEqual(64, R.OldestOverdueDays);
+end;
+
+procedure TAmendmentTests.PartialReductionKeepsShipAndBackOrder;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C002', '2026-12-01', 'P001,70', 'P001,61', True);
+  Assert.IsTrue(R.HasPartialTotals);
+  Assert.AreEqual(Int64(54000), R.ShipTotalCents);
+  Assert.AreEqual(Int64(900), R.BackOrderTotalCents);
+end;
+
+procedure TAmendmentTests.PartialOffReductionKeepsLinesAndNullAmounts;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C002', '2026-12-01', 'P001,70', 'P001,61', False);
+  Assert.IsFalse(R.HasPartialTotals);
+  Assert.IsTrue(R.HasLines);
+  Assert.AreEqual(1, Length(R.Lines));
+  Assert.AreEqual(60, R.Lines[0].AllocatedQuantity);
+  Assert.AreEqual(1, R.Lines[0].ShortQuantity);
+end;
+
+procedure TAmendmentTests.JsonHasTwentyKeysInOrderForAnAmendment;
+const
+  Keys: array[0..19] of string = ('customerId', 'customerName', 'creditLimitCents',
+    'balanceOwedCents', 'pendingPaymentsCents', 'availableCreditCents', 'orderTotalCents',
+    'decision', 'reasonCode', 'reasonText', 'shortfallCents', 'holdReasons', 'overdueCents',
+    'oldestOverdueInvoiceId', 'oldestOverdueDays', 'lines', 'shipTotalCents',
+    'backOrderTotalCents', 'originalTotalCents', 'amendmentDeltaCents');
+var
+  Json: string;
+  Last, At, I: Integer;
+begin
+  Json := ResultToJson(Check('C002', '2026-12-01', 'P001,30', 'P001,20', False));
+  Last := 0;
+  for I := 0 to High(Keys) do
+  begin
+    At := Pos('"' + Keys[I] + '":', Json);
+    Assert.IsTrue(At > Last, 'key out of order: ' + Keys[I] + ' in ' + Json);
+    Last := At;
+  end;
+  Assert.IsTrue(Pos('"shipTotalCents":null,"backOrderTotalCents":null,"originalTotalCents":31500,' +
+    '"amendmentDeltaCents":-10500}', Json) > 0, Json);
+end;
+
+procedure TAmendmentTests.CheckCreditLeavesTheAmendmentNull;
+begin
+  Assert.IsFalse(CheckCredit(MakeC002, 100000, D(2026, 12, 1)).HasAmendment);
 end;
 
 function TLoaderTests.WriteTempFile(const Text: string): string;
@@ -1375,5 +1530,6 @@ initialization
   TDUnitX.RegisterTestFixture(TProductLoaderTests);
   TDUnitX.RegisterTestFixture(TStockTests);
   TDUnitX.RegisterTestFixture(TPartialTests);
+  TDUnitX.RegisterTestFixture(TAmendmentTests);
 
 end.
