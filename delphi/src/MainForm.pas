@@ -554,13 +554,16 @@ var
   OrderId: Int64;
   Stored: TStoredOrder;
   Found: Boolean;
-  CustIndex, ProdIndex, I, J: Integer;
+  CustIndex, I, J: Integer;
   Item: TListItem;
+  Parsed: Boolean;
+  ProdIndexes: TArray<Integer>;
 begin
   if FStore = nil then
     Exit;
   Found := False;
-  if TryParseOrderId(edOrderNumber.Text, OrderId) then
+  Parsed := TryParseOrderId(edOrderNumber.Text, OrderId);
+  if Parsed then
   try
     Found := FStore.TryLoadOrder(OrderId, Stored);
   except
@@ -574,17 +577,32 @@ begin
   if not Found then
   begin
     ClearResult;
-    lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
+    if Parsed then
+      lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.'
+    else
+      lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
     Exit;
   end;
+  { Refuse before touching the form when the order refers to a customer or product that
+    is no longer available. }
   CustIndex := -1;
   for I := 0 to High(FCustomers) do
     if FCustomers[I].Id = Stored.CustomerId then
       CustIndex := I;
+  SetLength(ProdIndexes, Length(Stored.Lines));
+  for I := 0 to High(Stored.Lines) do
+  begin
+    ProdIndexes[I] := -1;
+    for J := 0 to High(FProducts) do
+      if FProducts[J].Id = Stored.Lines[I].ProductId then
+        ProdIndexes[I] := J;
+    if ProdIndexes[I] < 0 then
+      CustIndex := -1;
+  end;
   if CustIndex < 0 then
   begin
-    ClearResult;
-    lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
+    lblSaved.Caption := 'Cannot load order ' + IntToStr(OrderId) +
+      ': it refers to data that is no longer available.';
     Exit;
   end;
   { Set the customer first: changing it through the combo box cancels an amendment. }
@@ -594,17 +612,9 @@ begin
   SetLength(FOriginalLines, Length(Stored.Lines));
   for I := 0 to High(Stored.Lines) do
   begin
-    ProdIndex := -1;
-    for J := 0 to High(FProducts) do
-      if FProducts[J].Id = Stored.Lines[I].ProductId then
-        ProdIndex := J;
     Item := lvLines.Items.Add;
-    Item.Caption := Stored.Lines[I].ProductId;
-    if ProdIndex >= 0 then
-    begin
-      Item.Caption := cbProduct.Items[ProdIndex];
-      Item.Data := Pointer(ProdIndex);
-    end;
+    Item.Caption := cbProduct.Items[ProdIndexes[I]];
+    Item.Data := Pointer(ProdIndexes[I]);
     Item.SubItems.Add(IntToStr(Stored.Lines[I].Quantity));
     for J := 1 to 6 do
       Item.SubItems.Add('');
