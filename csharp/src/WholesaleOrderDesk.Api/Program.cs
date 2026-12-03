@@ -2,7 +2,11 @@ using Microsoft.Extensions.FileProviders;
 using WholesaleOrderDesk.Api;
 using WholesaleOrderDesk.Core;
 
-// Options: --data <path>, --products <path>, --web <dir>, --urls <url> (command-line args feed the configuration).
+// Options: --data <path>, --products <path>, --db <path> (default orders-csharp.db beside the customers file),
+// --web <dir>, --urls <url> (command-line args feed the configuration), and the bare switch --allow-reset,
+// which enables POST /api/test/reset (the configuration value allow-reset=true does the same).
+var allowResetSwitch = args.Contains("--allow-reset");
+args = args.Where(a => a != "--allow-reset").ToArray();
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://localhost:5101");
@@ -41,6 +45,22 @@ catch (ProductDataException ex)
     return 1;
 }
 
+var dbPath = builder.Configuration["db"]
+    ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataPath))!, "orders-csharp.db");
+var allowReset = allowResetSwitch
+    || string.Equals(builder.Configuration["allow-reset"], "true", StringComparison.OrdinalIgnoreCase);
+
+var store = new OrderStore(dbPath);
+try
+{
+    store.EnsureCreated();
+}
+catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine($"Cannot open the order store at {dbPath}: {ex.Message}");
+    return 1;
+}
+
 var app = builder.Build();
 app.UseCors();
 
@@ -57,6 +77,7 @@ else
 }
 
 CreditCheckEndpoints.Map(app, customers, products);
+OrderEndpoints.Map(app, customers, products, store, allowReset);
 app.Run();
 return 0;
 

@@ -12,6 +12,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     public sealed class Factory : WebApplicationFactory<Program>
     {
         private readonly string? _products;
+        private readonly string _db = Path.Combine(Path.GetTempPath(), $"wod-apitests-{Guid.NewGuid():N}.db");
 
         public Factory() { }
 
@@ -22,7 +23,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
             var data = CustomerStore.FindDefaultDataPath(AppContext.BaseDirectory)
                 ?? throw new InvalidOperationException("data/customers.json not found");
             builder.UseSetting("data", data);
+            builder.UseSetting("db", _db);
             if (_products is not null) builder.UseSetting("products", _products);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (File.Exists(_db)) File.Delete(_db);
         }
     }
 
