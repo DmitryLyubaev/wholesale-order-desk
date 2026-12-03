@@ -303,6 +303,8 @@ type
     procedure PartialTable(const CustomerId, AsOfText, Spec, Ship, Back, Decision, Reasons,
       Shortfall, Text: string);
     [Test]
+    procedure OverdueHoldWhenTheShipmentFits;
+    [Test]
     procedure PartialOffKeepsReleaseFourText;
     [Test]
     procedure PartialOffHasNullAmounts;
@@ -1170,6 +1172,21 @@ begin
   Assert.AreEqual(Code, R.ReasonCode);
   Assert.AreEqual(StrToInt64(Shortfall), R.ShortfallCents);
   Assert.AreEqual(Text, R.ReasonText);
+end;
+
+procedure TPartialTests.OverdueHoldWhenTheShipmentFits;
+var
+  R: TCreditCheckResult;
+begin
+  R := Check('C001', '2026-12-21', 'P001,61', True);
+  Assert.AreEqual(Ord(dcHold), Ord(R.Decision));
+  Assert.AreEqual('OVERDUE_INVOICE', R.ReasonCode);
+  Assert.AreEqual('OVERDUE_INVOICE', Join(R.HoldReasons));
+  Assert.AreEqual(Int64(0), R.ShortfallCents);
+  Assert.AreEqual(Int64(54000), R.ShipTotalCents);
+  Assert.AreEqual(Int64(900), R.BackOrderTotalCents);
+  Assert.AreEqual('Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. ' +
+    '$9.00 on back order. $700.00 in pending payments not yet counted.', R.ReasonText);
 end;
 
 procedure TPartialTests.PartialOffKeepsReleaseFourText;

@@ -332,6 +332,19 @@ public class CreditRulesTests
     }
 
     [Fact]
+    public void PartialOverdueHoldWhenTheShipmentFits()
+    {
+        var r = Partial(C001(), new DateOnly(2026, 12, 21), true, ("P001", "61"));
+        Assert.Equal("hold", r.Decision);
+        Assert.Equal("OVERDUE_INVOICE", r.ReasonCode);
+        Assert.Equal(["OVERDUE_INVOICE"], r.HoldReasons);
+        Assert.Equal(0, r.ShortfallCents);
+        Assert.Equal(54000, r.ShipTotalCents);
+        Assert.Equal(900, r.BackOrderTotalCents);
+        Assert.Equal("Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. $9.00 on back order. $700.00 in pending payments not yet counted.", r.ReasonText);
+    }
+
+    [Fact]
     public void PartialOverdueThenShipmentCredit()
     {
         var r = Partial(C006(), new DateOnly(2027, 1, 15), true, ("P001", "61"));

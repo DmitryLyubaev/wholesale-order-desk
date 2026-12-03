@@ -1,6 +1,6 @@
 #requires -Version 7
 <#
-One-command local check: builds Delphi, runs the unit tests of all three stacks, starts the C# and
+One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
 the five failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
@@ -53,6 +53,13 @@ try {
     Assert-PortFree $Demo5Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
+    Invoke-Step 'Delphi CLI rejects --allow-partial with a typed total' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') --allow-partial C002 2500 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }

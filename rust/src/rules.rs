@@ -262,7 +262,8 @@ fn evaluate(
     }
 }
 
-/// Checks a priced order: the credit and overdue rules are `check_credit`'s, the lines ride along.
+/// Checks a priced order and carries the lines along. With `allow_partial` the credit rule is checked
+/// against the shipment (what is in stock), not the whole order; the overdue rule is unchanged.
 pub fn check_priced_order(
     c: &Customer,
     products: &[Product],
@@ -525,6 +526,24 @@ mod tests {
                 None => (None, None),
             }, "row {n}");
         }
+    }
+
+    #[test]
+    fn partial_overdue_hold_when_the_shipment_fits() {
+        let products = stock_catalogue();
+        let line = |p: &str, q: &str| OrderLineInput { product_id: p.into(), quantity: q.into() };
+        let priced = price_order(&products, &[line("P001", "61")]).unwrap();
+        let r = check_priced_order(&customer("C001"), &products, priced, &at("2026-12-21"), true);
+        assert_eq!(r.decision, "hold");
+        assert_eq!(r.reason_code, "OVERDUE_INVOICE");
+        assert_eq!(r.hold_reasons, vec!["OVERDUE_INVOICE"]);
+        assert_eq!(r.shortfall_cents, 0);
+        assert_eq!(r.ship_total_cents, Some(54000));
+        assert_eq!(r.back_order_total_cents, Some(900));
+        assert_eq!(
+            r.reason_text,
+            "Held: $2,500.00 overdue; oldest unpaid invoice INV-1001 is 31 days past due. $9.00 on back order. $700.00 in pending payments not yet counted."
+        );
     }
 
     #[test]

@@ -186,7 +186,7 @@ The browser page with the same order, on the C# backend:
 ![Browser page (C# backend) showing the same two lines allocated 40/0 and 20/1, held](docs/screenshots/web-stock.jpg)
 
 For release 5, the Delphi form with customer C002, a P006 line of 2 and a P001 line of 60 and
-"Ship what's in stock" ticked, case CC-79 as defined in the cases file. Nothing is available of
+"Ship what's in stock" ticked, the CC-79 order (C002, P006 × 2 and P001 × 60, ship what's in stock). Nothing is available of
 P006, so the 60 tomatoes ship ($540.00, within the $3,000.00 credit) and the ice machines are on
 back order ($3,600.00); the order is approved:
 
@@ -276,15 +276,15 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 5, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit 16aac53 (the
-branch head before this README commit; the script change that adds demo 5 was uncommitted at the
-time):
+host toolchain), 3 December 2026, one `check-all.ps1` run (exit code 0) on commit a472cc5 (the
+branch head before this README commit; the final-review fixes were uncommitted at the time):
 
 - the checker's self-test passed
+- the Delphi CLI step (`--allow-partial` with a typed total) passed, which asserts exit code 1
 - delphi: 87/87 passed
 - csharp: 87/87 passed
 - rust: 87/87 passed
-- unit tests: DUnitX 155 passed, xUnit 239 passed, cargo 61 + 29 passed (two test targets)
+- unit tests: DUnitX 156 passed, xUnit 240 passed, cargo 62 + 29 passed (two test targets)
 - `demo-pending-bug.ps1` printed `csharp: 74/87 passed` and
   `Demo passed: exactly the expected 13 cases failed`.
 - `demo-newest-first-bug.ps1` printed `rust: 82/87 passed` and
@@ -389,9 +389,12 @@ Rust). The browser page was checked by hand on both backends for CC-69 and CC-67
 width, and the Delphi form was driven for the CC-69 order (30 November 2026); the other cases reach
 the screens only through the API checks.
 
-Not proven for release 5: Delphi and demos 3, 4 and 5 were run on this machine only (CI runs C#
+Not proven for release 5: Delphi and all five demos were run on this machine only (CI runs C#
 and Rust). The two screens were checked by hand only for the CC-79 order captured in the release 5
 screenshots (the browser page on the C# backend); the other partial cases reach the screens only through the API checks.
+On the Delphi form, removing the last line unticking and disabling the checkbox is code-reviewed, not driven, and is left for a hand check.
+The Delphi CLI's exit 1 for `--allow-partial` with a typed total is asserted by check-all. The browser page was checked by hand
+against both backends: CC-79 ticked, untick, CC-80, removing the last line, and 375px width.
 
 ## Later releases
 
