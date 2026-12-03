@@ -288,6 +288,59 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
             doc.RootElement.GetProperty("lines")[1].GetRawText());
     }
 
+    private const string Cc79Lines =
+        "\"lines\":[{\"productId\":\"P006\",\"quantity\":\"2\"},{\"productId\":\"P001\",\"quantity\":\"60\"}]";
+
+    private const string InvalidRequestMessage =
+        "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, and an optional boolean allowPartial (with lines only).";
+
+    [Fact]
+    public async Task AllowPartialTrueShipsWhatIsInStock()
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":true,\"asOfDate\":\"2026-12-01\"}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.EndsWith("\"shipTotalCents\":54000,\"backOrderTotalCents\":360000}", text);
+        Assert.Contains("Approved: ships $540.00 now, within available credit of $3,000.00. $3,600.00 on back order.", text);
+    }
+
+    [Fact]
+    public async Task AllowPartialFalseGivesNullsAndTheWholeOrderText()
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + ",\"allowPartial\":false,\"asOfDate\":\"2026-12-01\"}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.EndsWith("\"shipTotalCents\":null,\"backOrderTotalCents\":null}", text);
+        Assert.Contains("Held: order exceeds available credit of $3,000.00 by $1,140.00. There is also not enough stock of P006 (2 ordered, 0 available).", text);
+    }
+
+    [Theory]
+    [InlineData("\"allowPartial\":\"true\"")]
+    [InlineData("\"allowPartial\":1")]
+    [InlineData("\"allowPartial\":null")]
+    public async Task AllowPartialThatIsNotABooleanIsInvalidRequest(string field)
+    {
+        var resp = await Post("{\"customerId\":\"C002\"," + Cc79Lines + "," + field + "}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
+        Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task AllowPartialWithOrderTotalIsInvalidRequest(string value)
+    {
+        var resp = await Post("{\"customerId\":\"C002\",\"orderTotal\":\"10.00\",\"allowPartial\":" + value + "}");
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var error = doc.RootElement.GetProperty("error");
+        Assert.Equal("INVALID_REQUEST", error.GetProperty("code").GetString());
+        Assert.Equal(InvalidRequestMessage, error.GetProperty("message").GetString());
+    }
+
     public static TheoryData<string> BadLineShapes() => new()
     {
         """{"customerId":"C002","orderTotal":"10.00","lines":[{"productId":"P001","quantity":"1"}]}""",
