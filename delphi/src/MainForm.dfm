@@ -2,7 +2,7 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'Credit check'
-  ClientHeight = 570
+  ClientHeight = 590
   ClientWidth = 640
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -92,9 +92,21 @@ object frmMain: TfrmMain
     Width = 3
     Height = 15
   end
+  object lblAmendment: TLabel
+    Left = 16
+    Top = 440
+    Width = 3
+    Height = 15
+  end
+  object lblAmending: TLabel
+    Left = 260
+    Top = 297
+    Width = 3
+    Height = 15
+  end
   object lblDecision: TLabel
     Left = 16
-    Top = 445
+    Top = 465
     Width = 4
     Height = 32
     Font.Charset = DEFAULT_CHARSET
@@ -106,7 +118,7 @@ object frmMain: TfrmMain
   end
   object lblReason: TLabel
     Left = 16
-    Top = 485
+    Top = 505
     Width = 608
     Height = 70
     AutoSize = False
@@ -241,5 +253,15 @@ object frmMain: TfrmMain
     Enabled = False
     TabOrder = 8
     OnClick = chkShipPartialClick
+  end
+  object btnAmend: TButton
+    Left = 124
+    Top = 292
+    Width = 120
+    Height = 25
+    Caption = 'Start amendment'
+    Enabled = False
+    TabOrder = 10
+    OnClick = btnAmendClick
   end
 end
