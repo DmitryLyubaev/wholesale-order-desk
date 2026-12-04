@@ -210,6 +210,9 @@ begin
     ((FLoadedOrderId > 0) or not FAmending);
   btnLoadOrder.Enabled := FStore <> nil;
   btnCancelOrder.Enabled := FLoadedOrderId > 0;
+  { Save amendment is the check for a loaded order: a plain check would count the order
+    itself as open. }
+  btnCheck.Enabled := FLoadedOrderId = 0;
 end;
 
 procedure TfrmMain.CancelAmendment;
@@ -478,6 +481,8 @@ var
   Customer: TCustomer;
   Open: TOpenOrders;
 begin
+  if FLoadedOrderId > 0 then
+    Exit;
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
     Exit;
