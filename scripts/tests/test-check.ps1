@@ -86,25 +86,34 @@ try {
     }
     Assert-True ($guarded -eq 67) "type guard should cover 67 success bodies, covered $guarded"
 
-    # 0b. Scenario type guard: save/amend bodies are exactly orderId, saved, result (20 fields); read bodies hold their 4 fields.
+    # 0b. Scenario type guard: save/amend bodies are exactly orderId, saved, result (20 fields); read and cancel bodies
+    #     hold their 5 fields; check bodies hold the cases' 20 fields; a cancel step expects 200, 404 or 409.
+    $checkFields = (@(@($guardCases | Where-Object { $_.expect.status -eq 200 })[0].expect.body.PSObject.Properties.Name)) -join ','
     $guardScenarios = (Get-Content -LiteralPath $scenariosFile -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios
-    Assert-True ($guardScenarios.Count -eq 12) "scenarios file should hold 12 scenarios, found $($guardScenarios.Count)"
+    Assert-True ($guardScenarios.Count -eq 22) "scenarios file should hold 22 scenarios, found $($guardScenarios.Count)"
     foreach ($s in $guardScenarios) {
         $stepNo = 0
         foreach ($st in $s.steps) {
             $stepNo++
             $w = "$($s.id).$stepNo"
+            Assert-True (@('save', 'amend', 'read', 'check', 'cancel') -ccontains $st.action) "$w action must be save, amend, read, check or cancel"
+            if ($st.action -ceq 'cancel') {
+                Assert-True (@(200, 404, 409) -contains $st.expect.status) "$w cancel must expect 200, 404 or 409"
+            }
             if ($null -eq $st.expect.body) { continue }
             $b = $st.expect.body
             $names = @($b.PSObject.Properties.Name)
-            if ($st.action -ceq 'read') {
-                Assert-True (($names -join ',') -ceq 'orderId,customerId,orderTotalCents,lines') "$w read body must hold exactly orderId, customerId, orderTotalCents, lines"
+            if ($st.action -ceq 'read' -or $st.action -ceq 'cancel') {
+                Assert-True (($names -join ',') -ceq 'orderId,customerId,orderTotalCents,cancelled,lines') "$w read and cancel bodies must hold exactly orderId, customerId, orderTotalCents, cancelled, lines"
                 Assert-True (Test-IsInteger $b.orderId) "$w orderId must be an integer"
                 Assert-True (Test-IsInteger $b.orderTotalCents) "$w orderTotalCents must be an integer"
+                Assert-True ($b.cancelled -is [bool]) "$w cancelled must be a boolean"
                 foreach ($l in $b.lines) {
                     Assert-True ((@($l.PSObject.Properties.Name) -join ',') -ceq 'productId,quantity') "$w read lines must hold exactly productId, quantity"
                     Assert-True (Test-IsInteger $l.quantity) "$w read line quantity must be a JSON integer"
                 }
+            } elseif ($st.action -ceq 'check') {
+                Assert-True (($names -join ',') -ceq $checkFields) "$w check body must hold the 20 fields of a case body, in order"
             } else {
                 Assert-True (($names -join ',') -ceq 'orderId,saved,result') "$w body must hold exactly orderId, saved, result in that order"
                 Assert-True (($null -eq $b.orderId) -or (Test-IsInteger $b.orderId)) "$w orderId must be an integer or null"
@@ -122,7 +131,7 @@ try {
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 102/102 cases, 12/12 scenarios')) "clean run should report 'delphi: 102/102 cases, 12/12 scenarios'`n$out"
+    Assert-True ($out.Contains('delphi: 102/102 cases, 22/22 scenarios')) "clean run should report 'delphi: 102/102 cases, 22/22 scenarios'`n$out"
 
     # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
     $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')
@@ -256,6 +265,17 @@ try {
     Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'OS-01.2' -and $failures[0].field -eq 'status') "first FAKE_STEP_ERROR failure should be OS-01.2 status"
     Assert-True ($failures[1].target -eq 'delphi' -and $failures[1].case -eq 'OS-01.2' -and $failures[1].field -eq 'body') "second FAKE_STEP_ERROR failure should be OS-01.2 body"
     Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_STEP_ERROR should report 0/1 scenarios`n$($r.Out)"
+    $env:FAKE_STEP_ERROR = $null
+
+    # An error expected but a different one answered (cancelling a cancelled order): the status and the code fail.
+    $env:FAKE_STEP_ERROR = 'OS-20.3'
+    $r = Invoke-ScenarioSubset 'OS-20' @('-ResultJson', $resultFile)
+    Assert-True ($r.Code -eq 1) "FAKE_STEP_ERROR on OS-20.3 should exit 1, got $($r.Code)`n$($r.Out)"
+    $failures = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures)
+    Assert-True ($failures.Count -eq 2) "FAKE_STEP_ERROR on OS-20.3 should record exactly 2 failures, got $($failures.Count)`n$($r.Out)"
+    Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'OS-20.3' -and $failures[0].field -eq 'status') "first OS-20.3 failure should be status"
+    Assert-True ($failures[1].target -eq 'delphi' -and $failures[1].case -eq 'OS-20.3' -and $failures[1].field -eq 'error.code') "second OS-20.3 failure should be error.code"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_STEP_ERROR on OS-20.3 should report 0/1 scenarios`n$($r.Out)"
     $env:FAKE_STEP_ERROR = $null
 
     # A read-back line quantity is reported by its path.
