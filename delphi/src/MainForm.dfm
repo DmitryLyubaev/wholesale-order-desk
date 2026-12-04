@@ -2,7 +2,7 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'Credit check'
-  ClientHeight = 590
+  ClientHeight = 624
   ClientWidth = 640
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -13,6 +13,7 @@ object frmMain: TfrmMain
   OldCreateOrder = False
   Position = poScreenCenter
   OnCreate = FormCreate
+  OnDestroy = FormDestroy
   PixelsPerInch = 96
   TextHeight = 15
   object lblCustomer: TLabel
@@ -70,7 +71,7 @@ object frmMain: TfrmMain
   end
   object lblInputError: TLabel
     Left = 100
-    Top = 360
+    Top = 394
     Width = 3
     Height = 15
     Font.Charset = DEFAULT_CHARSET
@@ -82,19 +83,19 @@ object frmMain: TfrmMain
   end
   object lblAvailable: TLabel
     Left = 16
-    Top = 400
+    Top = 434
     Width = 3
     Height = 15
   end
   object lblShipment: TLabel
     Left = 16
-    Top = 420
+    Top = 454
     Width = 3
     Height = 15
   end
   object lblAmendment: TLabel
     Left = 16
-    Top = 440
+    Top = 474
     Width = 3
     Height = 15
   end
@@ -106,7 +107,7 @@ object frmMain: TfrmMain
   end
   object lblDecision: TLabel
     Left = 16
-    Top = 465
+    Top = 499
     Width = 4
     Height = 32
     Font.Charset = DEFAULT_CHARSET
@@ -118,7 +119,7 @@ object frmMain: TfrmMain
   end
   object lblReason: TLabel
     Left = 16
-    Top = 505
+    Top = 539
     Width = 608
     Height = 70
     AutoSize = False
@@ -263,5 +264,45 @@ object frmMain: TfrmMain
     Enabled = False
     TabOrder = 6
     OnClick = btnAmendClick
+  end
+
+  object lblOrderNumber: TLabel
+    Left = 16
+    Top = 366
+    Width = 71
+    Height = 15
+    Caption = 'Order number'
+  end
+  object lblSaved: TLabel
+    Left = 290
+    Top = 366
+    Width = 3
+    Height = 15
+  end
+  object edOrderNumber: TEdit
+    Left = 100
+    Top = 363
+    Width = 80
+    Height = 23
+    TabOrder = 12
+  end
+  object btnLoadOrder: TButton
+    Left = 188
+    Top = 362
+    Width = 90
+    Height = 25
+    Caption = 'Load order'
+    TabOrder = 13
+    OnClick = btnLoadOrderClick
+  end
+  object btnSave: TButton
+    Left = 504
+    Top = 362
+    Width = 120
+    Height = 25
+    Caption = 'Save order'
+    Enabled = False
+    TabOrder = 11
+    OnClick = btnSaveClick
   end
 end

@@ -8,3 +8,4 @@ rust/target/
 *.user
 .vs/
 .env
+data/*.db

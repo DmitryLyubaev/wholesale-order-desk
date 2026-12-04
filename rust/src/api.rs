@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -12,11 +13,12 @@ use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
-use crate::date::{parse_iso_date, today_utc};
+use crate::date::{IsoDate, parse_iso_date, today_utc};
 use crate::money::parse_order_total;
-use crate::pricing::{OrderLineInput, PricingError, Product, price_order};
+use crate::orders::{OrderStore, StoredLine, parse_order_id};
+use crate::pricing::{OrderLineInput, PricedOrder, PricingError, Product, price_order};
 use crate::rules::{
-    Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
+    CreditCheckResult, Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
     pending_payments_cents,
 };
 
@@ -26,6 +28,8 @@ const MAX_LINES: usize = 100;
 struct AppState {
     customers: Arc<Vec<Customer>>,
     products: Arc<Vec<Product>>,
+    store: Arc<OrderStore>,
+    allow_reset: bool,
 }
 
 #[derive(Serialize)]
@@ -65,16 +69,89 @@ async fn list_customers(State(state): State<AppState>) -> Response {
     axum::Json(items).into_response()
 }
 
-/// Takes raw bytes and parses them here, so no extractor rejection can bypass `INVALID_REQUEST`.
-async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Response {
-    let invalid = || {
+const INVALID_CREDIT_CHECK: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
+const INVALID_SAVE: &str = "Body must be a JSON object with a string customerId, a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+const INVALID_AMEND: &str = "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+
+fn invalid_request(message: &str) -> Response {
+    error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", message)
+}
+
+fn order_not_found() -> Response {
+    error(StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", "No saved order with that number.")
+}
+
+/// An order number that is not valid UTF-8 after percent-decoding is rejected by axum before the
+/// handler runs; it is simply not a number, like `abc`.
+fn order_number(param: Result<Path<String>, PathRejection>) -> Option<i64> {
+    param.ok().and_then(|Path(text)| parse_order_id(&text))
+}
+
+fn storage_error() -> Response {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "STORAGE_ERROR",
+        "The order store could not be read or written.",
+    )
+}
+
+/// Parses raw bytes (here, so no extractor rejection can bypass `INVALID_REQUEST`) into a JSON object.
+fn read_object(body: &Bytes) -> Option<serde_json::Map<String, Value>> {
+    match serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(body)) {
+        Ok(Value::Object(fields)) => Some(fields),
+        _ => None,
+    }
+}
+
+/// Reads `asOfDate` (a string if present) and `allowPartial` (a boolean if present, only when
+/// `partial_allowed`). Returns the partial flag, or `None` when either has the wrong type.
+fn read_options(fields: &serde_json::Map<String, Value>, partial_allowed: bool) -> Option<bool> {
+    if fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
+        return None;
+    }
+    match fields.get("allowPartial") {
+        None => Some(false),
+        Some(Value::Bool(flag)) if partial_allowed => Some(*flag),
+        Some(_) => None,
+    }
+}
+
+/// Prices request lines; `which` is "line" or "original line" for the error message.
+fn price_lines(
+    products: &[Product],
+    inputs: &[OrderLineInput],
+    which: &str,
+) -> Result<PricedOrder, Response> {
+    price_order(products, inputs).map_err(|e| line_error(e, which))
+}
+
+/// The as-of date of the request (today when absent), or the `INVALID_AS_OF_DATE` response.
+fn resolve_as_of(fields: &serde_json::Map<String, Value>) -> Result<IsoDate, Response> {
+    match fields.get("asOfDate").and_then(Value::as_str) {
+        None => Ok(today_utc()),
+        Some(text) => parse_iso_date(text).ok_or_else(|| {
+            error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_AS_OF_DATE",
+                "As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.",
+            )
+        }),
+    }
+}
+
+fn find_customer<'a>(customers: &'a [Customer], id: &str) -> Result<&'a Customer, Response> {
+    customers.iter().find(|c| c.id == id).ok_or_else(|| {
         error(
-            StatusCode::BAD_REQUEST,
-            "INVALID_REQUEST",
-            "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).",
+            StatusCode::NOT_FOUND,
+            "CUSTOMER_NOT_FOUND",
+            &format!("No customer with id {id}."),
         )
-    };
-    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&body)) else {
+    })
+}
+
+async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Response {
+    let invalid = || invalid_request(INVALID_CREDIT_CHECK);
+    let Some(fields) = read_object(&body) else {
         return invalid();
     };
     let Some(Value::String(customer_id)) = fields.get("customerId") else {
@@ -107,18 +184,13 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         };
         original_inputs = Some(inputs);
     }
-    if fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
+    let Some(allow_partial) = read_options(&fields, total_field.is_none()) else {
         return invalid();
-    }
-    let allow_partial = match fields.get("allowPartial") {
-        None => false,
-        Some(Value::Bool(flag)) if total_field.is_none() => *flag,
-        Some(_) => return invalid(),
     };
     let (cents, priced) = if let Some(inputs) = &line_inputs {
-        match price_order(&state.products, inputs) {
+        match price_lines(&state.products, inputs, "line") {
             Ok(order) => (order.order_total_cents, Some(order)),
-            Err(e) => return line_error(e, "line"),
+            Err(response) => return response,
         }
     } else {
         match typed_total.and_then(parse_order_total) {
@@ -133,31 +205,19 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         }
     };
     let original = match &original_inputs {
-        Some(inputs) => match price_order(&state.products, inputs) {
+        Some(inputs) => match price_lines(&state.products, inputs, "original line") {
             Ok(order) => Some(order),
-            Err(e) => return line_error(e, "original line"),
+            Err(response) => return response,
         },
         None => None,
     };
-    let as_of = match fields.get("asOfDate").and_then(Value::as_str) {
-        None => today_utc(),
-        Some(text) => match parse_iso_date(text) {
-            Some(date) => date,
-            None => {
-                return error(
-                    StatusCode::BAD_REQUEST,
-                    "INVALID_AS_OF_DATE",
-                    "As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.",
-                );
-            }
-        },
+    let as_of = match resolve_as_of(&fields) {
+        Ok(date) => date,
+        Err(response) => return response,
     };
-    let Some(customer) = state.customers.iter().find(|c| &c.id == customer_id) else {
-        return error(
-            StatusCode::NOT_FOUND,
-            "CUSTOMER_NOT_FOUND",
-            &format!("No customer with id {customer_id}."),
-        );
+    let customer = match find_customer(&state.customers, customer_id) {
+        Ok(c) => c,
+        Err(response) => return response,
     };
     let result = match (priced, original) {
         (Some(order), Some(original)) => check_amended_order(
@@ -174,6 +234,169 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         (None, _) => check_credit(customer, cents, &as_of),
     };
     axum::Json(result).into_response()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OrderOutcome {
+    order_id: Option<i64>,
+    saved: bool,
+    result: CreditCheckResult,
+}
+
+/// What is stored for a checked order: one row per request line, in order.
+fn stored_lines(result: &CreditCheckResult) -> Vec<StoredLine> {
+    result
+        .lines
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|l| StoredLine {
+            product_id: l.product_id.clone(),
+            quantity: i64::from(l.quantity),
+        })
+        .collect()
+}
+
+/// Saves an order: the credit check's own validation with the lines form required. Only an
+/// approved check is stored.
+async fn create_order(State(state): State<AppState>, body: Bytes) -> Response {
+    let invalid = || invalid_request(INVALID_SAVE);
+    let Some(fields) = read_object(&body) else {
+        return invalid();
+    };
+    let Some(Value::String(customer_id)) = fields.get("customerId") else {
+        return invalid();
+    };
+    if fields.contains_key("orderTotal") || fields.contains_key("originalLines") {
+        return invalid();
+    }
+    let Some(inputs) = fields.get("lines").and_then(read_lines) else {
+        return invalid();
+    };
+    let Some(allow_partial) = read_options(&fields, true) else {
+        return invalid();
+    };
+    let order = match price_lines(&state.products, &inputs, "line") {
+        Ok(order) => order,
+        Err(response) => return response,
+    };
+    let as_of = match resolve_as_of(&fields) {
+        Ok(date) => date,
+        Err(response) => return response,
+    };
+    let customer = match find_customer(&state.customers, customer_id) {
+        Ok(c) => c,
+        Err(response) => return response,
+    };
+    let result = check_priced_order(customer, &state.products, order, &as_of, allow_partial);
+    let saved = result.decision == "approve";
+    if !saved {
+        return axum::Json(OrderOutcome { order_id: None, saved, result }).into_response();
+    }
+    match state
+        .store
+        .save(&customer.id, result.order_total_cents, &stored_lines(&result))
+    {
+        Ok(order_id) => (
+            StatusCode::CREATED,
+            axum::Json(OrderOutcome { order_id: Some(order_id), saved, result }),
+        )
+            .into_response(),
+        Err(_) => storage_error(),
+    }
+}
+
+/// Amends a saved order: shape, lines priced, date, then the order. The stored customer is used and
+/// the stored lines, priced, are the original of the amended check.
+async fn amend_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    body: Bytes,
+) -> Response {
+    let invalid = || invalid_request(INVALID_AMEND);
+    let Some(fields) = read_object(&body) else {
+        return invalid();
+    };
+    if ["customerId", "orderTotal", "originalLines"]
+        .iter()
+        .any(|key| fields.contains_key(*key))
+    {
+        return invalid();
+    }
+    let Some(inputs) = fields.get("lines").and_then(read_lines) else {
+        return invalid();
+    };
+    let Some(allow_partial) = read_options(&fields, true) else {
+        return invalid();
+    };
+    let order = match price_lines(&state.products, &inputs, "line") {
+        Ok(order) => order,
+        Err(response) => return response,
+    };
+    let as_of = match resolve_as_of(&fields) {
+        Ok(date) => date,
+        Err(response) => return response,
+    };
+    let Some(id) = order_number(order_id) else {
+        return order_not_found();
+    };
+    let stored = match state.store.load(id) {
+        Ok(Some(stored)) => stored,
+        Ok(None) => return order_not_found(),
+        Err(_) => return storage_error(),
+    };
+    let customer = match find_customer(&state.customers, &stored.customer_id) {
+        Ok(c) => c,
+        Err(response) => return response,
+    };
+    let original_inputs: Vec<OrderLineInput> = stored
+        .lines
+        .iter()
+        .map(|l| OrderLineInput {
+            product_id: l.product_id.clone(),
+            quantity: l.quantity.to_string(),
+        })
+        .collect();
+    let Ok(original) = price_order(&state.products, &original_inputs) else {
+        return storage_error();
+    };
+    let result = check_amended_order(customer, &state.products, order, original, &as_of, allow_partial);
+    let saved = result.decision == "approve";
+    if saved
+        && state
+            .store
+            .replace(stored.order_id, result.order_total_cents, &stored_lines(&result))
+            .is_err()
+    {
+        return storage_error();
+    }
+    axum::Json(OrderOutcome { order_id: Some(stored.order_id), saved, result }).into_response()
+}
+
+async fn read_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Some(id) = order_number(order_id) else {
+        return order_not_found();
+    };
+    match state.store.load(id) {
+        Ok(Some(order)) => axum::Json(order).into_response(),
+        Ok(None) => order_not_found(),
+        Err(_) => storage_error(),
+    }
+}
+
+/// Always routed, so the static-file fallback never answers it; only acts with `--allow-reset`.
+async fn reset_orders(State(state): State<AppState>) -> Response {
+    if !state.allow_reset {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match state.store.reset() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => storage_error(),
+    }
 }
 
 /// Reads a `lines`-shaped array: 1 to 100 objects with string `productId` and `quantity`.
@@ -227,6 +450,8 @@ fn line_error(e: PricingError, which: &str) -> Response {
 pub fn router(
     customers: Arc<Vec<Customer>>,
     products: Arc<Vec<Product>>,
+    store: Arc<OrderStore>,
+    allow_reset: bool,
     web_dir: PathBuf,
 ) -> Router {
     let cors = CorsLayer::new()
@@ -243,9 +468,18 @@ pub fn router(
             "/api/credit-checks",
             axum::routing::post(create_credit_check),
         )
+        .route("/api/orders", axum::routing::post(create_order))
+        .route("/api/orders/{order_id}", get(read_order))
+        .route(
+            "/api/orders/{order_id}/amendments",
+            axum::routing::post(amend_order),
+        )
+        .route("/api/test/reset", axum::routing::post(reset_orders))
         .with_state(AppState {
             customers,
             products,
+            store,
+            allow_reset,
         });
     let app = if web_dir.is_dir() {
         app.fallback_service(ServeDir::new(web_dir))

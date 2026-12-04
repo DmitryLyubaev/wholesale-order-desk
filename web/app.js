@@ -66,6 +66,22 @@
     return "Original " + formatMoney(d.originalTotalCents) + " · Change " + change;
   }
 
+  // Message line after a save or an amendment; outcome is the parsed response.
+  function savedMessage(outcome, isAmendment) {
+    if (isAmendment) {
+      return outcome.saved ? "Order " + outcome.orderId + " amended." : "Not saved: the amendment is held.";
+    }
+    return outcome.saved ? "Saved as order " + outcome.orderId + "." : "Not saved: the order is held.";
+  }
+
+  // Message line for an order number that is not stored, as the Delphi form shows it: a valid
+  // number (1 to 9 ASCII digits, above 0) by its value ("001" -> "No order 1."), anything
+  // else as typed.
+  function notFoundMessage(text) {
+    var valid = /^[0-9]{1,9}$/.test(text) && Number(text) > 0;
+    return "No order " + (valid ? String(Number(text)) : text) + ".";
+  }
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -86,7 +102,8 @@
     // Loaded by Node for an ad hoc check of the pure functions.
     module.exports = {
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
-      formatShipment: formatShipment, formatAmendment: formatAmendment, localDateString: localDateString, errorText: errorText
+      formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
+      notFoundMessage: notFoundMessage, localDateString: localDateString, errorText: errorText
     };
     return;
   }
@@ -110,6 +127,7 @@
   var priced = null;   // response lines from the last Check, or null
   var computedTotal = "";
   var originalLines = null; // [{ productId, quantity }] while amending, else null
+  var loadedOrderId = 0; // saved order being amended, else 0
   var changeToken = 0; // bumped whenever the result is cleared
   var loadToken = 0;
 
@@ -128,6 +146,10 @@
     amendment: document.getElementById("amendment"),
     amend: document.getElementById("amend"),
     amending: document.getElementById("amending"),
+    save: document.getElementById("save"),
+    orderNumber: document.getElementById("order-number"),
+    loadOrder: document.getElementById("load-order"),
+    saved: document.getElementById("saved"),
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
     form: document.getElementById("form"),
@@ -151,6 +173,7 @@
   }
 
   var productsError = "";  // product-list load failure; stays visible until products load
+  var customersError = ""; // customer-list load failure, for Load order's refusal
 
   function clearResult() {
     changeToken++;
@@ -159,6 +182,8 @@
     els.shipment.textContent = "";
     els.amendment.hidden = true;
     els.amendment.textContent = "";
+    els.saved.textContent = "";
+    els.saved.hidden = true;
     showError(productsError);
     if (priced || computedTotal) {
       priced = null;
@@ -167,12 +192,26 @@
     }
   }
 
+  function showSaved(text) {
+    els.saved.textContent = text;
+    els.saved.hidden = !text;
+  }
+
+  // Save needs lines, and either a loaded order or no amendment at all
+  // (a manual amendment from the Amend button cannot be saved).
+  function updateSaveButton() {
+    els.save.textContent = loadedOrderId > 0 ? "Save amendment" : "Save order";
+    els.save.disabled = busy || lines.length === 0 || (!!originalLines && loadedOrderId === 0);
+  }
+
   function updateAmendButton() {
     els.amend.disabled = !originalLines && lines.length === 0;
+    updateSaveButton();
   }
 
   function cancelAmendment() {
     originalLines = null;
+    loadedOrderId = 0;
     els.amending.textContent = "";
     els.amend.textContent = "Start amendment";
     updateAmendButton();
@@ -315,6 +354,7 @@
 
   function updateCheck() {
     els.check.disabled = busy || customers.length === 0;
+    updateSaveButton();
   }
 
   function loadCustomers() {
@@ -323,6 +363,7 @@
     var previous = els.customer.value;
     clearResult();
     customers = [];
+    customersError = "";
     els.customer.textContent = "";
     els.summary.textContent = "";
     updateCheck();
@@ -331,9 +372,9 @@
     fetch(BACKENDS[used].base + "/api/customers")
       .then(function (r) {
         if (token !== loadToken) return null;
-        if (!r.ok) { showError("Request failed (HTTP " + r.status + ")"); return null; }
+        if (!r.ok) { customersFailed("Request failed (HTTP " + r.status + ")"); return null; }
         return r.json().catch(function () {
-          showError("Request failed (HTTP " + r.status + ")");
+          customersFailed("Request failed (HTTP " + r.status + ")");
           return null;
         });
       })
@@ -352,6 +393,150 @@
         updateCheck();
       }, function () {
         if (token !== loadToken) return;
+        customersFailed(notReachable(used));
+      });
+  }
+
+  function customersFailed(text) {
+    customersError = text;
+    showError(text);
+  }
+
+  function showResult(d, used) {
+    els.available.textContent = formatMoney(d.availableCreditCents);
+    els.decision.textContent = d.decision.toUpperCase();
+    els.decision.className = "decision " + (d.decision === "approve" ? "approve" : "hold");
+    els.reason.textContent = d.reasonText;
+    var shipment = formatShipment(d);
+    els.shipment.textContent = shipment || "";
+    els.shipment.hidden = !shipment;
+    var amendment = formatAmendment(d);
+    els.amendment.textContent = amendment || "";
+    els.amendment.hidden = !amendment;
+    if (Array.isArray(d.lines) && d.lines.length === lines.length) {
+      priced = d.lines;
+      computedTotal = plainMoney(d.orderTotalCents);
+      renderLines();
+    }
+    els.answered.textContent =
+      "Answered by " + BACKENDS[used].label + " (" + BACKENDS[used].host + ")";
+    els.result.hidden = false;
+  }
+
+  function runSave() {
+    var token = loadToken;
+    var used = backend;
+    var customerId = els.customer.value;
+    var orderId = loadedOrderId;
+    var isAmendment = orderId > 0;
+    var sentChange;
+    if (busy || els.save.disabled || (!isAmendment && !customerId)) return;
+    clearResult();
+    sentChange = changeToken;
+    busy = true;
+    updateCheck();
+
+    var payload = {};
+    if (!isAmendment) payload.customerId = customerId;
+    payload.lines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
+    if (els.partial.checked) payload.allowPartial = true;
+    payload.asOfDate = els.asOf.value;
+
+    var url = BACKENDS[used].base + "/api/orders" + (isAmendment ? "/" + orderId + "/amendments" : "");
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        busy = false;
+        updateCheck();
+        if (token !== loadToken || sentChange !== changeToken) return;
+        var b = res.body;
+        if ((res.status === 200 || res.status === 201) && b && typeof b.saved === "boolean" && b.result) {
+          showResult(b.result, used);
+          if (isAmendment) b.orderId = orderId;
+          if (isAmendment && b.saved) cancelAmendment();
+          showSaved(savedMessage(b, isAmendment));
+        } else {
+          showError(errorText(res.status, b && b.error));
+        }
+      }, function () {
+        busy = false;
+        updateCheck();
+        if (token !== loadToken || sentChange !== changeToken) return;
+        showError(notReachable(used));
+      });
+  }
+
+  function productName(id) {
+    for (var i = 0; i < products.length; i++) {
+      if (products[i].id === id) return products[i].name;
+    }
+    return "";
+  }
+
+  // True when the stored customer and every stored product are in the loaded catalogue.
+  function orderDataAvailable(order) {
+    var known = customers.some(function (c) { return c.id === order.customerId; });
+    return known && order.lines.every(function (l) {
+      return products.some(function (p) { return p.id === l.productId; });
+    });
+  }
+
+  function runLoad() {
+    var token = loadToken;
+    var used = backend;
+    var text = els.orderNumber.value;
+    var sentChange;
+    if (busy) return;
+    clearResult();
+    sentChange = changeToken;
+    if (text === "") { showSaved(notFoundMessage(text)); return; }
+
+    fetch(BACKENDS[used].base + "/api/orders/" + encodeURIComponent(text))
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        if (token !== loadToken || sentChange !== changeToken) return;
+        var b = res.body;
+        if (res.status === 200 && b && Array.isArray(b.lines) && typeof b.orderId === "number") {
+          // Without a loaded catalogue every order would look like it refers to missing
+          // data; say why the catalogue is missing instead.
+          if (customers.length === 0 || products.length === 0) {
+            showError(productsError || customersError || notReachable(used));
+            return;
+          }
+          if (!orderDataAvailable(b)) {
+            showSaved("Cannot load order " + b.orderId + ": it refers to data that is no longer available.");
+            return;
+          }
+          els.customer.value = b.customerId;
+          renderSummary();
+          lines = b.lines.map(function (l) {
+            return { productId: l.productId, name: productName(l.productId), quantity: String(l.quantity) };
+          });
+          originalLines = b.lines.map(function (l) { return { productId: l.productId, quantity: String(l.quantity) }; });
+          loadedOrderId = b.orderId;
+          els.amending.textContent = "Amending order " + b.orderId + " (" + b.lines.length +
+            (b.lines.length === 1 ? " line)" : " lines)");
+          els.amend.textContent = "Cancel amendment";
+          renderLines();
+        } else if (res.status === 404) {
+          showSaved(notFoundMessage(text));
+        } else {
+          showError(errorText(res.status, b && b.error));
+        }
+      }, function () {
+        if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
       });
   }
@@ -393,25 +578,7 @@
         if (token !== loadToken || sentChange !== changeToken) return;
         var err = res.body && res.body.error;
         if (res.status === 200 && res.body && res.body.decision) {
-          var d = res.body;
-          els.available.textContent = formatMoney(d.availableCreditCents);
-          els.decision.textContent = d.decision.toUpperCase();
-          els.decision.className = "decision " + (d.decision === "approve" ? "approve" : "hold");
-          els.reason.textContent = d.reasonText;
-          var shipment = formatShipment(d);
-          els.shipment.textContent = shipment || "";
-          els.shipment.hidden = !shipment;
-          var amendment = formatAmendment(d);
-          els.amendment.textContent = amendment || "";
-          els.amendment.hidden = !amendment;
-          if (Array.isArray(d.lines) && d.lines.length === lines.length) {
-            priced = d.lines;
-            computedTotal = plainMoney(d.orderTotalCents);
-            renderLines();
-          }
-          els.answered.textContent =
-            "Answered by " + BACKENDS[used].label + " (" + BACKENDS[used].host + ")";
-          els.result.hidden = false;
+          showResult(res.body, used);
         } else {
           showError(errorText(res.status, err));
         }
@@ -426,6 +593,7 @@
   Array.prototype.forEach.call(els.buttons, function (btn) {
     btn.addEventListener("click", function () {
       if (btn.dataset.backend === backend) return;
+      if (loadedOrderId > 0) cancelAmendment(); // order numbers belong to one backend
       backend = btn.dataset.backend;
       saveBackend(backend);
       renderSwitch();
@@ -449,6 +617,11 @@
   });
 
   els.amend.addEventListener("click", toggleAmendment);
+  els.save.addEventListener("click", runSave);
+  els.loadOrder.addEventListener("click", runLoad);
+  els.orderNumber.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); runLoad(); }
+  });
   els.customer.addEventListener("change", function () { cancelAmendment(); renderSummary(); clearResult(); });
   els.partial.addEventListener("change", clearResult);
   els.asOf.addEventListener("input", clearResult);

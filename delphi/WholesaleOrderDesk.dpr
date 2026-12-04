@@ -11,6 +11,9 @@ uses
   PricingRules in 'src\PricingRules.pas',
   ProductData in 'src\ProductData.pas',
   StockRules in 'src\StockRules.pas',
+  OrderStore in 'src\OrderStore.pas',
+  SavedOrders in 'src\SavedOrders.pas',
+  FireDAC.VCLUI.Wait,
   MainForm in 'src\MainForm.pas' {frmMain};
 
 begin

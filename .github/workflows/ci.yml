@@ -22,7 +22,7 @@ jobs:
       - name: Build API
         run: dotnet build csharp/src/WholesaleOrderDesk.Api -c Release -o "$RUNNER_TEMP/api"
       - name: Start API
-        run: nohup dotnet "$RUNNER_TEMP/api/WholesaleOrderDesk.Api.dll" > "$RUNNER_TEMP/api.log" 2>&1 &
+        run: nohup dotnet "$RUNNER_TEMP/api/WholesaleOrderDesk.Api.dll" --db "$RUNNER_TEMP/orders-csharp.db" --allow-reset > "$RUNNER_TEMP/api.log" 2>&1 &
       - name: Shared cases against C#
         run: pwsh scripts/check.ps1 -Target csharp -WaitSeconds 120
       - name: API log on failure
@@ -39,7 +39,7 @@ jobs:
       - name: Build
         run: cargo build --manifest-path rust/Cargo.toml --locked
       - name: Start API
-        run: nohup rust/target/debug/wholesale_order_desk > "$RUNNER_TEMP/api.log" 2>&1 &
+        run: nohup rust/target/debug/wholesale_order_desk --db "$RUNNER_TEMP/orders-rust.db" --allow-reset > "$RUNNER_TEMP/api.log" 2>&1 &
       - name: Shared cases against Rust
         run: pwsh scripts/check.ps1 -Target rust -WaitSeconds 120
       - name: API log on failure

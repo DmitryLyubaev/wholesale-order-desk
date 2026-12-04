@@ -1,7 +1,12 @@
 #requires -Version 7
 <#
-Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) against Delphi, C# and Rust.
-Exit code is 0 only if every selected target passes every case.
+Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) and then the shared order
+scenarios (-ScenariosPath, default spec/order-scenarios.json; '' runs none) against Delphi, C# and Rust.
+A scenario starts from an empty database and runs its save / amend / read steps in order. Delphi gets a new
+temporary --db file per scenario, deleted afterwards; the APIs are reset first with POST /api/test/reset, which
+needs the API to be started with --allow-reset. Failures are reported per step as OS-NN.S.
+Each target ends with the summary line '<target>: <p>/<n> cases, <q>/<m> scenarios'.
+Exit code is 0 only if every selected target passes every case and every scenario.
 #>
 [CmdletBinding()]
 param(
@@ -12,6 +17,7 @@ param(
     [string]$DataPath = 'data/customers.json',
     [string]$ProductsPath = 'data/products.json',
     [string]$CasesPath = 'spec/credit-check-cases.json',
+    [string]$ScenariosPath = 'spec/order-scenarios.json',
     [int]$WaitSeconds = 0,
     [string]$ResultJson
 )
@@ -27,11 +33,15 @@ function ConvertTo-Compact($value) { return (ConvertTo-Json -InputObject $value 
 
 $casesFile = Resolve-RepoPath $CasesPath
 $cases = @((Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases)
+$scenarios = @()
+if ($ScenariosPath) {
+    $scenarios = @((Get-Content -LiteralPath (Resolve-RepoPath $ScenariosPath) -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios)
+}
 $failures = New-Object System.Collections.Generic.List[object]
 $anyFailure = $false
 
-# Returns @{ Status = <int or text>; Json = <parsed body or $null> }
-function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request) {
+# Runs the command line with the given arguments. Returns @{ ExitCode; Text; Stderr }.
+function Start-CliProcess([string]$cli, [string[]]$cliArgs) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($cli.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) {
         $psi.FileName = 'pwsh'
@@ -39,6 +49,20 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
     } else {
         $psi.FileName = $cli
     }
+    foreach ($a in $cliArgs) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $proc.WaitForExit()
+    return @{ ExitCode = $proc.ExitCode; Text = $stdout; Stderr = ([string]$errTask.Result).Trim() }
+}
+
+# Returns @{ Status = <int or text>; Json = <parsed body or $null> }
+function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request) {
     $cliArgs = @('--data', $data, '--products', $products)
     # An empty asOfDate is forwarded as an empty --as-of value; an omitted one adds no option.
     if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
@@ -57,18 +81,38 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
     } else {
         $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
     }
-    foreach ($a in $cliArgs) { $psi.ArgumentList.Add($a) }
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $errTask = $proc.StandardError.ReadToEndAsync()
-    $stdout = $proc.StandardOutput.ReadToEnd()
-    $proc.WaitForExit()
-    $stderr = ([string]$errTask.Result).Trim()
-    $status = switch ($proc.ExitCode) { 0 { 200 } 2 { 400 } 3 { 404 } default { "exit $($proc.ExitCode)" } }
-    return @{ Status = $status; Text = $stdout; Stderr = $stderr }
+    $run = Start-CliProcess $cli $cliArgs
+    $status = switch ($run.ExitCode) { 0 { 200 } 2 { 400 } 3 { 404 } default { "exit $($run.ExitCode)" } }
+    return @{ Status = $status; Text = $run.Text; Stderr = $run.Stderr }
+}
+
+# One scenario step on the command line, against the scenario's own database file.
+# Exit 0 is 201 for a save whose body says saved, else 200; exit 2 is 400; exit 3 is 404.
+function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]$db, $step) {
+    $cliArgs = @('--data', $data, '--products', $products, '--db', $db)
+    $request = Get-Prop $step 'request'
+    if ($step.action -ceq 'read') {
+        $cliArgs += @('--order', [string]$step.orderId)
+    } else {
+        if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
+        if ((Get-Prop $request 'allowPartial') -eq $true) { $cliArgs += '--allow-partial' }
+        if ($step.action -ceq 'save') { $cliArgs += @('--save', [string]$request.customerId) } else { $cliArgs += @('--amend', [string]$step.orderId) }
+        foreach ($l in @($request.lines)) { $cliArgs += @('--line', [string]$l.productId, [string]$l.quantity) }
+    }
+    $run = Start-CliProcess $cli $cliArgs
+    $status = switch ($run.ExitCode) {
+        0 {
+            $saved = $false
+            if ($step.action -ceq 'save') {
+                try { $saved = ((Get-Prop ($run.Text | ConvertFrom-Json -Depth 8) 'saved') -eq $true) } catch { }
+            }
+            if ($saved) { 201 } else { 200 }
+        }
+        2 { 400 }
+        3 { 404 }
+        default { "exit $($run.ExitCode)" }
+    }
+    return @{ Status = $status; Text = $run.Text; Stderr = $run.Stderr }
 }
 
 function Invoke-ApiCase([string]$baseUrl, $request) {
@@ -95,6 +139,38 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
     $ms.Position = 0
     $text = (New-Object IO.StreamReader($ms, [Text.Encoding]::UTF8)).ReadToEnd()
     return @{ Status = [int]$resp.StatusCode; Text = $text }
+}
+
+# One scenario step against an API: save, amend or read. Bodies are built as Invoke-ApiCase builds them.
+function Invoke-ApiStep([string]$baseUrl, $step) {
+    $root = $baseUrl.TrimEnd('/')
+    if ($step.action -ceq 'read') {
+        $resp = Invoke-WebRequest -Uri "$root/api/orders/$($step.orderId)" -Method Get -SkipHttpErrorCheck
+    } else {
+        $request = $step.request
+        $body = [ordered]@{}
+        if ($null -ne (Get-Prop $request 'customerId')) { $body['customerId'] = [string]$request.customerId }
+        $body['lines'] = @($request.lines | ForEach-Object { [ordered]@{ productId = [string]$_.productId; quantity = [string]$_.quantity } })
+        if ($null -ne (Get-Prop $request 'allowPartial')) { $body['allowPartial'] = [bool](Get-Prop $request 'allowPartial') }
+        if ($null -ne (Get-Prop $request 'asOfDate')) { $body['asOfDate'] = [string](Get-Prop $request 'asOfDate') }
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json -InputObject $body -Compress -Depth 5))
+        $uri = if ($step.action -ceq 'save') { "$root/api/orders" } else { "$root/api/orders/$($step.orderId)/amendments" }
+        $resp = Invoke-WebRequest -Uri $uri -Method Post -Body $bytes -ContentType 'application/json' -SkipHttpErrorCheck
+    }
+    $ms = $resp.RawContentStream
+    $ms.Position = 0
+    $text = (New-Object IO.StreamReader($ms, [Text.Encoding]::UTF8)).ReadToEnd()
+    return @{ Status = [int]$resp.StatusCode; Text = $text }
+}
+
+# POST /api/test/reset. Returns the status code, or the first line of the error when the request fails.
+function Invoke-ApiReset([string]$baseUrl) {
+    try {
+        $resp = Invoke-WebRequest -Uri ($baseUrl.TrimEnd('/') + '/api/test/reset') -Method Post -SkipHttpErrorCheck
+        return [int]$resp.StatusCode
+    } catch {
+        return (([string]$_.Exception.Message) -split "`r?`n")[0].Trim()
+    }
 }
 
 function Test-ApiReachable([string]$baseUrl, [int]$waitSeconds) {
@@ -144,10 +220,34 @@ function Test-JsonEqual($expected, $actual) {
 # True for a parsed JSON object. [pscustomobject] alone would also match strings and numbers.
 function Test-JsonObject($v) { return $null -ne $v -and $v.GetType().FullName -ceq 'System.Management.Automation.PSCustomObject' }
 
-# Compares one expected field and reports differences. An array of objects (only 'lines' so far) is compared
-# element by element and field by field, reported as lines[<i>].<field>; a count difference, or null against an
-# array, is reported once as the array's own path. Anything else is compared and reported whole.
+# Compares the members of an expected object with an actual object, reporting a missing or an unexpected member
+# at <prefix>.<name> (just <name> when the prefix is empty).
+function Compare-Members([string]$target, [string]$caseId, [string]$prefix, $expected, $actual) {
+    $actualNames = @($actual.PSObject.Properties.Name)
+    foreach ($prop in $expected.PSObject.Properties) {
+        $memberPath = if ($prefix) { "$prefix.$($prop.Name)" } else { $prop.Name }
+        if ($actualNames -cnotcontains $prop.Name) { Add-FailureLine $target $caseId $memberPath 'missing field'; continue }
+        Compare-Field $target $caseId $memberPath $prop.Value (Get-Prop $actual $prop.Name)
+    }
+    $expectedNames = @($expected.PSObject.Properties.Name)
+    foreach ($prop in $actual.PSObject.Properties) {
+        if ($expectedNames -cnotcontains $prop.Name) {
+            $memberPath = if ($prefix) { "$prefix.$($prop.Name)" } else { $prop.Name }
+            Add-FailureLine $target $caseId $memberPath 'unexpected field'
+        }
+    }
+}
+
+# Compares one expected field and reports differences. An object is compared member by member; an array of objects
+# is compared element by element and field by field, reported as lines[<i>].<field> (result.lines[<i>].<field> when
+# nested); a count difference, or null against an array or an object, is reported once as the field's own path.
+# Anything else is compared and reported whole.
 function Compare-Field([string]$target, [string]$caseId, [string]$path, $expected, $actual) {
+    if (Test-JsonObject $expected) {
+        if (-not (Test-JsonObject $actual)) { Add-Failure $target $caseId $path $expected $actual; return }
+        Compare-Members $target $caseId $path $expected $actual
+        return
+    }
     $objectArray = $expected -is [array] -and $expected.Count -gt 0 -and @($expected | Where-Object { -not (Test-JsonObject $_) }).Count -eq 0
     if (-not $objectArray -or $actual -isnot [array] -or $actual.Count -ne $expected.Count) {
         if (-not (Test-JsonEqual $expected $actual)) { Add-Failure $target $caseId $path $expected $actual }
@@ -156,14 +256,37 @@ function Compare-Field([string]$target, [string]$caseId, [string]$path, $expecte
     for ($i = 0; $i -lt $expected.Count; $i++) {
         $itemPath = "$path[$i]"
         if (-not (Test-JsonObject $actual[$i])) { Add-Failure $target $caseId $itemPath $expected[$i] $actual[$i]; continue }
-        $actualNames = @($actual[$i].PSObject.Properties.Name)
-        foreach ($prop in $expected[$i].PSObject.Properties) {
-            if ($actualNames -cnotcontains $prop.Name) { Add-FailureLine $target $caseId "$itemPath.$($prop.Name)" 'missing field'; continue }
-            Compare-Field $target $caseId "$itemPath.$($prop.Name)" $prop.Value (Get-Prop $actual[$i] $prop.Name)
+        Compare-Members $target $caseId $itemPath $expected[$i] $actual[$i]
+    }
+}
+
+# Checks one scenario step. A step expects either a body (compared field by field) or an errorCode.
+function Test-Step([string]$target, [string]$stepId, $step, $res) {
+    $actualBody = $null
+    try { $actualBody = $res.Text | ConvertFrom-Json -Depth 8 } catch { }
+    $expect = $step.expect
+    if ($res.Status -ne $expect.status) {
+        $firstErr = (([string]$res.Stderr) -split "`r?`n")[0].Trim()
+        if ($firstErr) {
+            Add-FailureLine $target $stepId 'status' ("expected {0}, actual {1} (stderr: {2})" -f (ConvertTo-Compact $expect.status), (ConvertTo-Compact $res.Status), $firstErr)
+        } else {
+            Add-Failure $target $stepId 'status' $expect.status $res.Status
         }
-        $expectedNames = @($expected[$i].PSObject.Properties.Name)
-        foreach ($prop in $actual[$i].PSObject.Properties) {
-            if ($expectedNames -cnotcontains $prop.Name) { Add-FailureLine $target $caseId "$itemPath.$($prop.Name)" 'unexpected field' }
+    }
+    if ($null -ne (Get-Prop $expect 'body')) {
+        if ($null -eq $actualBody) {
+            Add-Failure $target $stepId 'body' 'JSON object' $res.Text
+        } elseif (-not (Test-JsonObject $actualBody)) {
+            Add-FailureLine $target $stepId 'body' 'not a JSON object'
+        } elseif ($actualBody.PSObject.Properties.Name -ccontains 'error') {
+            Add-Failure $target $stepId 'body' $expect.body $actualBody
+        } else {
+            Compare-Members $target $stepId '' $expect.body $actualBody
+        }
+    } else {
+        $actualCode = Get-Prop (Get-Prop $actualBody 'error') 'code'
+        if ($expect.errorCode -cne $actualCode) {
+            Add-Failure $target $stepId 'error.code' $expect.errorCode $actualCode
         }
     }
 }
@@ -242,7 +365,46 @@ function Test-Target([string]$target) {
             Write-Host "PASS $target $($case.id)"
         }
     }
-    Write-Host ("{0}: {1}/{2} passed" -f $target, $passed, $cases.Count)
+
+    $scenariosPassed = 0
+    foreach ($scenario in $scenarios) {
+        $before = $failures.Count
+        $db = $null
+        if ($target -eq 'delphi') {
+            # A path that does not exist yet; the command line creates the file, and it is deleted afterwards.
+            $db = Join-Path ([IO.Path]::GetTempPath()) ("wod-scenario-{0}.db" -f [guid]::NewGuid())
+        } else {
+            $resetStatus = Invoke-ApiReset $url
+            if ($resetStatus -ne 204) {
+                $script:anyFailure = $true
+                $failures.Add([ordered]@{ target = $target; case = $null; field = 'reset' })
+                Write-Host "FAIL $target reset: reset answered $resetStatus; start the API with --allow-reset"
+                break
+            }
+        }
+        try {
+            $stepNo = 0
+            foreach ($step in $scenario.steps) {
+                $stepNo++
+                $stepId = "{0}.{1}" -f $scenario.id, $stepNo
+                try {
+                    $res = if ($target -eq 'delphi') { Invoke-CliStep $cli $data $products $db $step } else { Invoke-ApiStep $url $step }
+                } catch {
+                    $short = (([string]$_.Exception.Message) -split "`r?`n")[0].Trim()
+                    Add-FailureLine $target $stepId 'request' $short
+                    continue
+                }
+                Test-Step $target $stepId $step $res
+            }
+        } finally {
+            if ($db) { Remove-Item -LiteralPath $db -Force -ErrorAction SilentlyContinue }
+        }
+        if ($failures.Count -eq $before) {
+            $scenariosPassed++
+            Write-Host "PASS $target $($scenario.id)"
+        }
+    }
+    Write-Host ("{0}: {1}/{2} cases, {3}/{4} scenarios" -f $target, $passed, $cases.Count, $scenariosPassed, $scenarios.Count)
 }
 
 $targets = if ($Target -eq 'all') { @('delphi', 'csharp', 'rust') } else { @($Target) }

@@ -1,14 +1,18 @@
 program CreditCheckCli;
 
 { Console entry point for the shared credit check cases.
-  Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> [--as-of <YYYY-MM-DD>]
-    [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...]
-    [--original-line <productId> <quantity> ...])
+  Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> [--db <orders.db>]
+    [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity>
+    [--line ...] [--original-line <productId> <quantity> ...])
+  Saved orders (--db required, and only these forms open it):
+    ... --db <p> [--as-of <d>] [--allow-partial] --save <customerId> --line <productId> <quantity> [--line ...]
+    ... --db <p> [--as-of <d>] [--allow-partial] --amend <orderId> --line <productId> <quantity> [--line ...]
+    ... --db <p> --order <orderId>
   --allow-partial goes after --as-of and only with --line orders. --original-line (an amended
   order's earlier lines, at most 100) goes after the last --line and only with --line orders.
   Writes one UTF-8 JSON document (no BOM) to stdout.
   Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
-  3 CUSTOMER_NOT_FOUND, 1 anything else. }
+  3 CUSTOMER_NOT_FOUND or ORDER_NOT_FOUND, 1 anything else (bad arguments, database errors). }
 
 {$APPTYPE CONSOLE}
 
@@ -24,7 +28,10 @@ uses
   StockRules in 'src\StockRules.pas',
   ProductData in 'src\ProductData.pas',
   CustomerData in 'src\CustomerData.pas',
-  CreditCheckJson in 'src\CreditCheckJson.pas';
+  CreditCheckJson in 'src\CreditCheckJson.pas',
+  OrderStore in 'src\OrderStore.pas',
+  SavedOrders in 'src\SavedOrders.pas',
+  FireDAC.ConsoleUI.Wait;
 
 procedure WriteToHandle(Handle: THandle; const Text: string);
 var
@@ -77,14 +84,19 @@ end;
 
 const
   Usage = 'Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> ' +
-    '[--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
-    '[--original-line <productId> <quantity> ...])';
+    '[--db <orders.db>] [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
+    '[--original-line <productId> <quantity> ...]) | ' +
+    '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId>) --line <productId> <quantity> [--line ...] | ' +
+    '... --db <orders.db> --order <orderId>';
   MaxLines = 100;
 
 type
+  TCliMode = (cmCheck, cmSave, cmAmend, cmRead);
+
   TCliRequest = record
-    DataPath, ProductsPath, AsOfText, CustomerId, TotalText: string;
-    HasAsOf, HasLines, AllowPartial: Boolean;
+    DataPath, ProductsPath, AsOfText, CustomerId, TotalText, DbPath, OrderIdText: string;
+    HasAsOf, HasLines, AllowPartial, HasDb: Boolean;
+    Mode: TCliMode;
     Lines, OriginalLines: TArray<TOrderLineInput>;
   end;
 
@@ -102,6 +114,21 @@ begin
   Req.DataPath := Args[I + 1];
   Req.ProductsPath := Args[I + 3];
   Inc(I, 4);
+  if (N >= I + 2) and (Args[I] = '--db') then
+  begin
+    Req.HasDb := True;
+    Req.DbPath := Args[I + 1];
+    Inc(I, 2);
+  end;
+  if (N >= I + 1) and (Args[I] = '--order') then
+  begin
+    // --order is the last option pair: nothing before it but --db, nothing after its value.
+    if not Req.HasDb or (N <> I + 2) then
+      Exit;
+    Req.Mode := cmRead;
+    Req.OrderIdText := Args[I + 1];
+    Exit(True);
+  end;
   if (N >= I + 2) and (Args[I] = '--as-of') then
   begin
     Req.HasAsOf := True;
@@ -115,8 +142,31 @@ begin
   end;
   if N < I + 2 then
     Exit;
-  Req.CustomerId := Args[I];
-  Inc(I);
+  if (Args[I] = '--save') or (Args[I] = '--amend') then
+  begin
+    if not Req.HasDb then
+      Exit;
+    if Args[I] = '--save' then
+    begin
+      Req.Mode := cmSave;
+      Req.CustomerId := Args[I + 1];
+    end
+    else
+    begin
+      Req.Mode := cmAmend;
+      Req.OrderIdText := Args[I + 1];
+    end;
+    Inc(I, 2);
+    if (N < I + 3) or (Args[I] <> '--line') then
+      Exit;
+  end
+  else if Args[I] = '--order' then
+    Exit
+  else
+  begin
+    Req.CustomerId := Args[I];
+    Inc(I);
+  end;
   if Args[I] <> '--line' then
   begin
     if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') then
@@ -137,7 +187,7 @@ begin
       Req.Lines[High(Req.Lines)].ProductId := Args[I + 1];
       Req.Lines[High(Req.Lines)].QuantityText := Args[I + 2];
     end
-    else if Args[I] = '--original-line' then
+    else if (Args[I] = '--original-line') and (Req.Mode = cmCheck) then
     begin
       if Length(Req.OriginalLines) >= MaxLines then
         Exit(False);
@@ -169,6 +219,89 @@ begin
   Result := 2;
 end;
 
+function RunSaved(const Req: TCliRequest; const Customers: TArray<TCustomer>;
+  const Products: TArray<TProduct>): Integer;
+var
+  AsOf: TIsoDate;
+  Customer: TCustomer;
+  Priced: TPricingResult;
+  OrderId: Int64;
+  Stored: TStoredOrder;
+  Store: TOrderStore;
+
+  function OrderNotFound: Integer;
+  begin
+    WriteUtf8(ErrorToJson('ORDER_NOT_FOUND', 'No saved order with that number.'));
+    Result := 3;
+  end;
+
+begin
+  if Req.Mode = cmRead then
+  begin
+    if not TryParseOrderId(Req.OrderIdText, OrderId) then
+      Exit(OrderNotFound);
+    Store := TOrderStore.Create(Req.DbPath);
+    try
+      if not Store.TryLoadOrder(OrderId, Stored) then
+        Exit(OrderNotFound);
+    finally
+      Store.Free;
+    end;
+    WriteUtf8(StoredOrderToJson(Stored));
+    Exit(0);
+  end;
+
+  Priced := PriceOrder(Products, Req.Lines);
+  if Priced.Error <> peNone then
+    Exit(PricingErrorOutput(Priced, 'Line'));
+  if Req.HasAsOf then
+  begin
+    if not TryParseIsoDate(Req.AsOfText, AsOf) then
+    begin
+      WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
+        'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
+      Exit(2);
+    end;
+  end
+  else
+    AsOf := TodayUtc;
+
+  if Req.Mode = cmSave then
+  begin
+    if not TryFindCustomer(Customers, Req.CustomerId, Customer) then
+    begin
+      WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + Req.CustomerId + '".'));
+      Exit(3);
+    end;
+    Store := TOrderStore.Create(Req.DbPath);
+    try
+      WriteUtf8(OutcomeToJson(SaveCheckedOrder(Store, Customer, Products, Priced, AsOf,
+        Req.AllowPartial), True));
+    finally
+      Store.Free;
+    end;
+    Exit(0);
+  end;
+
+  if not TryParseOrderId(Req.OrderIdText, OrderId) then
+    Exit(OrderNotFound);
+  Store := TOrderStore.Create(Req.DbPath);
+  try
+    if not Store.TryLoadOrder(OrderId, Stored) then
+      Exit(OrderNotFound);
+    if not TryFindCustomer(Customers, Stored.CustomerId, Customer) then
+    begin
+      WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + Stored.CustomerId + '".'));
+      Exit(3);
+    end;
+    WriteUtf8(OutcomeToJson(AmendSavedOrder(Store, Stored, Customer, Products, Priced, AsOf,
+      Req.AllowPartial), False));
+  finally
+    Store.Free;
+  end;
+  Result := 0;
+end;
+
 function Run: Integer;
 var
   Req: TCliRequest;
@@ -195,6 +328,9 @@ begin
       Exit(1);
     end;
   end;
+
+  if Req.Mode <> cmCheck then
+    Exit(RunSaved(Req, Customers, Products));
 
   TotalCents := 0;
   if Req.HasLines then

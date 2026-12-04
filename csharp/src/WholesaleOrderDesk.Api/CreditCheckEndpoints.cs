@@ -5,11 +5,11 @@ namespace WholesaleOrderDesk.Api;
 
 public static class CreditCheckEndpoints
 {
-    private const int MaxLines = 100;
+    internal const int MaxLines = 100;
 
     private const string InvalidRequestMessage =
         "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products)
     {
@@ -30,9 +30,8 @@ public static class CreditCheckEndpoints
             PricingResult? priced = null;
             if (body.Lines is { } lines)
             {
-                priced = PricingRules.Price(products, lines);
-                if (priced.Error != PricingError.None)
-                    return LineError(priced);
+                if (PriceLines(products, lines, out var pricedLines) is { } lineError) return lineError;
+                priced = pricedLines;
                 cents = priced.OrderTotalCents;
             }
             else if (!OrderTotal.TryParse(body.OrderTotal, out cents))
@@ -42,19 +41,15 @@ public static class CreditCheckEndpoints
             PricingResult? original = null;
             if (body.OriginalLines is { } originalLines)
             {
-                original = PricingRules.Price(products, originalLines);
-                if (original.Error != PricingError.None)
-                    return LineError(original, "original line");
+                if (PriceLines(products, originalLines, out var originalPriced, "original line") is { } originalError)
+                    return originalError;
+                original = originalPriced;
             }
 
-            var asOf = AsOfDate.TodayUtc();
-            if (body.AsOfDate is not null && !AsOfDate.TryParse(body.AsOfDate, out asOf))
-                return Error(400, "INVALID_AS_OF_DATE",
-                    "As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.");
+            if (ResolveAsOf(body.AsOfDate, out var asOf) is { } dateError) return dateError;
 
-            var customer = customers.FirstOrDefault(c => c.Id == body.CustomerId);
-            if (customer is null)
-                return Error(404, "CUSTOMER_NOT_FOUND", $"No customer with id '{body.CustomerId}'.");
+            if (FindCustomer(customers, body.CustomerId, out var customer) is { } customerError)
+                return customerError;
 
             return Results.Json(priced is null
                 ? CreditRules.Check(customer, cents, asOf)
@@ -64,51 +59,14 @@ public static class CreditCheckEndpoints
         });
     }
 
-    private static async Task<CheckRequest?> TryReadRequest(HttpRequest request)
+    /// <summary>Reads the body as a JSON object and hands it to <paramref name="read"/>; null for any malformed body.</summary>
+    internal static async Task<T?> ReadObject<T>(HttpRequest request, Func<JsonElement, T?> read) where T : class
     {
         try
         {
             using var doc = await JsonDocument.ParseAsync(request.Body);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return null;
-            if (!root.TryGetProperty("customerId", out var id) || id.ValueKind != JsonValueKind.String) return null;
-            var hasTotal = root.TryGetProperty("orderTotal", out var total);
-            var hasLines = root.TryGetProperty("lines", out var linesElement);
-            if (hasTotal == hasLines) return null;
-            string? orderTotal = null;
-            List<OrderLineInput>? lines = null;
-            if (hasTotal)
-            {
-                if (total.ValueKind != JsonValueKind.String) return null;
-                orderTotal = total.GetString()!;
-            }
-            else
-            {
-                lines = ReadLines(linesElement);
-                if (lines is null) return null;
-            }
-            List<OrderLineInput>? originalLines = null;
-            if (root.TryGetProperty("originalLines", out var originalElement))
-            {
-                // Same shape as lines, and only with a lines order.
-                if (hasTotal) return null;
-                originalLines = ReadLines(originalElement);
-                if (originalLines is null) return null;
-            }
-            var allowPartial = false;
-            if (root.TryGetProperty("allowPartial", out var partial))
-            {
-                // Only a real boolean, and only with a lines order.
-                if (partial.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || hasTotal) return null;
-                allowPartial = partial.ValueKind == JsonValueKind.True;
-            }
-            string? asOf = null;
-            if (root.TryGetProperty("asOfDate", out var date))
-            {
-                if (date.ValueKind != JsonValueKind.String) return null;
-                asOf = date.GetString()!;
-            }
-            return new CheckRequest(id.GetString()!, orderTotal, lines, asOf, allowPartial, originalLines);
+            return root.ValueKind == JsonValueKind.Object ? read(root) : null;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
@@ -116,7 +74,59 @@ public static class CreditCheckEndpoints
         }
     }
 
-    private static List<OrderLineInput>? ReadLines(JsonElement element)
+    internal static Task<CheckRequest?> TryReadRequest(HttpRequest request) => ReadObject(request, ReadCheckRequest);
+
+    private static CheckRequest? ReadCheckRequest(JsonElement root)
+    {
+        if (!root.TryGetProperty("customerId", out var id) || id.ValueKind != JsonValueKind.String) return null;
+        var hasTotal = root.TryGetProperty("orderTotal", out var total);
+        var hasLines = root.TryGetProperty("lines", out var linesElement);
+        if (hasTotal == hasLines) return null;
+        string? orderTotal = null;
+        List<OrderLineInput>? lines = null;
+        if (hasTotal)
+        {
+            if (total.ValueKind != JsonValueKind.String) return null;
+            orderTotal = total.GetString()!;
+        }
+        else
+        {
+            lines = ReadLines(linesElement);
+            if (lines is null) return null;
+        }
+        List<OrderLineInput>? originalLines = null;
+        if (root.TryGetProperty("originalLines", out var originalElement))
+        {
+            // Same shape as lines, and only with a lines order.
+            if (hasTotal) return null;
+            originalLines = ReadLines(originalElement);
+            if (originalLines is null) return null;
+        }
+        // Only a real boolean, and only with a lines order.
+        if (!TryReadOptions(root, out var allowPartial, out var asOf) || (hasTotal && root.TryGetProperty("allowPartial", out _)))
+            return null;
+        return new CheckRequest(id.GetString()!, orderTotal, lines, asOf, allowPartial, originalLines);
+    }
+
+    /// <summary>The optional allowPartial boolean and asOfDate string; false when either has the wrong type.</summary>
+    internal static bool TryReadOptions(JsonElement root, out bool allowPartial, out string? asOf)
+    {
+        allowPartial = false;
+        asOf = null;
+        if (root.TryGetProperty("allowPartial", out var partial))
+        {
+            if (partial.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            allowPartial = partial.ValueKind == JsonValueKind.True;
+        }
+        if (root.TryGetProperty("asOfDate", out var date))
+        {
+            if (date.ValueKind != JsonValueKind.String) return false;
+            asOf = date.GetString()!;
+        }
+        return true;
+    }
+
+    internal static List<OrderLineInput>? ReadLines(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Array) return null;
         var count = element.GetArrayLength();
@@ -132,6 +142,30 @@ public static class CreditCheckEndpoints
         return lines;
     }
 
+    /// <summary>Prices the lines; returns the 400 answer for a bad line, or null with <paramref name="priced"/> set.</summary>
+    internal static IResult? PriceLines(IReadOnlyList<Product> products, IReadOnlyList<OrderLineInput> lines,
+        out PricingResult priced, string lineName = "line")
+    {
+        priced = PricingRules.Price(products, lines);
+        return priced.Error == PricingError.None ? null : LineError(priced, lineName);
+    }
+
+    /// <summary>The as-of date (today in UTC when absent); returns the 400 answer for a bad date, or null.</summary>
+    internal static IResult? ResolveAsOf(string? text, out DateOnly asOf)
+    {
+        asOf = AsOfDate.TodayUtc();
+        if (text is not null && !AsOfDate.TryParse(text, out asOf))
+            return Error(400, "INVALID_AS_OF_DATE",
+                "As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.");
+        return null;
+    }
+
+    internal static IResult? FindCustomer(IReadOnlyList<Customer> customers, string customerId, out Customer customer)
+    {
+        customer = customers.FirstOrDefault(c => c.Id == customerId)!;
+        return customer is null ? Error(404, "CUSTOMER_NOT_FOUND", $"No customer with id '{customerId}'.") : null;
+    }
+
     private static IResult LineError(PricingResult r, string lineName = "line")
     {
         var line = $"{lineName} {r.ErrorLine}";
@@ -144,10 +178,10 @@ public static class CreditCheckEndpoints
         };
     }
 
-    private static IResult Error(int status, string code, string message) =>
+    internal static IResult Error(int status, string code, string message) =>
         Results.Json(new { error = new { code, message } }, Json, statusCode: status);
 
-    private sealed record CheckRequest(string CustomerId, string? OrderTotal,
+    internal sealed record CheckRequest(string CustomerId, string? OrderTotal,
         IReadOnlyList<OrderLineInput>? Lines, string? AsOfDate, bool AllowPartial,
         IReadOnlyList<OrderLineInput>? OriginalLines);
 

@@ -7,6 +7,7 @@ $fake = Join-Path $PSScriptRoot 'fake-cli.ps1'
 $casesFile = Join-Path $PSScriptRoot '../../spec/credit-check-cases.json'
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("check-selftest-{0}" -f [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tempDir | Out-Null
+$scenariosFile = Join-Path $PSScriptRoot '../../spec/order-scenarios.json'
 $resultFile = Join-Path $tempDir 'result.json'
 
 function Assert-True($condition, $message) { if (-not $condition) { throw "ASSERT FAILED: $message" } }
@@ -23,7 +24,25 @@ function Invoke-Subset([string[]]$ids, [string[]]$extra = @()) {
     $json = ConvertTo-Json -InputObject ([ordered]@{ cases = $subset }) -Depth 10
     [IO.File]::WriteAllText($path, $json, (New-Object Text.UTF8Encoding($false)))
     $env:FAKE_CASES_PATH = $path
-    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -CasesPath $path @extra 2>&1 | Out-String)
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -CasesPath $path -ScenariosPath '' @extra 2>&1 | Out-String)
+    return @{ Out = $out; Code = $LASTEXITCODE }
+}
+
+# Runs check.ps1 and the fake CLI against the one-case subset CC-01 and a scenarios file holding only $scenarioId.
+# Returns @{ Out; Code }.
+function Invoke-ScenarioSubset([string]$scenarioId, [string[]]$extra = @()) {
+    $all = (Get-Content -LiteralPath $scenariosFile -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios
+    $subset = @($all | Where-Object { $_.id -eq $scenarioId })
+    Assert-True ($subset.Count -eq 1) "scenario subset should hold $scenarioId"
+    $path = Join-Path $tempDir 'scenario-subset.json'
+    $json = ConvertTo-Json -InputObject ([ordered]@{ scenarios = $subset }) -Depth 20
+    [IO.File]::WriteAllText($path, $json, (New-Object Text.UTF8Encoding($false)))
+    $cases = (Get-Content -LiteralPath $casesFile -Raw -Encoding UTF8 | ConvertFrom-Json).cases
+    $casePath = Join-Path $tempDir 'subset.json'
+    [IO.File]::WriteAllText($casePath, (ConvertTo-Json -InputObject ([ordered]@{ cases = @($cases | Where-Object { $_.id -eq 'CC-01' }) }) -Depth 10), (New-Object Text.UTF8Encoding($false)))
+    $env:FAKE_CASES_PATH = $casePath
+    $env:FAKE_SCENARIOS_PATH = $path
+    $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake -CasesPath $casePath -ScenariosPath $path @extra 2>&1 | Out-String)
     return @{ Out = $out; Code = $LASTEXITCODE }
 }
 
@@ -67,27 +86,58 @@ try {
     }
     Assert-True ($guarded -eq 67) "type guard should cover 67 success bodies, covered $guarded"
 
+    # 0b. Scenario type guard: save/amend bodies are exactly orderId, saved, result (20 fields); read bodies hold their 4 fields.
+    $guardScenarios = (Get-Content -LiteralPath $scenariosFile -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios
+    Assert-True ($guardScenarios.Count -eq 12) "scenarios file should hold 12 scenarios, found $($guardScenarios.Count)"
+    foreach ($s in $guardScenarios) {
+        $stepNo = 0
+        foreach ($st in $s.steps) {
+            $stepNo++
+            $w = "$($s.id).$stepNo"
+            if ($null -eq $st.expect.body) { continue }
+            $b = $st.expect.body
+            $names = @($b.PSObject.Properties.Name)
+            if ($st.action -ceq 'read') {
+                Assert-True (($names -join ',') -ceq 'orderId,customerId,orderTotalCents,lines') "$w read body must hold exactly orderId, customerId, orderTotalCents, lines"
+                Assert-True (Test-IsInteger $b.orderId) "$w orderId must be an integer"
+                Assert-True (Test-IsInteger $b.orderTotalCents) "$w orderTotalCents must be an integer"
+                foreach ($l in $b.lines) {
+                    Assert-True ((@($l.PSObject.Properties.Name) -join ',') -ceq 'productId,quantity') "$w read lines must hold exactly productId, quantity"
+                    Assert-True (Test-IsInteger $l.quantity) "$w read line quantity must be a JSON integer"
+                }
+            } else {
+                Assert-True (($names -join ',') -ceq 'orderId,saved,result') "$w body must hold exactly orderId, saved, result in that order"
+                Assert-True (($null -eq $b.orderId) -or (Test-IsInteger $b.orderId)) "$w orderId must be an integer or null"
+                Assert-True ($b.saved -is [bool]) "$w saved must be a boolean"
+                Assert-True (@($b.result.PSObject.Properties).Count -eq 20) "$w result must hold 20 fields"
+                foreach ($l in $b.result.lines) {
+                    Assert-True (@($l.PSObject.Properties).Count -eq 9) "$w every priced line must hold 9 fields"
+                }
+            }
+        }
+    }
+
     # 1. Clean full run passes over every case (also forwards CC-28's omitted and CC-32's empty --as-of,
     #    CC-55's empty quantity and CC-66's full-width digits).
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 102/102 passed')) "clean run should report 'delphi: 102/102 passed'`n$out"
+    Assert-True ($out.Contains('delphi: 102/102 cases, 12/12 scenarios')) "clean run should report 'delphi: 102/102 cases, 12/12 scenarios'`n$out"
 
     # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
     $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')
     Assert-True ($r.Code -eq 0) "clean subset should exit 0, got $($r.Code)`n$($r.Out)"
-    Assert-True ($r.Out.Contains('delphi: 3/3 passed')) "clean subset should report 'delphi: 3/3 passed'`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 3/3 cases, 0/0 scenarios')) "clean subset should report 'delphi: 3/3 cases, 0/0 scenarios'`n$($r.Out)"
 
     # 1c. --allow-partial is passed through: CC-77 matches the fake CLI's case only when the switch is given.
     $r = Invoke-Subset @('CC-77')
     Assert-True ($r.Code -eq 0) "CC-77 alone should pass (needs --allow-partial), got $($r.Code)`n$($r.Out)"
-    Assert-True ($r.Out.Contains('delphi: 1/1 passed')) "CC-77 alone should report 'delphi: 1/1 passed'`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/0 scenarios')) "CC-77 alone should report 'delphi: 1/1 cases, 0/0 scenarios'`n$($r.Out)"
 
     # 1d. --original-line is passed through: CC-88 matches the fake CLI's case only when its original line is given.
     $r = Invoke-Subset @('CC-88')
     Assert-True ($r.Code -eq 0) "CC-88 alone should pass (needs --original-line), got $($r.Code)`n$($r.Out)"
-    Assert-True ($r.Out.Contains('delphi: 1/1 passed')) "CC-88 alone should report 'delphi: 1/1 passed'`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/0 scenarios')) "CC-88 alone should report 'delphi: 1/1 cases, 0/0 scenarios'`n$($r.Out)"
 
     # 2-4. Mutated CC-04 fails with the exact line and result file.
     $env:FAKE_MUTATE = 'CC-04'
@@ -109,7 +159,7 @@ try {
     $out = $r.Out
     Assert-True ($r.Code -eq 1) "extra-field run should exit 1, got $($r.Code)`n$out"
     Assert-True ($out.Contains('FAIL delphi CC-02 surprise: unexpected field')) "output should flag the unexpected field`n$out"
-    Assert-True ($out.Contains('delphi: 1/2 passed')) "extra-field run should report 1/2`n$out"
+    Assert-True ($out.Contains('delphi: 1/2 cases, 0/0 scenarios')) "extra-field run should report 1/2`n$out"
     $env:FAKE_EXTRA = $null
 
     # 6. A wrong-cased field name is a missing field plus an unexpected field.
@@ -133,7 +183,7 @@ try {
         $out = $r.Out
         Assert-True ($r.Code -eq 1) "case-only mutation $($f.Flip) should exit 1, got $($r.Code)`n$out"
         Assert-True ($out.Contains($f.Line)) "case-only mutation $($f.Flip) should report: $($f.Line)`n$out"
-        Assert-True ($out.Contains('delphi: 2/3 passed')) "case-only mutation $($f.Flip) should report 2/3`n$out"
+        Assert-True ($out.Contains('delphi: 2/3 cases, 0/0 scenarios')) "case-only mutation $($f.Flip) should report 2/3`n$out"
     }
     $env:FAKE_CASEFLIP = $null
 
@@ -150,7 +200,7 @@ try {
         Assert-True ($r.Code -eq 1) "$($m.Name) mutation should exit 1, got $($r.Code)`n$out"
         $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
         Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $m.Line) "$($m.Name) mutation should produce exactly: $($m.Line)`n$out"
-        Assert-True ($out.Contains('delphi: 1/2 passed')) "$($m.Name) mutation should report 1/2`n$out"
+        Assert-True ($out.Contains('delphi: 1/2 cases, 0/0 scenarios')) "$($m.Name) mutation should report 1/2`n$out"
         Remove-Item -Path "env:$($m.Name)"
     }
 
@@ -162,7 +212,7 @@ try {
     $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
     $dropLine = 'FAIL delphi CC-22 oldestOverdueInvoiceId: missing field'
     Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $dropLine) "FAKE_DROP mutation should produce exactly: $dropLine`n$out"
-    Assert-True ($out.Contains('delphi: 1/2 passed')) "FAKE_DROP mutation should report 1/2`n$out"
+    Assert-True ($out.Contains('delphi: 1/2 cases, 0/0 scenarios')) "FAKE_DROP mutation should report 1/2`n$out"
     Remove-Item -Path 'env:FAKE_DROP'
 
     # 10. Nested line mismatches are reported by path; a count difference is reported once as 'lines'.
@@ -180,13 +230,49 @@ try {
         $failLines = @($out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
         Assert-True ($failLines.Count -eq 1) "$($m.Name) mutation should produce exactly one FAIL line`n$out"
         Assert-True ($failLines[0].StartsWith($m.Line)) "$($m.Name) mutation should produce: $($m.Line)`n$out"
-        Assert-True ($out.Contains('delphi: 1/2 passed')) "$($m.Name) mutation should report 1/2`n$out"
+        Assert-True ($out.Contains('delphi: 1/2 cases, 0/0 scenarios')) "$($m.Name) mutation should report 1/2`n$out"
         $failures = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures)
         Assert-True ($failures.Count -eq 1 -and $failures[0].case -eq $m.Case) "$($m.Name) mutation should record one failure for $($m.Case)"
         Remove-Item -Path "env:$($m.Name)"
     }
+
+    # 11. Scenario mutations: each runs the one case CC-01 and one scenario, and fails that scenario.
+    # A changed nested field is reported by its path.
+    $env:FAKE_STEP_DECISION = 'OS-05.2'
+    $r = Invoke-ScenarioSubset 'OS-05'
+    $failLines = @($r.Out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+    Assert-True ($r.Code -eq 1) "FAKE_STEP_DECISION should exit 1, got $($r.Code)`n$($r.Out)"
+    $decisionLine = 'FAIL delphi OS-05.2 result.decision: expected "approve", actual "hold"'
+    Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $decisionLine) "FAKE_STEP_DECISION should produce exactly: $decisionLine`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_STEP_DECISION should report 0/1 scenarios`n$($r.Out)"
+    $env:FAKE_STEP_DECISION = $null
+
+    # A body expected but an error answered: the status and the body fail, nothing else.
+    $env:FAKE_STEP_ERROR = 'OS-01.2'
+    $r = Invoke-ScenarioSubset 'OS-01' @('-ResultJson', $resultFile)
+    Assert-True ($r.Code -eq 1) "FAKE_STEP_ERROR should exit 1, got $($r.Code)`n$($r.Out)"
+    $failures = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures)
+    Assert-True ($failures.Count -eq 2) "FAKE_STEP_ERROR should record exactly 2 failures, got $($failures.Count)`n$($r.Out)"
+    Assert-True ($failures[0].target -eq 'delphi' -and $failures[0].case -eq 'OS-01.2' -and $failures[0].field -eq 'status') "first FAKE_STEP_ERROR failure should be OS-01.2 status"
+    Assert-True ($failures[1].target -eq 'delphi' -and $failures[1].case -eq 'OS-01.2' -and $failures[1].field -eq 'body') "second FAKE_STEP_ERROR failure should be OS-01.2 body"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_STEP_ERROR should report 0/1 scenarios`n$($r.Out)"
+    $env:FAKE_STEP_ERROR = $null
+
+    # A read-back line quantity is reported by its path.
+    $env:FAKE_STEP_QTY = 'OS-01.2'
+    $r = Invoke-ScenarioSubset 'OS-01'
+    $failLines = @($r.Out -split "`r?`n" | Where-Object { $_ -like 'FAIL *' })
+    Assert-True ($r.Code -eq 1) "FAKE_STEP_QTY should exit 1, got $($r.Code)`n$($r.Out)"
+    $qtyLine = 'FAIL delphi OS-01.2 lines[0].quantity: expected 20, actual 21'
+    Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $qtyLine) "FAKE_STEP_QTY should produce exactly: $qtyLine`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_STEP_QTY should report 0/1 scenarios`n$($r.Out)"
+    $env:FAKE_STEP_QTY = $null
 }
 finally {
+    $env:FAKE_SCENARIOS_PATH = $null
+    $env:FAKE_STEP_DECISION = $null
+    $env:FAKE_STEP_ERROR = $null
+    $env:FAKE_STEP_QTY = $null
     $env:FAKE_CASES_PATH = $null
     $env:FAKE_REASONS = $null
     $env:FAKE_SWAP = $null

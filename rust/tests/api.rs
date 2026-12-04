@@ -6,13 +6,17 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use wholesale_order_desk::{api, find_default_data_path, load_customers, load_products};
+use wholesale_order_desk::{OrderStore, api, find_default_data_path, load_customers, load_products};
 
 fn app() -> Router {
+    router_with(Arc::new(OrderStore::open_in_memory().unwrap()), false)
+}
+
+fn router_with(store: Arc<OrderStore>, allow_reset: bool) -> Router {
     let data = find_default_data_path(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let customers = Arc::new(load_customers(&data).unwrap());
     let products = Arc::new(load_products(&data.with_file_name("products.json")).unwrap());
-    api::router(customers, products, PathBuf::from("no-such-web-dir"))
+    api::router(customers, products, store, allow_reset, PathBuf::from("no-such-web-dir"))
 }
 
 async fn send(req: Request<Body>) -> (StatusCode, String, axum::http::HeaderMap) {
@@ -503,4 +507,272 @@ async fn lines_error_comes_before_original_lines_error() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(v["error"]["code"], "INVALID_QUANTITY");
     assert!(!v["error"]["message"].as_str().unwrap().contains("original"), "{v}");
+}
+
+// ---- saved orders ----
+
+const INVALID_SAVE: &str = "Body must be a JSON object with a string customerId, a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+const INVALID_AMEND: &str = "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+
+struct Orders {
+    app: Router,
+}
+
+impl Orders {
+    fn with_reset(allow_reset: bool) -> Self {
+        Self { app: router_with(Arc::new(OrderStore::open_in_memory().unwrap()), allow_reset) }
+    }
+
+    fn new() -> Self {
+        Self::with_reset(true)
+    }
+
+    async fn call(&self, req: Request<Body>) -> (StatusCode, String) {
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    async fn post(&self, url: &str, body: &str) -> (StatusCode, String) {
+        let req = Request::post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        self.call(req).await
+    }
+
+    async fn reset(&self) -> (StatusCode, String) {
+        self.call(Request::post("/api/test/reset").body(Body::empty()).unwrap()).await
+    }
+
+    async fn save(&self, lines: &str) -> (StatusCode, String) {
+        self.post(
+            "/api/orders",
+            &format!(r#"{{"customerId":"C002","lines":{lines},"asOfDate":"2026-12-01"}}"#),
+        )
+        .await
+    }
+
+    async fn amend(&self, id: &str, lines: &str) -> (StatusCode, String) {
+        self.post(
+            &format!("/api/orders/{id}/amendments"),
+            &format!(r#"{{"lines":{lines},"asOfDate":"2026-12-01"}}"#),
+        )
+        .await
+    }
+
+    async fn read(&self, id: &str) -> (StatusCode, String) {
+        self.call(Request::get(format!("/api/orders/{id}")).body(Body::empty()).unwrap()).await
+    }
+
+    async fn assert_order(&self, id: i64, total: i64, lines: &str) {
+        let (status, body) = self.read(&id.to_string()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            format!(r#"{{"orderId":{id},"customerId":"C002","orderTotalCents":{total},"lines":{lines}}}"#)
+        );
+    }
+
+    async fn assert_not_found(&self, id: &str) {
+        let (status, body) = self.read(id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(error_code(&body), "ORDER_NOT_FOUND");
+    }
+}
+
+fn lines(product: &str, qty: i64) -> String {
+    format!(r#"[{{"productId":"{product}","quantity":"{qty}"}}]"#)
+}
+
+fn error_code(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    v["error"]["code"].as_str().unwrap().to_string()
+}
+
+fn error_message(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    v["error"]["message"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn approved_save_is_201_and_reads_back() {
+    let o = Orders::new();
+    let (status, body) = o.save(&lines("P001", 20)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(body.starts_with(r#"{"orderId":1,"saved":true,"result":{"customerId":"C002","#), "{body}");
+    o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn held_save_is_not_stored() {
+    let o = Orders::new();
+    let (status, body) = o.save(&lines("P005", 1)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with(r#"{"orderId":null,"saved":false,"#), "{body}");
+    o.assert_not_found("1").await;
+}
+
+#[tokio::test]
+async fn split_lines_stay_split_and_numbers_count() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (_, body) = o
+        .save(r#"[{"productId":"P001","quantity":"12"},{"productId":"P001","quantity":"8"},{"productId":"P003","quantity":"5"}]"#)
+        .await;
+    assert!(body.starts_with(r#"{"orderId":2,"saved":true,"#), "{body}");
+    o.assert_order(
+        2,
+        30995,
+        r#"[{"productId":"P001","quantity":12},{"productId":"P001","quantity":8},{"productId":"P003","quantity":5}]"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn amended_cut_is_saved() {
+    let o = Orders::new();
+    o.save(&lines("P001", 30)).await;
+    let (status, body) = o.amend("1", &lines("P001", 20)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with(r#"{"orderId":1,"saved":true,"result":"#), "{body}");
+    o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn held_amendment_leaves_the_order() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (status, body) = o.amend("1", &lines("P005", 1)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with(r#"{"orderId":1,"saved":false,"result":"#), "{body}");
+    o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn amendment_validation_order() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    for id in ["1", "9"] {
+        let (status, body) = o.amend(id, &lines("P001", 0)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error_code(&body), "INVALID_QUANTITY");
+    }
+    let (status, body) = o
+        .post(
+            "/api/orders/9/amendments",
+            &format!(r#"{{"lines":{},"asOfDate":"2026-02-30"}}"#, lines("P001", 20)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_AS_OF_DATE");
+    let (status, body) = o.amend("9", &lines("P001", 20)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&body), "ORDER_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn save_errors_store_nothing() {
+    let o = Orders::new();
+    let (status, body) = o
+        .post(
+            "/api/orders",
+            &format!(r#"{{"customerId":"C999","lines":{},"asOfDate":"2026-12-01"}}"#, lines("P001", 20)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&body), "CUSTOMER_NOT_FOUND");
+    let (_, body) = o.save(&lines("P999", 1)).await;
+    assert_eq!(error_code(&body), "UNKNOWN_PRODUCT");
+    o.assert_not_found("1").await;
+}
+
+#[tokio::test]
+async fn invalid_save_shapes_are_400_and_store_nothing() {
+    let bodies = [
+        r#"{"customerId":"C002","orderTotal":"100.00","asOfDate":"2026-12-01"}"#,
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}"#,
+        r#"{"customerId":"C002","orderTotal":"100.00","lines":[{"productId":"P001","quantity":"0"}]}"#,
+        r#"{"customerId":"C002","orderTotal":"100.00"}"#,
+        r#"{"customerId":"C002","asOfDate":"2026-12-01"}"#,
+        r#"{"customerId":"C002","orderTotal":"100.00","lines":[{"productId":"P001","quantity":"20"}]}"#,
+        "not json",
+    ];
+    for body in bodies {
+        let o = Orders::new();
+        let (status, text) = o.post("/api/orders", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(error_code(&text), "INVALID_REQUEST", "{body}");
+        assert_eq!(error_message(&text), INVALID_SAVE, "{body}");
+        o.assert_not_found("1").await;
+    }
+}
+
+#[tokio::test]
+async fn invalid_amend_shapes_are_400() {
+    let bodies = [
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}]}"#,
+        r#"{"lines":[{"productId":"P001","quantity":"20"}],"orderTotal":"100.00"}"#,
+        r#"{"lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}"#,
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"0"}]}"#,
+        r#"{"asOfDate":"2026-12-01"}"#,
+    ];
+    for body in bodies {
+        let o = Orders::new();
+        o.save(&lines("P001", 20)).await;
+        let (status, text) = o.post("/api/orders/1/amendments", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(error_code(&text), "INVALID_REQUEST", "{body}");
+        assert_eq!(error_message(&text), INVALID_AMEND, "{body}");
+        o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+    }
+}
+
+#[tokio::test]
+async fn bad_order_numbers_are_404() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    for id in ["0", "0000000001", "abc", "%2B1", "%FF"] {
+        o.assert_not_found(id).await;
+    }
+}
+
+#[tokio::test]
+async fn bad_order_numbers_are_404_on_the_amend_route_too() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    for id in ["abc", "0", "%2B1", "%FF"] {
+        let (status, body) = o.amend(id, &lines("P001", 20)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(error_code(&body), "ORDER_NOT_FOUND", "{id}");
+    }
+    o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn leading_zeros_read_the_order() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    assert_eq!(o.read("001").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn reset_is_204_and_empty() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (status, body) = o.reset().await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(body, "");
+    o.assert_not_found("1").await;
+}
+
+#[tokio::test]
+async fn reset_is_404_and_deletes_nothing_without_allow_reset() {
+    let o = Orders::with_reset(false);
+    assert_eq!(o.save(&lines("P001", 20)).await.0, StatusCode::CREATED);
+    let (status, body) = o.reset().await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, "");
+    assert_eq!(o.read("1").await.0, StatusCode::OK);
 }

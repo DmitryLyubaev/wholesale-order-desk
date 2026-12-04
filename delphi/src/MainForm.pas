@@ -12,7 +12,8 @@ uses
   Vcl.Forms,
   Vcl.StdCtrls,
   CreditRules,
-  PricingRules;
+  PricingRules,
+  OrderStore;
 
 type
   TfrmMain = class(TForm)
@@ -42,7 +43,13 @@ type
     btnRemoveLine: TButton;
     chkShipPartial: TCheckBox;
     btnAmend: TButton;
+    lblOrderNumber: TLabel;
+    edOrderNumber: TEdit;
+    btnLoadOrder: TButton;
+    lblSaved: TLabel;
+    btnSave: TButton;
     procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
     procedure btnCheckClick(Sender: TObject);
     procedure dtAsOfChange(Sender: TObject);
@@ -51,14 +58,21 @@ type
     procedure btnRemoveLineClick(Sender: TObject);
     procedure chkShipPartialClick(Sender: TObject);
     procedure btnAmendClick(Sender: TObject);
+    procedure btnSaveClick(Sender: TObject);
+    procedure btnLoadOrderClick(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
     FTotalIsComputed: Boolean;
     FAmending: Boolean;
     FOriginalLines: TArray<TOrderLineInput>;
+    FStore: TOrderStore;
+    FLoadedOrderId: Int64;
     procedure ClearResult;
     procedure UpdateAmendButton;
+    procedure UpdateSaveButton;
+    function TryPriceLines(out Priced: TPricingResult): Boolean;
+    procedure ShowResult(const R: TCreditCheckResult);
     procedure CancelAmendment;
     procedure ShowSummary;
     procedure ShowBreaks;
@@ -80,7 +94,8 @@ uses
   Vcl.Graphics,
   IsoDates,
   CustomerData,
-  ProductData;
+  ProductData,
+  SavedOrders;
 
 const
   InvalidTotalMessage = 'Enter an amount greater than zero, like 2500.00 (up to two decimals).';
@@ -124,6 +139,15 @@ begin
       Exit;
     end;
   end;
+  try
+    FStore := TOrderStore.Create(ExtractFilePath(DataPath) + 'orders-delphi.db');
+  except
+    on E: Exception do
+    begin
+      FStore := nil;
+      MessageDlg('The order store could not be opened: ' + E.Message, mtError, [mbOK], 0);
+    end;
+  end;
   for I := 0 to High(FCustomers) do
     cbCustomer.Items.Add(FCustomers[I].Name + ' (' + FCustomers[I].Id + ')');
   if cbCustomer.Items.Count > 0 then
@@ -137,6 +161,11 @@ begin
   ShowSummary;
   ClearResult;
   UpdateAmendButton;
+end;
+
+procedure TfrmMain.FormDestroy(Sender: TObject);
+begin
+  FStore.Free;
 end;
 
 procedure TfrmMain.ClearResult;
@@ -157,16 +186,30 @@ begin
   lblAmendment.Caption := '';
   lblDecision.Caption := '';
   lblReason.Caption := '';
+  lblSaved.Caption := '';
 end;
 
 procedure TfrmMain.UpdateAmendButton;
 begin
   btnAmend.Enabled := FAmending or (lvLines.Items.Count > 0);
+  UpdateSaveButton;
+end;
+
+procedure TfrmMain.UpdateSaveButton;
+begin
+  if FLoadedOrderId > 0 then
+    btnSave.Caption := 'Save amendment'
+  else
+    btnSave.Caption := 'Save order';
+  btnSave.Enabled := (FStore <> nil) and (lvLines.Items.Count > 0) and
+    ((FLoadedOrderId > 0) or not FAmending);
+  btnLoadOrder.Enabled := FStore <> nil;
 end;
 
 procedure TfrmMain.CancelAmendment;
 begin
   FAmending := False;
+  FLoadedOrderId := 0;
   SetLength(FOriginalLines, 0);
   lblAmending.Caption := '';
   btnAmend.Caption := 'Start amendment';
@@ -327,44 +370,84 @@ begin
   ClearResult;
 end;
 
+function TfrmMain.TryPriceLines(out Priced: TPricingResult): Boolean;
+var
+  Inputs: TArray<TOrderLineInput>;
+  I: Integer;
+begin
+  Result := False;
+  SetLength(Inputs, lvLines.Items.Count);
+  for I := 0 to High(Inputs) do
+  begin
+    Inputs[I].ProductId := FProducts[Integer(lvLines.Items[I].Data)].Id;
+    Inputs[I].QuantityText := lvLines.Items[I].SubItems[0];
+  end;
+  Priced := PriceOrder(FProducts, Inputs);
+  case Priced.Error of
+    peInvalidQuantity:
+      begin
+        lblInputError.Caption := InvalidQuantityMessage;
+        Exit;
+      end;
+    peUnknownProduct:
+      begin
+        lblInputError.Caption := 'Unknown product on line ' + IntToStr(Priced.ErrorLine) + '.';
+        Exit;
+      end;
+    peOrderTotalTooLarge:
+      begin
+        lblInputError.Caption := 'The order total is too large.';
+        Exit;
+      end;
+  end;
+  Result := True;
+end;
+
+procedure TfrmMain.ShowResult(const R: TCreditCheckResult);
+var
+  Delta: Int64;
+begin
+  ShowPriced(R.Lines);
+  if R.HasPartialTotals then
+    lblShipment.Caption := 'Ships ' + FormatMoney(R.ShipTotalCents) + BreakSeparator +
+      'Back order ' + FormatMoney(R.BackOrderTotalCents);
+  if R.HasAmendment then
+  begin
+    Delta := R.AmendmentDeltaCents;
+    if Delta > 0 then
+      lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
+        'Change +' + FormatMoney(Delta)
+    else
+      lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
+        'Change ' + FormatMoney(Delta);
+  end;
+  lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
+  if R.Decision = dcApprove then
+  begin
+    lblDecision.Caption := 'APPROVE';
+    lblDecision.Font.Color := TColor($00008000);
+  end
+  else
+  begin
+    lblDecision.Caption := 'HOLD';
+    lblDecision.Font.Color := TColor($00008CE6);
+  end;
+  lblReason.Caption := R.ReasonText;
+end;
+
 procedure TfrmMain.btnCheckClick(Sender: TObject);
 var
   TotalCents: Int64;
   R: TCreditCheckResult;
-  Inputs: TArray<TOrderLineInput>;
   Priced, OriginalPriced: TPricingResult;
-  I: Integer;
-  Delta: Int64;
 begin
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
     Exit;
   if lvLines.Items.Count > 0 then
   begin
-    SetLength(Inputs, lvLines.Items.Count);
-    for I := 0 to High(Inputs) do
-    begin
-      Inputs[I].ProductId := FProducts[Integer(lvLines.Items[I].Data)].Id;
-      Inputs[I].QuantityText := lvLines.Items[I].SubItems[0];
-    end;
-    Priced := PriceOrder(FProducts, Inputs);
-    case Priced.Error of
-      peInvalidQuantity:
-        begin
-          lblInputError.Caption := InvalidQuantityMessage;
-          Exit;
-        end;
-      peUnknownProduct:
-        begin
-          lblInputError.Caption := 'Unknown product on line ' + IntToStr(Priced.ErrorLine) + '.';
-          Exit;
-        end;
-      peOrderTotalTooLarge:
-        begin
-          lblInputError.Caption := 'The order total is too large.';
-          Exit;
-        end;
-    end;
+    if not TryPriceLines(Priced) then
+      Exit;
     if FAmending then
     begin
       OriginalPriced := PriceOrder(FProducts, FOriginalLines);
@@ -396,20 +479,6 @@ begin
     else
       R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
         IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked);
-    ShowPriced(R.Lines);
-    if R.HasPartialTotals then
-      lblShipment.Caption := 'Ships ' + FormatMoney(R.ShipTotalCents) + BreakSeparator +
-        'Back order ' + FormatMoney(R.BackOrderTotalCents);
-    if R.HasAmendment then
-    begin
-      Delta := R.AmendmentDeltaCents;
-      if Delta > 0 then
-        lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
-          'Change +' + FormatMoney(Delta)
-      else
-        lblAmendment.Caption := 'Original ' + FormatMoney(R.OriginalTotalCents) + BreakSeparator +
-          'Change ' + FormatMoney(Delta);
-    end;
   end
   else
   begin
@@ -421,18 +490,151 @@ begin
     R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents,
       IsoDateFromDateTime(dtAsOf.Date));
   end;
-  lblAvailable.Caption := 'Available credit  ' + FormatMoney(R.AvailableCreditCents);
-  if R.Decision = dcApprove then
-  begin
-    lblDecision.Caption := 'APPROVE';
-    lblDecision.Font.Color := TColor($00008000);
-  end
-  else
-  begin
-    lblDecision.Caption := 'HOLD';
-    lblDecision.Font.Color := TColor($00008CE6);
+  ShowResult(R);
+end;
+
+procedure TfrmMain.btnSaveClick(Sender: TObject);
+var
+  Priced: TPricingResult;
+  Outcome: TOrderOutcome;
+  Stored: TStoredOrder;
+  Customer: TCustomer;
+  AsOf: TIsoDate;
+begin
+  ClearResult;
+  if (FStore = nil) or (cbCustomer.ItemIndex < 0) or (lvLines.Items.Count = 0) then
+    Exit;
+  if not TryPriceLines(Priced) then
+    Exit;
+  Customer := FCustomers[cbCustomer.ItemIndex];
+  AsOf := IsoDateFromDateTime(dtAsOf.Date);
+  try
+    if FLoadedOrderId > 0 then
+    begin
+      if not FStore.TryLoadOrder(FLoadedOrderId, Stored) then
+      begin
+        lblSaved.Caption := 'No order ' + IntToStr(FLoadedOrderId) + '.';
+        Exit;
+      end;
+      Outcome := AmendSavedOrder(FStore, Stored, Customer, FProducts, Priced, AsOf,
+        chkShipPartial.Checked);
+    end
+    else
+      Outcome := SaveCheckedOrder(FStore, Customer, FProducts, Priced, AsOf,
+        chkShipPartial.Checked);
+  except
+    on E: Exception do
+    begin
+      MessageDlg('The order store could not be read or written: ' + E.Message, mtError,
+        [mbOK], 0);
+      Exit;
+    end;
   end;
-  lblReason.Caption := R.ReasonText;
+  edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
+  FTotalIsComputed := True;
+  ShowResult(Outcome.Result);
+  if FLoadedOrderId > 0 then
+  begin
+    if Outcome.Saved then
+    begin
+      lblSaved.Caption := 'Order ' + IntToStr(Outcome.OrderId) + ' amended.';
+      CancelAmendment;
+    end
+    else
+      lblSaved.Caption := 'Not saved: the amendment is held.';
+  end
+  else if Outcome.Saved then
+    lblSaved.Caption := 'Saved as order ' + IntToStr(Outcome.OrderId) + '.'
+  else
+    lblSaved.Caption := 'Not saved: the order is held.';
+end;
+
+procedure TfrmMain.btnLoadOrderClick(Sender: TObject);
+var
+  OrderId: Int64;
+  Stored: TStoredOrder;
+  Found: Boolean;
+  CustIndex, I, J: Integer;
+  Item: TListItem;
+  Parsed: Boolean;
+  ProdIndexes: TArray<Integer>;
+begin
+  if FStore = nil then
+    Exit;
+  Found := False;
+  Parsed := TryParseOrderId(edOrderNumber.Text, OrderId);
+  if Parsed then
+  try
+    Found := FStore.TryLoadOrder(OrderId, Stored);
+  except
+    on E: Exception do
+    begin
+      MessageDlg('The order store could not be read or written: ' + E.Message, mtError,
+        [mbOK], 0);
+      Exit;
+    end;
+  end;
+  if not Found then
+  begin
+    ClearResult;
+    if Parsed then
+      lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.'
+    else
+      lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
+    Exit;
+  end;
+  { Refuse before touching the form when the order refers to a customer or product that
+    is no longer available. }
+  CustIndex := -1;
+  for I := 0 to High(FCustomers) do
+    if FCustomers[I].Id = Stored.CustomerId then
+      CustIndex := I;
+  SetLength(ProdIndexes, Length(Stored.Lines));
+  for I := 0 to High(Stored.Lines) do
+  begin
+    ProdIndexes[I] := -1;
+    for J := 0 to High(FProducts) do
+      if FProducts[J].Id = Stored.Lines[I].ProductId then
+        ProdIndexes[I] := J;
+    if ProdIndexes[I] < 0 then
+      CustIndex := -1;
+  end;
+  if CustIndex < 0 then
+  begin
+    lblSaved.Caption := 'Cannot load order ' + IntToStr(OrderId) +
+      ': it refers to data that is no longer available.';
+    Exit;
+  end;
+  { Set the customer first: changing it through the combo box cancels an amendment. }
+  cbCustomer.ItemIndex := CustIndex;
+  ShowSummary;
+  lvLines.Items.Clear;
+  SetLength(FOriginalLines, Length(Stored.Lines));
+  for I := 0 to High(Stored.Lines) do
+  begin
+    Item := lvLines.Items.Add;
+    Item.Caption := cbProduct.Items[ProdIndexes[I]];
+    Item.Data := Pointer(ProdIndexes[I]);
+    Item.SubItems.Add(IntToStr(Stored.Lines[I].Quantity));
+    for J := 1 to 6 do
+      Item.SubItems.Add('');
+    FOriginalLines[I].ProductId := Stored.Lines[I].ProductId;
+    FOriginalLines[I].QuantityText := IntToStr(Stored.Lines[I].Quantity);
+  end;
+  SetTotalReadOnly(True);
+  edOrderTotal.Text := '';
+  FTotalIsComputed := False;
+  chkShipPartial.Enabled := True;
+  FAmending := True;
+  FLoadedOrderId := Stored.OrderId;
+  if Length(Stored.Lines) = 1 then
+    lblAmending.Caption := 'Amending order ' + IntToStr(Stored.OrderId) + ' (1 line)'
+  else
+    lblAmending.Caption := 'Amending order ' + IntToStr(Stored.OrderId) + ' (' +
+      IntToStr(Length(Stored.Lines)) + ' lines)';
+  btnAmend.Caption := 'Cancel amendment';
+  UpdateAmendButton;
+  ClearResult;
 end;
 
 end.
