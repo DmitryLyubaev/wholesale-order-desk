@@ -82,6 +82,15 @@ impl OrderStore {
         self.in_transaction(TransactionBehavior::Immediate, work)
     }
 
+    /// Runs `work` inside one deferred transaction: a consistent snapshot that takes no write lock, so
+    /// it never waits on a writer. Commits when `work` returns `Ok`; `work` is expected to only read.
+    pub fn in_read_transaction<T>(
+        &self,
+        work: impl FnOnce(&OrderTransaction<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        self.in_transaction(TransactionBehavior::Deferred, work)
+    }
+
     fn in_transaction<T>(
         &self,
         behavior: TransactionBehavior,
