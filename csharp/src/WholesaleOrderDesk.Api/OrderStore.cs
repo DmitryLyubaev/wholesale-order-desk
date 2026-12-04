@@ -41,6 +41,9 @@ public sealed class OrderStore(string path)
     /// </summary>
     public T InWriteTransaction<T>(Func<OrderTransaction, T> work) => InTransaction(deferred: false, work);
 
+    /// <summary>Runs <paramref name="work"/> inside one deferred transaction (as <see cref="Load"/>): it takes no write lock.</summary>
+    public T InReadTransaction<T>(Func<OrderTransaction, T> work) => InTransaction(deferred: true, work);
+
     public long Save(string customerId, long orderTotalCents, IReadOnlyList<StoredLine> lines) =>
         InWriteTransaction(tx => tx.Save(customerId, orderTotalCents, lines));
 
