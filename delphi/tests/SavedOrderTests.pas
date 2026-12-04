@@ -76,6 +76,8 @@ type
     procedure AmendmentKeepsTheOrderDate;
     [Test]
     procedure OlderFileGainsTheColumnAndListsUndatedOrdersLast;
+    [Test]
+    procedure ColumnAddedByAnotherProgramDuringOpenIsNotAddedTwice;
   end;
 
   [TestFixture]
@@ -176,6 +178,9 @@ implementation
 uses
   System.Classes,
   System.IOUtils,
+  System.SyncObjs,
+  FireDAC.Stan.Intf,
+  FireDAC.Stan.Option,
   FireDAC.Comp.Client,
   CustomerData,
   ProductData,
@@ -224,6 +229,70 @@ begin
     on E: Exception do
       FError := E.ClassName + ': ' + E.Message;
   end;
+end;
+
+type
+  /// Plays the other program opening an older file: on its own connection it takes the write
+  /// lock, adds orders.order_date, signals Ready, holds the lock for HoldMs, then commits.
+  TColumnAdderThread = class(TThread)
+  private
+    FPath: string;
+    FHoldMs: Integer;
+    FReady: TEvent;
+    FError: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(const Path: string; HoldMs: Integer);
+    destructor Destroy; override;
+    property Ready: TEvent read FReady;
+    property Error: string read FError;
+  end;
+
+constructor TColumnAdderThread.Create(const Path: string; HoldMs: Integer);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FPath := Path;
+  FHoldMs := HoldMs;
+  FReady := TEvent.Create(nil, True, False, '');
+end;
+
+destructor TColumnAdderThread.Destroy;
+begin
+  FReady.Free;
+  inherited;
+end;
+
+procedure TColumnAdderThread.Execute;
+var
+  Conn: TFDConnection;
+begin
+  try
+    Conn := TFDConnection.Create(nil);
+    try
+      Conn.DriverName := 'SQLite';
+      Conn.Params.Values['Database'] := FPath;
+      Conn.Params.Values['LockingMode'] := 'Normal';
+      Conn.Params.Values['Synchronous'] := 'Full';
+      Conn.Params.Values['SharedCache'] := 'False';
+      Conn.UpdateOptions.LockWait := True;
+      Conn.TxOptions.Isolation := xiSnapshot;
+      Conn.LoginPrompt := False;
+      Conn.Open;
+      Conn.StartTransaction;
+      Conn.ExecSQL('ALTER TABLE orders ADD COLUMN order_date TEXT');
+      FReady.SetEvent;
+      Sleep(FHoldMs);
+      Conn.Commit;
+    finally
+      Conn.Free;
+    end;
+  except
+    on E: Exception do
+      FError := E.ClassName + ': ' + E.Message;
+  end;
+  FReady.SetEvent;
 end;
 
 type
@@ -837,6 +906,65 @@ begin
       Assert.AreEqual('', L[1].OrderDate);
     finally
       First.Free;
+    end;
+  finally
+    DeleteDb(Path);
+  end;
+end;
+
+procedure TOrderStoreTests.ColumnAddedByAnotherProgramDuringOpenIsNotAddedTwice;
+var
+  Path: string;
+  Conn: TFDConnection;
+  Adder: TColumnAdderThread;
+  Store: TOrderStore;
+  L: TArray<TListedOrder>;
+begin
+  { The other program holds the write lock with the column added but not committed, so the
+    unlocked check in Create sees no column; the check repeated inside Create's own write
+    transaction must see the column once the other program commits, and skip the ALTER. }
+  Path := TempDbPath;
+  try
+    Conn := TFDConnection.Create(nil);
+    try
+      Conn.DriverName := 'SQLite';
+      Conn.Params.Values['Database'] := Path;
+      Conn.LoginPrompt := False;
+      Conn.Open;
+      Conn.ExecSQL('CREATE TABLE orders (order_id INTEGER PRIMARY KEY, ' +
+        'customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL)');
+      Conn.ExecSQL('CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES ' +
+        'orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, ' +
+        'quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))');
+      Conn.ExecSQL('CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
+        'orders(order_id))');
+      Conn.ExecSQL('INSERT INTO orders VALUES (1, ''C002'', 21000)');
+      Conn.ExecSQL('INSERT INTO order_lines VALUES (1, 1, ''P001'', 20)');
+    finally
+      Conn.Free;
+    end;
+    Adder := TColumnAdderThread.Create(Path, 500);
+    try
+      Adder.Start;
+      try
+        Assert.IsTrue(Adder.Ready.WaitFor(10000) = wrSignaled);
+        Store := TOrderStore.Create(Path);
+        try
+          Assert.AreEqual(Int64(2), Store.SaveOrder('C002', 7996, OneLine('P003', 4),
+            '2026-12-01'));
+          L := Store.ListOrders('C002');
+          Assert.AreEqual(2, Integer(Length(L)));
+          Assert.AreEqual('2026-12-01', L[0].OrderDate);
+          Assert.AreEqual('', L[1].OrderDate);
+        finally
+          Store.Free;
+        end;
+      finally
+        Adder.WaitFor;
+      end;
+      Assert.AreEqual('', Adder.Error);
+    finally
+      Adder.Free;
     end;
   finally
     DeleteDb(Path);
