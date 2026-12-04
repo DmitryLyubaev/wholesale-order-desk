@@ -103,6 +103,11 @@
     return null;
   }
 
+  // Message line after Check previews an amendment of a loaded order.
+  function previewMessage(orderId) {
+    return "Preview of order " + orderId + ": nothing was saved.";
+  }
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -126,7 +131,7 @@
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
       cancelledMessage: cancelledMessage, cancelConfirmMessage: cancelConfirmMessage,
       notFoundMessage: notFoundMessage,
-      orderGoneMessage: orderGoneMessage, localDateString: localDateString, errorText: errorText
+      orderGoneMessage: orderGoneMessage, previewMessage: previewMessage, localDateString: localDateString, errorText: errorText
     };
     return;
   }
@@ -224,12 +229,13 @@
 
   // Save needs lines, and either a loaded order or no amendment at all
   // (a manual amendment from the Amend button cannot be saved). Cancel order needs a loaded
-  // order. Check is off while a saved order is loaded: Save amendment is its check, because a
-  // plain check would count the loaded order itself as open.
+  // order. With a saved order loaded, Check previews the amendment (nothing is saved) and is
+  // available exactly when Save amendment is, because a plain check would count the loaded
+  // order itself as open.
   function updateButtons() {
-    els.check.disabled = busy || customers.length === 0 || loadedOrderId > 0;
     els.save.textContent = loadedOrderId > 0 ? "Save amendment" : "Save order";
     els.save.disabled = busy || lines.length === 0 || (!!originalLines && loadedOrderId === 0);
+    els.check.disabled = busy || customers.length === 0 || (loadedOrderId > 0 && els.save.disabled);
     els.cancelOrder.disabled = busy || loadedOrderId === 0;
   }
 
@@ -469,6 +475,16 @@
     els.result.hidden = false;
   }
 
+  // Body of a save, an amendment or an amendment preview; customerId is empty for the latter two.
+  function orderPayload(customerId) {
+    var payload = {};
+    if (customerId) payload.customerId = customerId;
+    payload.lines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
+    if (els.partial.checked) payload.allowPartial = true;
+    payload.asOfDate = els.asOf.value;
+    return payload;
+  }
+
   function runSave() {
     var used = backend;
     var customerId = els.customer.value;
@@ -478,11 +494,7 @@
     clearResult();
     blockPage(true);
 
-    var payload = {};
-    if (!isAmendment) payload.customerId = customerId;
-    payload.lines = lines.map(function (l) { return { productId: l.productId, quantity: l.quantity }; });
-    if (els.partial.checked) payload.allowPartial = true;
-    payload.asOfDate = els.asOf.value;
+    var payload = orderPayload(isAmendment ? "" : customerId);
 
     var url = BACKENDS[used].base + "/api/orders" + (isAmendment ? "/" + orderId + "/amendments" : "");
     fetch(url, {
@@ -625,13 +637,52 @@
       });
   }
 
+  // Check with a saved order loaded: asks what the amendment would decide, saving nothing.
+  // The order stays loaded, so Save amendment still follows.
+  function runPreview() {
+    var used = backend;
+    var orderId = loadedOrderId;
+    if (busy || els.check.disabled || orderId === 0) return;
+    clearResult();
+    blockPage(true);
+
+    fetch(BACKENDS[used].base + "/api/orders/" + orderId + "/amendment-checks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(orderPayload(""))
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        blockPage(false);
+        var b = res.body;
+        var gone = orderGoneMessage(orderId, res.status, b && b.error);
+        if (res.status === 200 && b && typeof b.saved === "boolean" && b.result) {
+          showResult(b.result, used);
+          showSaved(previewMessage(orderId));
+        } else if (gone) {
+          showSaved(gone);
+          cancelAmendment();
+        } else {
+          showError(errorText(res.status, b && b.error));
+        }
+      }, function () {
+        blockPage(false);
+        showError(notReachable(used));
+      });
+  }
+
   function runCheck() {
+    if (loadedOrderId > 0) { runPreview(); return; }
     var token = loadToken;
     var used = backend;
     var customerId = els.customer.value;
     var asOfDate = els.asOf.value;
     var sentChange;
-    if (busy || !customerId || loadedOrderId > 0) return; // Save amendment checks a loaded order
+    if (busy || !customerId) return;
     clearResult();
     sentChange = changeToken;
     busy = true;
