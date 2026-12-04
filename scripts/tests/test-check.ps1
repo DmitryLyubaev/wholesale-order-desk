@@ -88,16 +88,35 @@ try {
 
     # 0b. Scenario type guard: save/amend/preview bodies are exactly orderId, saved, result (20 fields), and a preview's
     #     saved is false; read and cancel bodies hold their 5 fields; check bodies hold the cases' 20 fields; a cancel
-    #     step expects 200, 404 or 409; a preview step expects 200, 400, 404 or 409.
+    #     step expects 200, 404 or 409; a preview step expects 200, 400, 404 or 409;
+    #     a list step expects 200 with an array whose elements hold exactly orderId, orderDate, cancelled,
+    #     orderTotalCents and lines, or 404.
     $checkFields = (@(@($guardCases | Where-Object { $_.expect.status -eq 200 })[0].expect.body.PSObject.Properties.Name)) -join ','
     $guardScenarios = (Get-Content -LiteralPath $scenariosFile -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios
-    Assert-True ($guardScenarios.Count -eq 27) "scenarios file should hold 27 scenarios, found $($guardScenarios.Count)"
+    Assert-True ($guardScenarios.Count -eq 30) "scenarios file should hold 30 scenarios, found $($guardScenarios.Count)"
     foreach ($s in $guardScenarios) {
         $stepNo = 0
         foreach ($st in $s.steps) {
             $stepNo++
             $w = "$($s.id).$stepNo"
-            Assert-True (@('save', 'amend', 'read', 'check', 'cancel', 'preview') -ccontains $st.action) "$w action must be save, amend, read, check, cancel or preview"
+            Assert-True (@('save', 'amend', 'read', 'check', 'cancel', 'preview', 'list') -ccontains $st.action) "$w action must be save, amend, read, check, cancel, preview or list"
+            if ($st.action -ceq 'list') {
+                Assert-True (@(200, 404) -contains $st.expect.status) "$w list must expect 200 or 404"
+                if ($st.expect.status -eq 404) { continue }
+                Assert-True ($st.expect.body -is [array]) "$w a 200 list body must be an array"
+                foreach ($e in $st.expect.body) {
+                    Assert-True ((@($e.PSObject.Properties.Name) -join ',') -ceq 'orderId,orderDate,cancelled,orderTotalCents,lines') "$w list elements must hold exactly orderId, orderDate, cancelled, orderTotalCents, lines in that order"
+                    Assert-True (Test-IsInteger $e.orderId) "$w list orderId must be an integer"
+                    Assert-True (($null -eq $e.orderDate) -or (($e.orderDate -is [string]) -and ($e.orderDate -cmatch '^\d{4}-\d{2}-\d{2}$'))) "$w list orderDate must be null or YYYY-MM-DD text"
+                    Assert-True ($e.cancelled -is [bool]) "$w list cancelled must be a boolean"
+                    Assert-True (Test-IsInteger $e.orderTotalCents) "$w list orderTotalCents must be an integer"
+                    foreach ($l in $e.lines) {
+                        Assert-True ((@($l.PSObject.Properties.Name) -join ',') -ceq 'productId,quantity') "$w list lines must hold exactly productId, quantity"
+                        Assert-True (Test-IsInteger $l.quantity) "$w list line quantity must be a JSON integer"
+                    }
+                }
+                continue
+            }
             if ($st.action -ceq 'cancel') {
                 Assert-True (@(200, 404, 409) -contains $st.expect.status) "$w cancel must expect 200, 404 or 409"
             }
@@ -138,7 +157,7 @@ try {
     $env:FAKE_CASES_PATH = $null
     $out = (& pwsh -NoProfile -File $check -Target delphi -CliPath $fake 2>&1 | Out-String)
     Assert-True ($LASTEXITCODE -eq 0) "clean run should exit 0, got $LASTEXITCODE`n$out"
-    Assert-True ($out.Contains('delphi: 102/102 cases, 27/27 scenarios')) "clean run should report 'delphi: 102/102 cases, 27/27 scenarios'`n$out"
+    Assert-True ($out.Contains('delphi: 102/102 cases, 30/30 scenarios')) "clean run should report 'delphi: 102/102 cases, 30/30 scenarios'`n$out"
 
     # 1b. A clean subset with a lines case, a typed total, an error case with lines and an interleaved combine.
     $r = Invoke-Subset @('CC-02', 'CC-47', 'CC-55')
@@ -304,8 +323,28 @@ try {
     Assert-True ($failLines.Count -eq 1 -and $failLines[0] -ceq $savedLine) "FAKE_PREVIEW_SAVED should produce exactly: $savedLine`n$($r.Out)"
     Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_PREVIEW_SAVED should report 0/1 scenarios`n$($r.Out)"
     $env:FAKE_PREVIEW_SAVED = $null
+
+    # A list ordered by order number, newest first (the fake's FAKE_LIST_BY_NUMBER): OS-28 fails, with the swapped
+    # first two elements reported by path; OS-29 (same date, already higher number first) and OS-30 (one order per
+    # list) are unaffected, and so are the empty list and the 404.
+    $env:FAKE_LIST_BY_NUMBER = '1'
+    $r = Invoke-ScenarioSubset 'OS-28' @('-ResultJson', $resultFile)
+    Assert-True ($r.Code -eq 1) "FAKE_LIST_BY_NUMBER should fail OS-28, got exit $($r.Code)`n$($r.Out)"
+    Assert-True ($r.Out.Contains('delphi: 1/1 cases, 0/1 scenarios')) "FAKE_LIST_BY_NUMBER should report OS-28 0/1`n$($r.Out)"
+    $failures = @((Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json).failures)
+    $fields = @($failures | ForEach-Object { "$($_.case) $($_.field)" })
+    $wantFields = @()
+    foreach ($i in 0, 1) { foreach ($f in 'orderId', 'orderDate', 'orderTotalCents', 'lines[0].productId', 'lines[0].quantity') { $wantFields += "OS-28.4 body[$i].$f" } }
+    Assert-True (($fields -join ';') -ceq ($wantFields -join ';')) "FAKE_LIST_BY_NUMBER should fail exactly the swapped fields of OS-28.4, got: $($fields -join '; ')"
+    foreach ($id in 'OS-29', 'OS-30') {
+        $r = Invoke-ScenarioSubset $id
+        Assert-True ($r.Code -eq 0) "FAKE_LIST_BY_NUMBER should leave $id passing, got exit $($r.Code)`n$($r.Out)"
+        Assert-True ($r.Out.Contains('delphi: 1/1 cases, 1/1 scenarios')) "FAKE_LIST_BY_NUMBER should leave $id passing`n$($r.Out)"
+    }
+    $env:FAKE_LIST_BY_NUMBER = $null
 }
 finally {
+    $env:FAKE_LIST_BY_NUMBER = $null
     $env:FAKE_SCENARIOS_PATH = $null
     $env:FAKE_STEP_DECISION = $null
     $env:FAKE_STEP_ERROR = $null

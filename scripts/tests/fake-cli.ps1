@@ -11,9 +11,10 @@
 #   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --amend <orderId> --preview --line <productId> <quantity> [--line ...]
 #   --data <path> --products <path> --db <path> --order <orderId>
 #   --data <path> --products <path> --db <path> --cancel <orderId>
+#   --data <path> --products <path> --db <path> --orders <customerId>
 #   either plain check form above with --db <path> after --products (a scenario check step)
 # --preview straight after --amend <orderId> makes the call a preview step.
-# --save, --amend, --order, --cancel and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
+# --save, --amend, --order, --cancel, --orders and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
 # default spec/order-scenarios.json); a plain check without --db answers the cases.
 # The --db file holds the history of this database's calls (action, order id and request as passed) as JSON; a call
 # is answered with the expected result of step k of the first scenario whose steps 1..k equal that history plus this
@@ -22,6 +23,8 @@
 # Scenario mutations, each naming one step as OS-NN.S:
 #   FAKE_STEP_DECISION sets result.decision to "hold"; FAKE_STEP_ERROR answers ORDER_NOT_FOUND with exit 3
 #   instead of the body; FAKE_STEP_QTY adds 1 to lines[0].quantity; FAKE_PREVIEW_SAVED sets a preview's saved to true.
+#   FAKE_LIST_BY_NUMBER (any value) answers every list with its elements ordered by order number, newest number first.
+# A list call (--orders) is answered with the matched step's array body (the list its history so far implies).
 # Positional $args on purpose: a param block would treat --data as an abbreviated parameter name.
 # An omitted --as-of ($null) is not the same as an empty one ('').
 $AsOf = $null
@@ -39,8 +42,8 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
     elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
     elseif ($a -ceq '--db') { $i++; $DbPath = [string]$args[$i] }
-    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel') {
-        $ScenarioAction = if ($a -ceq '--order') { 'read' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i]
+    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel' -or $a -ceq '--orders') {
+        $ScenarioAction = if ($a -ceq '--order') { 'read' } elseif ($a -ceq '--orders') { 'list' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i]
         if ($a -ceq '--amend' -and [string]$args[$i + 1] -ceq '--preview') { $ScenarioAction = 'preview'; $i++ }
     }
     elseif ($a -ceq '--allow-partial') { $AllowPartial = $true }
@@ -83,7 +86,7 @@ if ($ScenarioAction) {
             foreach ($l in @($r.originalLines)) { if ($null -ne $l) { $original += , @([string]$l.productId, [string]$l.quantity) } }
         }
         $orderId = if ($null -ne $step.orderId) { [string]$step.orderId } else { '' }
-        $customer = if ($null -ne $r -and $null -ne $r.customerId) { [string]$r.customerId } else { '' }
+        $customer = if ($null -ne $r -and $null -ne $r.customerId) { [string]$r.customerId } elseif ($null -ne $step.customerId) { [string]$step.customerId } else { '' }
         $asOf = if ($null -ne $r) { $r.asOfDate } else { $null }
         $total = if ($null -ne $r -and $null -ne $r.orderTotal) { [string]$r.orderTotal } else { '' }
         return Get-CallSignature $step.action $orderId $customer $asOf ($null -ne $r -and $r.allowPartial -eq $true) $lines $total $original
@@ -93,9 +96,9 @@ if ($ScenarioAction) {
         $raw = Get-Content -LiteralPath $DbPath -Raw -Encoding UTF8
         if ($raw -and $raw.Trim()) { $history = @($raw | ConvertFrom-Json) }
     }
-    $callOrder = if ($ScenarioAction -ceq 'save' -or $ScenarioAction -ceq 'check') { '' } else { $ScenarioArg }
-    $callCustomer = if ($ScenarioAction -ceq 'save') { $ScenarioArg } elseif ($ScenarioAction -ceq 'check') { [string]$positional[0] } else { '' }
-    $callAsOf = if ($ScenarioAction -ceq 'read' -or $ScenarioAction -ceq 'cancel') { $null } else { $AsOf }
+    $callOrder = if ($ScenarioAction -ceq 'save' -or $ScenarioAction -ceq 'check' -or $ScenarioAction -ceq 'list') { '' } else { $ScenarioArg }
+    $callCustomer = if ($ScenarioAction -ceq 'save' -or $ScenarioAction -ceq 'list') { $ScenarioArg } elseif ($ScenarioAction -ceq 'check') { [string]$positional[0] } else { '' }
+    $callAsOf = if ($ScenarioAction -ceq 'read' -or $ScenarioAction -ceq 'cancel' -or $ScenarioAction -ceq 'list') { $null } else { $AsOf }
     $callTotal = if ($ScenarioAction -ceq 'check' -and $positional.Count -gt 1) { [string]$positional[1] } else { '' }
     $callSignature = Get-CallSignature $ScenarioAction $callOrder $callCustomer $callAsOf $AllowPartial $FakeLines $callTotal $FakeOriginal
     $matchedStep = $null
@@ -123,6 +126,11 @@ if ($ScenarioAction) {
     }
     if ($null -ne $expect.body) {
         $body = $expect.body
+        if ($ScenarioAction -ceq 'list') {
+            $items = @($body)
+            if ($env:FAKE_LIST_BY_NUMBER) { $items = @($items | Sort-Object { [int]$_.orderId } -Descending) }
+            Write-FakeOutput (ConvertTo-Json -InputObject $items -Compress -Depth 8) $exit
+        }
         if ($env:FAKE_STEP_DECISION -and $env:FAKE_STEP_DECISION -ceq $matchedId) { $body.result.decision = 'hold' }
         if ($env:FAKE_STEP_QTY -and $env:FAKE_STEP_QTY -ceq $matchedId) { $body.lines[0].quantity += 1 }
         if ($env:FAKE_PREVIEW_SAVED -and $env:FAKE_PREVIEW_SAVED -ceq $matchedId -and $ScenarioAction -ceq 'preview') { $body.saved = $true }

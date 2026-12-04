@@ -2,10 +2,11 @@
 <#
 Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) and then the shared order
 scenarios (-ScenariosPath, default spec/order-scenarios.json; '' runs none) against Delphi, C# and Rust.
-A scenario starts from an empty database and runs its save / amend / read / check / cancel / preview steps in order.
+A scenario starts from an empty database and runs its save / amend / read / check / cancel / preview / list steps in order.
 A check step is a plain credit check (the cases' request path, or on Delphi the cases' arguments plus the scenario's
 --db); a cancel step is POST /api/orders/{id}/cancellation with body {} (on Delphi, --cancel <id>); a preview step is
-POST /api/orders/{id}/amendment-checks with an amendment's body (on Delphi, --amend <id> --preview). Delphi gets a new
+POST /api/orders/{id}/amendment-checks with an amendment's body (on Delphi, --amend <id> --preview); a list step is
+GET /api/customers/{customerId}/orders (on Delphi, --orders <customerId>), whose 200 body is an array. Delphi gets a new
 temporary --db file per scenario, deleted afterwards; the APIs are reset with POST /api/test/reset before the cases
 (so the cases always run against an empty database) and before each scenario, which needs the API to be started with
 --allow-reset. Delphi exits map to statuses: 0 is 200 (201 for a save whose body says saved), 2 is 400, 3 is 404 and
@@ -93,7 +94,7 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
 }
 
 # One scenario step on the command line, against the scenario's own database file. A check step is a plain check
-# with the cases' arguments plus --db; a preview step is an amendment's arguments with --preview after --amend <id>.
+# with the cases' arguments plus --db; a preview step is an amendment's arguments with --preview after --amend <id>; a list step is --orders <customerId>.
 # Exit 0 is 201 for a save whose body says saved, else 200 (a preview's always); exit 2 is 400; exit 3 is 404; exit 4
 # is 409.
 function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]$db, $step) {
@@ -102,6 +103,8 @@ function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]
     $request = Get-Prop $step 'request'
     if ($step.action -ceq 'read') {
         $cliArgs += @('--order', [string]$step.orderId)
+    } elseif ($step.action -ceq 'list') {
+        $cliArgs += @('--orders', [string]$step.customerId)
     } elseif ($step.action -ceq 'cancel') {
         $cliArgs += @('--cancel', [string]$step.orderId)
     } else {
@@ -154,14 +157,16 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
     return @{ Status = [int]$resp.StatusCode; Text = $text }
 }
 
-# One scenario step against an API: save, amend, read, check, cancel or preview. Bodies are built as Invoke-ApiCase
-# builds them; a check step is a plain credit check through Invoke-ApiCase, a cancel step posts {} as
+# One scenario step against an API: save, amend, read, check, cancel, preview or list. Bodies are built as Invoke-ApiCase
+# builds them; a list step gets the customer's orders; a check step is a plain credit check through Invoke-ApiCase, a cancel step posts {} as
 # application/json, and a preview step posts an amendment's body to the order's amendment-checks.
 function Invoke-ApiStep([string]$baseUrl, $step) {
     if ($step.action -ceq 'check') { return Invoke-ApiCase $baseUrl $step.request }
     $root = $baseUrl.TrimEnd('/')
     if ($step.action -ceq 'read') {
         $resp = Invoke-WebRequest -Uri "$root/api/orders/$($step.orderId)" -Method Get -SkipHttpErrorCheck
+    } elseif ($step.action -ceq 'list') {
+        $resp = Invoke-WebRequest -Uri "$root/api/customers/$([uri]::EscapeDataString([string]$step.customerId))/orders" -Method Get -SkipHttpErrorCheck
     } elseif ($step.action -ceq 'cancel') {
         $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes('{}')
         $resp = Invoke-WebRequest -Uri "$root/api/orders/$($step.orderId)/cancellation" -Method Post -Body $bytes `
@@ -285,7 +290,8 @@ function Compare-Field([string]$target, [string]$caseId, [string]$path, $expecte
 # Checks one scenario step. A step expects either a body (compared field by field) or an errorCode.
 function Test-Step([string]$target, [string]$stepId, $step, $res) {
     $actualBody = $null
-    try { $actualBody = $res.Text | ConvertFrom-Json -Depth 8 } catch { }
+    # -NoEnumerate keeps [] and a one-element array an array (a list step's body).
+    try { $actualBody = $res.Text | ConvertFrom-Json -Depth 8 -NoEnumerate } catch { }
     $expect = $step.expect
     if ($res.Status -ne $expect.status) {
         $firstErr = (([string]$res.Stderr) -split "`r?`n")[0].Trim()
@@ -297,7 +303,10 @@ function Test-Step([string]$target, [string]$stepId, $step, $res) {
     }
     if ($null -ne (Get-Prop $expect 'body')) {
         if ($null -eq $actualBody) {
-            Add-Failure $target $stepId 'body' 'JSON object' $res.Text
+            Add-Failure $target $stepId 'body' ($(if ($expect.body -is [array]) { 'JSON array' } else { 'JSON object' })) $res.Text
+        } elseif ($expect.body -is [array]) {
+            # A list step: an array body, compared by count, then element by element as body[<i>].<field>.
+            if ($actualBody -isnot [array]) { Add-FailureLine $target $stepId 'body' 'not a JSON array' } else { Compare-Field $target $stepId 'body' $expect.body $actualBody }
         } elseif (-not (Test-JsonObject $actualBody)) {
             Add-FailureLine $target $stepId 'body' 'not a JSON object'
         } elseif ($actualBody.PSObject.Properties.Name -ccontains 'error') {
