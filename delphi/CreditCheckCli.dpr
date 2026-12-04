@@ -151,7 +151,8 @@ begin
     Exit;
   if (Args[I] = '--save') or (Args[I] = '--amend') then
   begin
-    if not Req.HasDb then
+    // --preview is only valid straight after --amend <orderId>, never as an id.
+    if not Req.HasDb or (Args[I + 1] = '--preview') then
       Exit;
     if Args[I] = '--save' then
     begin
@@ -172,7 +173,7 @@ begin
     if (N < I + 3) or (Args[I] <> '--line') then
       Exit;
   end
-  else if (Args[I] = '--order') or (Args[I] = '--cancel') then
+  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--preview') then
     Exit
   else
   begin
