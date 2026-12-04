@@ -123,6 +123,14 @@ type
     procedure CancelledOrderFreesStockOtherCustomersStillHold;
     [Test]
     procedure NoStoreMeansNoOpenOrders;
+    [Test]
+    procedure PreviewAnswersAsTheAmendmentAndWritesNothing;
+    [Test]
+    procedure HeldPreviewWritesNothing;
+    [Test]
+    procedure PreviewWithAllowPartialMatchesTheAmendment;
+    [Test]
+    procedure PreviewOfCancelledOrMissingOrderRaisesAndReleasesTheStore;
   end;
 
   [TestFixture]
@@ -920,6 +928,111 @@ begin
   Assert.IsTrue(S.Cancelled);
   Assert.AreEqual(Int64(21000), S.OrderTotalCents);
   Assert.AreEqual(20, S.Lines[0].Quantity);
+end;
+
+procedure AssertSameResult(const Expected, Actual: TCreditCheckResult);
+var
+  I: Integer;
+begin
+  Assert.IsTrue(Expected.Decision = Actual.Decision);
+  Assert.AreEqual(Expected.ReasonCode, Actual.ReasonCode);
+  Assert.AreEqual(Expected.ReasonText, Actual.ReasonText);
+  Assert.AreEqual(Expected.OrderTotalCents, Actual.OrderTotalCents);
+  Assert.AreEqual(Expected.AvailableCreditCents, Actual.AvailableCreditCents);
+  Assert.AreEqual(Expected.ShortfallCents, Actual.ShortfallCents);
+  Assert.AreEqual(Expected.HasAmendment, Actual.HasAmendment);
+  Assert.AreEqual(Expected.OriginalTotalCents, Actual.OriginalTotalCents);
+  Assert.AreEqual(Expected.AmendmentDeltaCents, Actual.AmendmentDeltaCents);
+  Assert.AreEqual(Expected.HasPartialTotals, Actual.HasPartialTotals);
+  Assert.AreEqual(Expected.ShipTotalCents, Actual.ShipTotalCents);
+  Assert.AreEqual(Expected.BackOrderTotalCents, Actual.BackOrderTotalCents);
+  Assert.AreEqual(Length(Expected.Lines), Length(Actual.Lines));
+  for I := 0 to High(Expected.Lines) do
+  begin
+    Assert.AreEqual(Expected.Lines[I].ProductId, Actual.Lines[I].ProductId);
+    Assert.AreEqual(Expected.Lines[I].Quantity, Actual.Lines[I].Quantity);
+    Assert.AreEqual(Expected.Lines[I].AllocatedQuantity, Actual.Lines[I].AllocatedQuantity);
+    Assert.AreEqual(Expected.Lines[I].ShortQuantity, Actual.Lines[I].ShortQuantity);
+  end;
+end;
+
+procedure TSavedOrderLayerTests.PreviewAnswersAsTheAmendmentAndWritesNothing;
+var
+  P, A: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '55'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  P := PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P001', '58'), FAsOf, False);
+  Assert.IsFalse(P.Saved);
+  Assert.AreEqual(Int64(1), P.OrderId);
+  Assert.IsTrue(P.Result.Decision = dcApprove);
+  Assert.AreEqual('Approved: order is within available credit of $3,000.00. ' +
+    'The amendment adds $27.00.', P.Result.ReasonText);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(Int64(49500), S.OrderTotalCents);
+  Assert.AreEqual(55, S.Lines[0].Quantity);
+  A := AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P001', '58'), FAsOf, False);
+  Assert.IsTrue(A.Saved);
+  AssertSameResult(P.Result, A.Result);
+end;
+
+procedure TSavedOrderLayerTests.HeldPreviewWritesNothing;
+var
+  P: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P003', '140'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  P := PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P003', '160'), FAsOf, False);
+  Assert.IsFalse(P.Saved);
+  Assert.IsTrue(P.Result.Decision = dcHold);
+  Assert.AreEqual(Int64(19840), P.Result.ShortfallCents);
+  Assert.AreEqual('Held: order exceeds available credit of $3,000.00 by $198.40. ' +
+    'The amendment adds $399.80.', P.Result.ReasonText);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(Int64(279860), S.OrderTotalCents);
+  Assert.AreEqual(140, S.Lines[0].Quantity);
+end;
+
+procedure TSavedOrderLayerTests.PreviewWithAllowPartialMatchesTheAmendment;
+var
+  P, A: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '40'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  P := PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P001', '61'), FAsOf, True);
+  Assert.IsFalse(P.Saved);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(40, S.Lines[0].Quantity);
+  A := AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P001', '61'), FAsOf, True);
+  Assert.IsTrue(A.Saved);
+  Assert.IsTrue(P.Result.HasPartialTotals);
+  AssertSameResult(P.Result, A.Result);
+end;
+
+procedure TSavedOrderLayerTests.PreviewOfCancelledOrMissingOrderRaisesAndReleasesTheStore;
+var
+  S, Ghost, C: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsTrue(FStore.CancelOrder(1, C) = crCancelled);
+  Assert.WillRaise(
+    procedure
+    begin
+      PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P001', '15'), FAsOf, False);
+    end, EStoredOrderCancelled);
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
+  Ghost := S;
+  Ghost.OrderId := 7;
+  Assert.WillRaise(
+    procedure
+    begin
+      PreviewAmendment(FStore, Ghost, FCustomer, FProducts, Priced('P001', '15'), FAsOf, False);
+    end, EStoredOrderNotFound);
+  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
 end;
 
 procedure TSavedOrderLayerTests.CancelledOrderFreesStockOtherCustomersStillHold;
