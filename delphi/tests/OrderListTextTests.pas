@@ -30,6 +30,8 @@ type
     procedure OpenOrderWithOneLine;
     [Test]
     procedure CancelledUndatedOrderShowsFirstTwoLinesAndMore;
+    [Test]
+    procedure ExactlyTwoLinesShowNoMore;
   end;
 
 implementation
@@ -96,6 +98,19 @@ begin
   Assert.AreEqual('1 ' + #$00B7 + ' ' + #$2014 + ' ' + #$00B7 + ' cancelled ' + #$00B7 +
     ' $250.00 ' + #$00B7 + ' P001 ' + #$00D7 + ' 20, P003 ' + #$00D7 + ' 5 +1 more',
     SavedOrderText(O));
+end;
+
+procedure TOrderListTextTests.ExactlyTwoLinesShowNoMore;
+var
+  O: TListedOrder;
+begin
+  O := Default(TListedOrder);
+  O.OrderId := 4;
+  O.OrderDate := '2026-12-03';
+  O.OrderTotalCents := 25000;
+  O.Lines := [Line('P001', 20), Line('P003', 5)];
+  Assert.AreEqual('4 ' + #$00B7 + ' 3 Dec 2026 ' + #$00B7 + ' open ' + #$00B7 + ' $250.00 ' +
+    #$00B7 + ' P001 ' + #$00D7 + ' 20, P003 ' + #$00D7 + ' 5', SavedOrderText(O));
 end;
 
 initialization

@@ -536,7 +536,9 @@ adds $27.00.` and `Preview of order 1: nothing was saved.`:
 
 For release 10, the saved orders list on each screen. The Delphi form has customer C002 and the
 Saved orders drop-down closed, showing its item `2 · 3 Dec 2026 · cancelled · $199.90 · P003 × 10`
-(the line grid is empty and no order is loaded):
+(the line grid is empty and no order is loaded). The driver staged this state: it set the item
+with `CB_SETCURSEL` and did not load it, which normal use never reaches, because a pick loads the
+order and puts the prompt back:
 
 ![Delphi desktop app showing the Saved orders drop-down closed on order 2, 3 Dec 2026, cancelled, $199.90, P003 x 10](docs/screenshots/delphi-saved-orders.png)
 
@@ -562,6 +564,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-held-order-saved-bug.ps1
 ./scripts/demo-own-order-counted-bug.ps1
 ./scripts/demo-preview-saves-bug.ps1
+./scripts/demo-listed-by-number-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -572,11 +575,12 @@ an API started with `--allow-reset` and a scratch database, for example
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
-scenarios, and stops the APIs again (also on failure), then runs all nine failure demonstrations. The APIs run
+scenarios, and stops the APIs again (also on failure), then runs all ten failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
-for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total. It refuses to start
-if port 5101, 5102 or 5194 to 5199 is already in use, so stop any API you started manually first.
+for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total, and for `--orders` without `--db`,
+with `--save` after it, or with `--save` before it. It refuses to start
+if port 5101, 5102 or 5193 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -1090,9 +1094,23 @@ the 55 to 58 addition of OS-23; the other scenarios reach the screens only throu
 
 Not proven for release 10: Delphi and all ten demos were run on this machine only (CI runs C# and
 Rust); hosted CI has not yet run on release 10. The Delphi form (through window messages) and the
-browser page (in headless Edge, against the C# backend) were driven by script through the saved
-orders list; hand checks of the two screens are still to be done by Dmitry. The screenshots show
-one state each, with the drop-down closed; the scenarios OS-28 to OS-30 reach the screens only
+browser page (in headless Edge, against both the C# and the Rust backend, with identical results)
+were driven by script through the saved orders list; hand checks of the two screens are still to
+be done by Dmitry. A pick loads an order only when it is deliberate: a click on an item or Enter
+in the open list, or, on the form, the driver's selection change on the closed control. Keyboard
+and mouse-wheel use of the drop-down cannot be driven by the scripted messages the Delphi form
+check is allowed to send, so it is left for Dmitry's hand check: on the closed control the
+arrow, Home, End and Page keys should open the list instead of moving the selection, the wheel
+should do nothing, moving inside the open list should load nothing, and Enter or a click should
+load exactly one order. On the page, a headless Edge check (Chrome DevTools Protocol key events)
+showed that ArrowUp, ArrowDown, Home, End, PageUp and PageDown on the focused closed select leave
+it on its prompt and make no `/api/orders/` request (a plain select given the same ArrowDown
+moves and fires `change`), that a programmatic pick (value set, `change` dispatched) loads, and
+that the page stays locked until the latest of two overlapping list requests has answered. It did
+not show the native popup itself (a headless browser does not draw it), so the keys inside the
+open list, and typing a letter or digit on the closed control, are also left for the hand check.
+The screenshots show one state each, with the drop-down closed (the Delphi one staged by the
+driver, as its caption says); the scenarios OS-28 to OS-30 reach the screens only
 through the API checks. That an amendment keeps its order's date, and that an older file's orders
 are listed with no date, are shown by unit tests, not by the shared scenarios.
 

@@ -171,6 +171,8 @@ type
     procedure StoredOrderJson;
     [Test]
     procedure CancelledStoredOrderJsonOs19;
+    [Test]
+    procedure UndatedListedOrderJsonWritesNullDate;
   end;
 
 implementation
@@ -1439,6 +1441,19 @@ begin
   Assert.IsTrue(FStore.TryLoadOrder(1, S));
   Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,' +
     '"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
+end;
+
+procedure TSavedOrderJsonTests.UndatedListedOrderJsonWritesNullDate;
+var
+  L: TArray<TListedOrder>;
+begin
+  SetLength(L, 1);
+  L[0] := Default(TListedOrder);
+  L[0].OrderId := 5;
+  L[0].OrderTotalCents := 25000;
+  L[0].Lines := [MakeLine('P001', 20)];
+  Assert.AreEqual('[{"orderId":5,"orderDate":null,"cancelled":false,"orderTotalCents":25000,' +
+    '"lines":[{"productId":"P001","quantity":20}]}]', ListedOrdersToJson(L));
 end;
 
 initialization

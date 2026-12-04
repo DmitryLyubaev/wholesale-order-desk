@@ -131,6 +131,7 @@ object frmMain: TfrmMain
     Width = 71
     Height = 15
     Caption = 'Saved orders'
+    FocusControl = cbSavedOrders
   end
   object cbCustomer: TComboBox
     Left = 100
@@ -147,8 +148,10 @@ object frmMain: TfrmMain
     Width = 524
     Height = 23
     Style = csDropDownList
-    TabOrder = 15
+    TabOrder = 1
     OnChange = cbSavedOrdersChange
+    OnCloseUp = cbSavedOrdersCloseUp
+    OnKeyDown = cbSavedOrdersKeyDown
   end
   object cbProduct: TComboBox
     Left = 100
@@ -156,7 +159,7 @@ object frmMain: TfrmMain
     Width = 330
     Height = 23
     Style = csDropDownList
-    TabOrder = 1
+    TabOrder = 2
     OnChange = cbProductChange
   end
   object edQuantity: TEdit
@@ -164,7 +167,7 @@ object frmMain: TfrmMain
     Top = 134
     Width = 60
     Height = 23
-    TabOrder = 2
+    TabOrder = 3
   end
   object btnAddLine: TButton
     Left = 546
@@ -172,7 +175,7 @@ object frmMain: TfrmMain
     Width = 78
     Height = 25
     Caption = 'Add'
-    TabOrder = 3
+    TabOrder = 4
     OnClick = btnAddLineClick
   end
   object lvLines: TListView
@@ -222,7 +225,7 @@ object frmMain: TfrmMain
       end>
     ReadOnly = True
     RowSelect = True
-    TabOrder = 4
+    TabOrder = 5
     ViewStyle = vsReport
   end
   object btnRemoveLine: TButton
@@ -231,7 +234,7 @@ object frmMain: TfrmMain
     Width = 100
     Height = 25
     Caption = 'Remove line'
-    TabOrder = 5
+    TabOrder = 6
     OnClick = btnRemoveLineClick
   end
   object edOrderTotal: TEdit
@@ -239,7 +242,7 @@ object frmMain: TfrmMain
     Top = 364
     Width = 100
     Height = 23
-    TabOrder = 7
+    TabOrder = 8
   end
   object btnCheck: TButton
     Left = 534
@@ -248,7 +251,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Check'
     Default = True
-    TabOrder = 10
+    TabOrder = 11
     OnClick = btnCheckClick
   end
   object dtAsOf: TDateTimePicker
@@ -258,7 +261,7 @@ object frmMain: TfrmMain
     Height = 23
     Date = 46000.000000000000000000
     Time = 46000.000000000000000000
-    TabOrder = 8
+    TabOrder = 9
     OnChange = dtAsOfChange
   end
   object chkShipPartial: TCheckBox
@@ -268,7 +271,7 @@ object frmMain: TfrmMain
     Height = 19
     Caption = 'Ship what'#39's in stock'
     Enabled = False
-    TabOrder = 9
+    TabOrder = 10
     OnClick = chkShipPartialClick
   end
   object btnAmend: TButton
@@ -278,7 +281,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Start amendment'
     Enabled = False
-    TabOrder = 6
+    TabOrder = 7
     OnClick = btnAmendClick
   end
 
@@ -300,7 +303,7 @@ object frmMain: TfrmMain
     Top = 397
     Width = 80
     Height = 23
-    TabOrder = 12
+    TabOrder = 13
   end
   object btnLoadOrder: TButton
     Left = 188
@@ -308,7 +311,7 @@ object frmMain: TfrmMain
     Width = 90
     Height = 25
     Caption = 'Load order'
-    TabOrder = 13
+    TabOrder = 14
     OnClick = btnLoadOrderClick
   end
   object btnCancelOrder: TButton
@@ -318,7 +321,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Cancel order'
     Enabled = False
-    TabOrder = 14
+    TabOrder = 15
     OnClick = btnCancelOrderClick
   end
   object btnSave: TButton
@@ -328,7 +331,7 @@ object frmMain: TfrmMain
     Height = 25
     Caption = 'Save order'
     Enabled = False
-    TabOrder = 11
+    TabOrder = 12
     OnClick = btnSaveClick
   end
 end

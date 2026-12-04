@@ -434,6 +434,7 @@
   }
 
   var busy = false;
+  var lockCount = 0; // requests that hold the page; busy is true while any does
   var savedOrdersToken = 0; // bumped by every refresh, so only the latest answer is shown
 
   // Save order, Save amendment, Cancel order, Load order and the preview (Check with an order
@@ -441,10 +442,17 @@
   // has been handled, as the Delphi form does during the call: every input and button is
   // disabled (the form's fieldset and the backend switch), so the answer always applies to the
   // screen it was sent from.
+  // A counter, not a flag: overlapping requests (a list request and a Load answer) each hold the
+  // lock, and the page unlocks only when the last one lets go.
+  function holdBusy(on) {
+    lockCount = Math.max(0, lockCount + (on ? 1 : -1));
+    busy = lockCount > 0;
+  }
+
   function blockPage(on) {
-    busy = on;
-    els.controls.disabled = on;
-    Array.prototype.forEach.call(els.buttons, function (b) { b.disabled = on; });
+    holdBusy(on);
+    els.controls.disabled = busy;
+    Array.prototype.forEach.call(els.buttons, function (b) { b.disabled = busy; });
     updateButtons();
   }
 
@@ -524,9 +532,9 @@
     blockPage(true);
 
     function finish(list) {
+      // Only the latest request shows its answer; every request lets go of its own lock.
+      if (token === savedOrdersToken) showSavedOrders(list, !list);
       blockPage(false);
-      if (token !== savedOrdersToken) return;
-      showSavedOrders(list, !list);
     }
     fetch(BACKENDS[used].base + "/api/customers/" + encodeURIComponent(customerId) + "/orders")
       .then(function (r) {
@@ -780,7 +788,7 @@
     if (busy || !customerId) return;
     clearResult();
     sentChange = changeToken;
-    busy = true;
+    holdBusy(true);
     updateButtons();
 
     var payload = { customerId: customerId, asOfDate: asOfDate };
@@ -803,7 +811,7 @@
         });
       })
       .then(function (res) {
-        busy = false;
+        holdBusy(false);
         updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         var err = res.body && res.body.error;
@@ -813,7 +821,7 @@
           showError(errorText(res.status, err));
         }
       }, function () {
-        busy = false;
+        holdBusy(false);
         updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
@@ -855,6 +863,17 @@
   });
   els.customer.addEventListener("change", function () {
     cancelAmendment(); renderSummary(); clearResult(); refreshSavedOrders();
+  });
+  // On the closed drop-down the arrow, Home, End and Page keys open the list instead of moving
+  // the selection, because a move would be a pick and would load the order. Alt+Down and F4
+  // are left alone. Only a click or Enter in the open list (or a script) fires "change".
+  els.savedOrders.addEventListener("keydown", function (e) {
+    if (e.altKey) return;
+    if (["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].indexOf(e.key) === -1) return;
+    e.preventDefault();
+    try {
+      if (typeof els.savedOrders.showPicker === "function") els.savedOrders.showPicker();
+    } catch (err) { /* the picker cannot open here; the key still does not move the selection */ }
   });
   // Picking a saved order puts its number in the box and loads it as Load order does; the
   // drop-down goes back to its prompt.
