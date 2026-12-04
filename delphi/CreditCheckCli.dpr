@@ -182,7 +182,7 @@ begin
   end;
   if Args[I] <> '--line' then
   begin
-    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') then
+    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);

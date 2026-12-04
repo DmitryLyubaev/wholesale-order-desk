@@ -93,7 +93,7 @@
     return "No order " + (valid ? String(Number(text)) : text) + ".";
   }
 
-  // Message line when an amend or a cancel finds the loaded order cancelled (409
+  // Message line when an amend, a preview or a cancel finds the loaded order cancelled (409
   // ORDER_CANCELLED) or no longer stored (404 ORDER_NOT_FOUND, only after a reset); either
   // ends the amendment. Null for any other answer.
   function orderGoneMessage(orderId, status, err) {
@@ -398,7 +398,8 @@
 
   var busy = false;
 
-  // Save order, Save amendment, Cancel order and Load order block the page until their answer
+  // Save order, Save amendment, Cancel order, Load order and the preview (Check with an order
+  // loaded) block the page until their answer
   // has been handled, as the Delphi form does during the call: every input and button is
   // disabled (the form's fieldset and the backend switch), so the answer always applies to the
   // screen it was sent from.
@@ -660,7 +661,8 @@
         blockPage(false);
         var b = res.body;
         var gone = orderGoneMessage(orderId, res.status, b && b.error);
-        if (res.status === 200 && b && typeof b.saved === "boolean" && b.result) {
+        if (res.status === 200 && b && b.saved === false && b.result) {
+          // A preview never saves; any other answer is a backend error, not "nothing was saved".
           showResult(b.result, used);
           showSaved(previewMessage(orderId));
         } else if (gone) {

@@ -572,6 +572,8 @@ begin
         Outcome := AmendSavedOrder(FStore, Stored, Customer, FProducts, Priced, AsOf,
           chkShipPartial.Checked);
     end
+    else if Preview then
+      Exit { a preview never saves a new order }
     else
       Outcome := SaveCheckedOrder(FStore, Customer, FProducts, Priced, AsOf,
         chkShipPartial.Checked);

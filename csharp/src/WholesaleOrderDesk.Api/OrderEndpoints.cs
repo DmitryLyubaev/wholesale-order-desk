@@ -138,7 +138,7 @@ public static class OrderEndpoints
         root.EnumerateObject().Any() ? null : new CancelRequest();
 
     /// <summary>
-    /// Save, amend and cancel take only a body whose media type is application/json: the text before the first ';',
+    /// Save, amend, preview and cancel take only a body whose media type is application/json: the text before the first ';',
     /// trimmed, in any case. Parameters (such as charset) are not read, as in the Rust API. A missing header is not JSON.
     /// </summary>
     private static bool IsJson(HttpRequest request) =>

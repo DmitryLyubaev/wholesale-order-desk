@@ -361,8 +361,9 @@ amendment would give at that moment, and nothing is saved.
   `--db`: the same output and exit codes as `--amend` (0, 2, 3, 4), with `saved` false and
   nothing written. `--preview` without `--amend`, or with `--save`, exits 1 (so does `--amend`
   without `--db`, as before). The parser reads arguments by position, so `--preview` in the
-  customer position needed its own rule: it would otherwise have been read as a customer id and
-  exited 3.
+  customer, order-id or order-total position needed its own rule: it would otherwise have been
+  read as a customer id or order id and exited 3, or as an order total and exited 2. All of
+  these exit 1, and `check-all.ps1` asserts it.
 - **Screens.** Check is enabled again while a saved order is loaded, exactly when Save amendment
   is (so a loaded order never falls back to the typed-total check), and previews. It sends what
   Save amendment would send and shows the result as a check does, with the line `Preview of order
@@ -503,7 +504,7 @@ Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shar
 scenarios, and stops the APIs again (also on failure), then runs all nine failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
-for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend` or with `--save`. It refuses to start
+for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total. It refuses to start
 if port 5101, 5102 or 5194 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
