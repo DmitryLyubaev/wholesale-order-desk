@@ -265,6 +265,71 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     }
 
     [Fact]
+    public async Task ListAnswersTheCustomersOrdersNewestFirst()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await Save(Lines("P001", 20))).StatusCode);
+        // An order from an older file: no date.
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_factory.DbPath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT INTO orders (order_id, customer_id, order_total_cents, order_date) VALUES (9, 'C002', 9995, NULL);" +
+                "INSERT INTO order_lines VALUES (9, 1, 'P003', 5);";
+            command.ExecuteNonQuery();
+        }
+        var resp = await _client.GetAsync("/api/customers/C002/orders");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(
+            """[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},""" +
+            """{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]""",
+            await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ListOfUnknownCustomerIs404()
+    {
+        foreach (var id in new[] { "C099", "c002" })
+            await AssertError(await _client.GetAsync($"/api/customers/{id}/orders"), HttpStatusCode.NotFound,
+                "CUSTOMER_NOT_FOUND", $"No customer with id '{id}'.");
+    }
+
+    [Fact]
+    public async Task ListOfCustomerWithNoOrdersIsEmpty()
+    {
+        var resp = await _client.GetAsync("/api/customers/C003/orders");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal("[]", await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ListTakesNoWriteLock()
+    {
+        await Save(Lines("P001", 20));
+        using var blocker = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_factory.DbPath};Pooling=False");
+        blocker.Open();
+        try
+        {
+            using (var begin = blocker.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE";
+                begin.ExecuteNonQuery();
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var resp = await _client.GetAsync("/api/customers/C002/orders");
+            watch.Stop();
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"list took {watch.Elapsed}");
+        }
+        finally
+        {
+            using var rollback = blocker.CreateCommand();
+            rollback.CommandText = "ROLLBACK";
+            rollback.ExecuteNonQuery();
+        }
+    }
+
+    [Fact]
     public async Task SaveErrorsStoreNothing()
     {
         var unknown = await _client.Post("/api/orders",
@@ -373,6 +438,8 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     [InlineData("OS-13")]
     [InlineData("OS-19")]
     [InlineData("OS-20")]
+    [InlineData("OS-28")]
+    [InlineData("OS-29")]
     public async Task ScenarioEndToEnd(string scenarioId)
     {
         var repo = Path.GetDirectoryName(Path.GetDirectoryName(Fixtures.DataPath))!;
@@ -392,6 +459,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
                 "read" => await Read(orderId),
                 "cancel" => await Cancel(orderId),
                 "check" => await _client.Post("/api/credit-checks", request),
+                "list" => await _client.GetAsync($"/api/customers/{step.GetProperty("customerId").GetString()}/orders"),
                 var action => throw new InvalidOperationException($"unknown action {action}"),
             };
             var expect = step.GetProperty("expect");

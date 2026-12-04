@@ -21,6 +21,12 @@ public static class CreditCheckEndpoints
         app.MapGet("/api/customers", () => Results.Json(summaries, Json));
         app.MapGet("/api/products", () => Results.Json(products, Json));
 
+        // The customer's saved orders: a read transaction, so it takes no write lock.
+        app.MapGet("/api/customers/{customerId}/orders", (string customerId) => OrderEndpoints.Guard(() =>
+            Task.FromResult(FindCustomer(customers, customerId, out _) is { } notFound
+                ? notFound
+                : Results.Json(store.ListOrders(customerId), Json))));
+
         app.MapPost("/api/credit-checks", (HttpRequest request) => OrderEndpoints.Guard(async () =>
         {
             // Parsed by hand: model binding would answer with the framework's own 400/415.

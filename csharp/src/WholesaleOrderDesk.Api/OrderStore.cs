@@ -8,6 +8,10 @@ public sealed record StoredLine(string ProductId, int Quantity);
 public sealed record StoredOrder(long OrderId, string CustomerId, long OrderTotalCents, bool Cancelled,
     IReadOnlyList<StoredLine> Lines);
 
+/// <summary>One row of a customer's order list; <paramref name="OrderDate"/> is null for an order from an older file.</summary>
+public sealed record ListedOrder(long OrderId, string? OrderDate, bool Cancelled, long OrderTotalCents,
+    IReadOnlyList<StoredLine> Lines);
+
 public enum CancelResult { Cancelled, NotFound, AlreadyCancelled }
 
 /// <summary>
@@ -33,6 +37,19 @@ public sealed class OrderStore(string path)
             "CREATE TABLE IF NOT EXISTS order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))");
         Run(connection, null,
             "CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id))");
+        // A file from before the order date has no order_date. The check is repeated inside the write transaction
+        // (which holds the write lock), so two programs opening one older file add the column once.
+        if (HasOrderDateColumn(connection, null)) return;
+        using var tx = connection.BeginTransaction(deferred: false);
+        if (!HasOrderDateColumn(connection, tx)) Run(connection, tx, "ALTER TABLE orders ADD COLUMN order_date TEXT");
+        tx.Commit();
+    }
+
+    private static bool HasOrderDateColumn(SqliteConnection connection, SqliteTransaction? tx)
+    {
+        using var command = Command(connection, tx,
+            "SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'order_date'");
+        return (long)command.ExecuteScalar()! != 0;
     }
 
     /// <summary>
@@ -44,8 +61,12 @@ public sealed class OrderStore(string path)
     /// <summary>Runs <paramref name="work"/> inside one deferred transaction (as <see cref="Load"/>): it takes no write lock.</summary>
     public T InReadTransaction<T>(Func<OrderTransaction, T> work) => InTransaction(deferred: true, work);
 
-    public long Save(string customerId, long orderTotalCents, IReadOnlyList<StoredLine> lines) =>
-        InWriteTransaction(tx => tx.Save(customerId, orderTotalCents, lines));
+    public long Save(string customerId, long orderTotalCents, IReadOnlyList<StoredLine> lines, string orderDate) =>
+        InWriteTransaction(tx => tx.Save(customerId, orderTotalCents, lines, orderDate));
+
+    /// <summary>Every order of <paramref name="customerId"/>, cancelled ones included, newest date first (see <see cref="OrderTransaction.ListOrders"/>).</summary>
+    public IReadOnlyList<ListedOrder> ListOrders(string customerId) =>
+        InReadTransaction(tx => tx.ListOrders(customerId));
 
     public StoredOrder? Load(long orderId) => InTransaction(deferred: true, tx => tx.Load(orderId));
 
@@ -188,13 +209,54 @@ public sealed class OrderTransaction
         return new OpenOrders(credit, quantities);
     }
 
-    public long Save(string customerId, long orderTotalCents, IReadOnlyList<StoredLine> lines)
+    /// <summary>
+    /// The customer's orders, cancelled ones included, in one query: dated orders first, newest date first, then the
+    /// higher number; undated orders (from an older file) last, higher number first. Lines are in line order.
+    /// </summary>
+    public IReadOnlyList<ListedOrder> ListOrders(string customerId)
+    {
+        var orders = new List<ListedOrder>();
+        var lines = new List<StoredLine>();
+        using var query = Command(
+            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity " +
+            "FROM orders o LEFT JOIN order_lines l ON l.order_id = o.order_id " +
+            "LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.customer_id = $customer" +
+            " ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no",
+            ("$customer", customerId));
+        using var reader = query.ExecuteReader();
+        long? current = null;
+        string? date = null;
+        long total = 0;
+        var cancelled = false;
+        void Finish()
+        {
+            if (current is { } id) orders.Add(new ListedOrder(id, date, cancelled, total, lines.ToList()));
+            lines.Clear();
+        }
+        while (reader.Read())
+        {
+            var id = reader.GetInt64(0);
+            if (id != current)
+            {
+                Finish();
+                current = id;
+                date = reader.IsDBNull(1) ? null : reader.GetString(1);
+                total = reader.GetInt64(2);
+                cancelled = reader.GetInt64(3) != 0;
+            }
+            if (!reader.IsDBNull(4)) lines.Add(new StoredLine(reader.GetString(4), checked((int)reader.GetInt64(5))));
+        }
+        Finish();
+        return orders;
+    }
+
+    public long Save(string customerId, long orderTotalCents, IReadOnlyList<StoredLine> lines, string orderDate)
     {
         long orderId;
         using (var next = Command("SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders"))
             orderId = (long)next.ExecuteScalar()!;
-        Run("INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES ($id, $customer, $total)",
-            ("$id", orderId), ("$customer", customerId), ("$total", orderTotalCents));
+        Run("INSERT INTO orders (order_id, customer_id, order_total_cents, order_date) VALUES ($id, $customer, $total, $date)",
+            ("$id", orderId), ("$customer", customerId), ("$total", orderTotalCents), ("$date", orderDate));
         InsertLines(orderId, lines);
         return orderId;
     }
