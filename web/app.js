@@ -80,6 +80,11 @@
     return "Order " + orderId + (already ? " is cancelled." : " cancelled.");
   }
 
+  // Question asked before Cancel order sends anything; cancelling cannot be undone.
+  function cancelConfirmMessage(orderId) {
+    return "Cancel order " + orderId + "? It cannot be undone.";
+  }
+
   // Message line for an order number that is not stored, as the Delphi form shows it: a valid
   // number (1 to 9 ASCII digits, above 0) by its value ("001" -> "No order 1."), anything
   // else as typed.
@@ -119,7 +124,8 @@
     module.exports = {
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
-      cancelledMessage: cancelledMessage, notFoundMessage: notFoundMessage,
+      cancelledMessage: cancelledMessage, cancelConfirmMessage: cancelConfirmMessage,
+      notFoundMessage: notFoundMessage,
       orderGoneMessage: orderGoneMessage, localDateString: localDateString, errorText: errorText
     };
     return;
@@ -511,12 +517,14 @@
       });
   }
 
-  // Cancels the loaded order. Success, or an answer that the order is already cancelled or
-  // gone, ends the amendment; the customer and lines stay.
+  // Cancels the loaded order after the clerk confirms; declining changes nothing. Success, or
+  // an answer that the order is already cancelled or gone, ends the amendment; the customer
+  // and lines stay.
   function runCancel() {
     var used = backend;
     var orderId = loadedOrderId;
     if (busy || orderId === 0) return;
+    if (!window.confirm(cancelConfirmMessage(orderId))) return;
     clearResult();
     blockPage(true);
 

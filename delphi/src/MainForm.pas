@@ -707,6 +707,10 @@ begin
   if (FStore = nil) or (FLoadedOrderId <= 0) then
     Exit;
   OrderId := FLoadedOrderId;
+  { Cancelling cannot be undone, so ask first; No changes nothing. }
+  if MessageDlg('Cancel order ' + IntToStr(OrderId) + '? It cannot be undone.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
   ClearResult;
   try
     Outcome := FStore.CancelOrder(OrderId, Stored);

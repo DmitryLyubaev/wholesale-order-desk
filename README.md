@@ -244,7 +244,7 @@ open orders count; see below.
 - **Screens.** Both screens gain "Save order" (which becomes "Save amendment" while an order is
   loaded) and an order number with "Load order". Loading an order fills in its customer and
   lines and starts an amendment with those lines as the original. The release 6 "Start
-  amendment" is unchanged.
+  amendment" is unchanged. Release 8 changes what happens after a save (see release 8).
 - **Scenarios.** `spec/order-scenarios.json` holds 12 scenarios (OS-01 to OS-12) of save, amend
   and read steps, each starting from an empty database, with the expected answers written down
   before the code. The checker resets an API before each scenario and gives the Delphi command
@@ -299,8 +299,10 @@ amendment. So that orders do not pile up for ever, the clerk can also cancel a s
   read body; exit 3 is `ORDER_NOT_FOUND`, and the new exit 4 is `ORDER_CANCELLED`, also for
   `--amend` of a cancelled order. A plain check with `--db` counts that file's open orders;
   without `--db` it counts none, so the 102 cases run as before.
-- **Screens.** Both screens gain "Cancel order", available while a saved order is loaded. It shows
-  `Order {n} cancelled.`, ends the amendment and leaves the customer and lines on the screen.
+- **Screens.** Both screens gain "Cancel order", available while a saved order is loaded. It first
+  asks `Cancel order {n}? It cannot be undone.` (Yes / No on the form, OK / Cancel on the page);
+  declining sends nothing and changes nothing. Confirmed, it shows `Order {n} cancelled.`, ends
+  the amendment and leaves the customer and lines on the screen.
   After Save order, and after a saved amendment, the order stays loaded (`Amending order {n} ({N}
   lines)`), so a second click amends it instead of saving a duplicate. Loading a cancelled order
   fills in its customer and lines without starting an amendment and shows `Order {n} is
@@ -310,9 +312,11 @@ amendment. So that orders do not pile up for ever, the clerk can also cancel a s
   Check is disabled on both screens: Save amendment is the check for a loaded order (it shows the
   result and saves only when approved). A plain check counts the loaded order as open while the
   amendment leaves it out, so the two could disagree, and the API has no way to leave an order
-  out of a plain check. On the browser page, every input and button is locked while a save,
-  amend, cancel or load request is in flight, as the Delphi form blocks during its call, so the
-  answer always applies.
+  out of a plain check. A release 6 "Start amendment" used as a dry run of a change to a saved
+  order counts that saved order as open (it is a plain check), so to see an amendment of a saved
+  order, load it and use Save amendment, which saves only when approved. On the browser page,
+  every input and button is locked while a save, amend, cancel or load request is in flight, as
+  the Delphi form blocks during its call, so the answer always applies.
 - **Scenarios.** `spec/order-scenarios.json` now holds 22 scenarios. In a dated amendment (4
   December 2026, recorded in the file's `amendments` entry) every read body in OS-01 to OS-12
   gained `"cancelled": false`, and OS-03.2, OS-12.2 and OS-12.3, which run with order 1 ($210.00)
