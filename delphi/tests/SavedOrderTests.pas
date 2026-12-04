@@ -64,6 +64,18 @@ type
     procedure ReleaseSevenFileIsUpgraded;
     [Test]
     procedure ConcurrentChecksOnlyOneSaveApproved;
+    [Test]
+    procedure SaveStoresTheAsOfDate;
+    [Test]
+    procedure ListIsNewestDateFirstThenHigherNumber;
+    [Test]
+    procedure ListHoldsOnlyThatCustomersOrders;
+    [Test]
+    procedure ListMatchesTheSavedOrderRead;
+    [Test]
+    procedure AmendmentKeepsTheOrderDate;
+    [Test]
+    procedure OlderFileGainsTheColumnAndListsUndatedOrdersLast;
   end;
 
   [TestFixture]
@@ -204,7 +216,7 @@ begin
     Store := TOrderStore.Create(FPath);
     try
       for I := 1 to FCount do
-        Store.SaveOrder('C002', 21000, L);
+        Store.SaveOrder('C002', 21000, L, '2026-12-01');
     finally
       Store.Free;
     end;
@@ -340,8 +352,8 @@ var
 begin
   SetLength(L, 1);
   L[0] := MakeLine('P001', 20);
-  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L));
-  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, L));
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L, '2026-12-01'));
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, L, '2026-12-01'));
 end;
 
 procedure TOrderStoreTests.ResetRestartsNumbering;
@@ -351,11 +363,11 @@ var
 begin
   SetLength(L, 1);
   L[0] := MakeLine('P001', 20);
-  FStore.SaveOrder('C002', 21000, L);
-  FStore.SaveOrder('C002', 21000, L);
+  FStore.SaveOrder('C002', 21000, L, '2026-12-01');
+  FStore.SaveOrder('C002', 21000, L, '2026-12-01');
   FStore.Reset;
   Assert.IsFalse(FStore.TryLoadOrder(1, O));
-  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L));
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L, '2026-12-01'));
 end;
 
 procedure TOrderStoreTests.MissingOrderIsNotLoaded;
@@ -374,7 +386,7 @@ begin
   L[0] := MakeLine('P001', 12);
   L[1] := MakeLine('P001', 8);
   L[2] := MakeLine('P003', 5);
-  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 30995, L));
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 30995, L, '2026-12-01'));
   Assert.IsTrue(FStore.TryLoadOrder(1, O));
   Assert.AreEqual(Int64(1), O.OrderId);
   Assert.AreEqual('C002', O.CustomerId);
@@ -396,7 +408,7 @@ begin
   SetLength(L, 2);
   L[0] := MakeLine('P001', 12);
   L[1] := MakeLine('P003', 5);
-  FStore.SaveOrder('C002', 22595, L);
+  FStore.SaveOrder('C002', 22595, L, '2026-12-01');
   SetLength(M, 1);
   M[0] := MakeLine('P001', 30);
   FStore.ReplaceOrder(1, 31500, M);
@@ -416,12 +428,12 @@ var
 begin
   SetLength(L, 1);
   L[0] := MakeLine('P001', 20);
-  FStore.SaveOrder('C002', 21000, L);
+  FStore.SaveOrder('C002', 21000, L, '2026-12-01');
   FreeAndNil(FStore);
   Other := TOrderStore.Create(FPath);
   try
     Assert.IsTrue(Other.TryLoadOrder(1, O));
-    Assert.AreEqual(Int64(2), Other.SaveOrder('C002', 21000, L));
+    Assert.AreEqual(Int64(2), Other.SaveOrder('C002', 21000, L, '2026-12-01'));
   finally
     Other.Free;
   end;
@@ -439,8 +451,8 @@ begin
   L[0] := MakeLine('P001', 20);
   Other := TOrderStore.Create(FPath);
   try
-    Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L));
-    Assert.AreEqual(Int64(2), Other.SaveOrder('C002', 21000, L));
+    Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, L, '2026-12-01'));
+    Assert.AreEqual(Int64(2), Other.SaveOrder('C002', 21000, L, '2026-12-01'));
     Assert.IsTrue(FStore.TryLoadOrder(2, O));
     Assert.IsTrue(Other.TryLoadOrder(1, O));
   finally
@@ -479,12 +491,12 @@ var
   L: TArray<TStoredLine>;
   Open: TOpenOrders;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   SetLength(L, 2);
   L[0] := MakeLine('P001', 12);
   L[1] := MakeLine('P003', 5);
-  FStore.SaveOrder('C002', 22595, L);
-  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
+  FStore.SaveOrder('C002', 22595, L, '2026-12-01');
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40), '2026-12-01');
   Open := FStore.OpenOrders('C002', 0);
   Assert.AreEqual(Int64(43595), Open.CreditCents);
   Assert.AreEqual(72, OpenQuantityOf(Open, 'P001'));
@@ -503,11 +515,11 @@ var
   L: TArray<TStoredLine>;
   Open: TOpenOrders;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   SetLength(L, 2);
   L[0] := MakeLine('P001', 12);
   L[1] := MakeLine('P003', 5);
-  FStore.SaveOrder('C002', 22595, L);
+  FStore.SaveOrder('C002', 22595, L, '2026-12-01');
   Open := FStore.OpenOrders('C002', 2);
   Assert.AreEqual(Int64(21000), Open.CreditCents);
   Assert.AreEqual(20, OpenQuantityOf(Open, 'P001'));
@@ -520,8 +532,8 @@ var
   Open: TOpenOrders;
 begin
   { Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled. }
-  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
-  FStore.SaveOrder('C002', 10500, OneLine('P001', 10));
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40), '2026-12-01');
+  FStore.SaveOrder('C002', 10500, OneLine('P001', 10), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(2, O) = crCancelled);
   Open := FStore.OpenOrders('C002', 0);
   Assert.AreEqual(Int64(0), Open.CreditCents);
@@ -545,8 +557,8 @@ begin
   SetLength(L, 2);
   L[0] := MakeLine('P003', 5);
   L[1] := MakeLine('P001', 12);
-  FStore.SaveOrder('C004', 22595, L);
-  FStore.SaveOrder('C002', 1999, OneLine('P002', 1));
+  FStore.SaveOrder('C004', 22595, L, '2026-12-01');
+  FStore.SaveOrder('C002', 1999, OneLine('P002', 1), '2026-12-01');
   Open := FStore.OpenOrders('C002', 0);
   Assert.AreEqual(3, Integer(Length(Open.Quantities)));
   Assert.AreEqual('P001', Open.Quantities[0].ProductId);
@@ -561,8 +573,8 @@ procedure TOrderStoreTests.OpenCreditAbove32BitsIsExact;
 var
   Open: TOpenOrders;
 begin
-  FStore.SaveOrder('C002', 3000000000, OneLine('P001', 1));
-  FStore.SaveOrder('C002', 1000000001, OneLine('P001', 1));
+  FStore.SaveOrder('C002', 3000000000, OneLine('P001', 1), '2026-12-01');
+  FStore.SaveOrder('C002', 1000000001, OneLine('P001', 1), '2026-12-01');
   Open := FStore.OpenOrders('C002', 0);
   Assert.AreEqual(Int64(4000000001), Open.CreditCents);
   Assert.AreEqual(2, OpenQuantityOf(Open, 'P001'));
@@ -572,7 +584,7 @@ procedure TOrderStoreTests.CancelThenCancelAgain;
 var
   O: TStoredOrder;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
   Assert.AreEqual(Int64(1), O.OrderId);
   Assert.AreEqual('C002', O.CustomerId);
@@ -586,7 +598,7 @@ procedure TOrderStoreTests.CancellingMissingOrderIsNotFound;
 var
   O: TStoredOrder;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(5, O) = crNotFound);
   Assert.IsTrue(FStore.TryLoadOrder(1, O));
   Assert.IsFalse(O.Cancelled);
@@ -596,8 +608,8 @@ procedure TOrderStoreTests.CancelledOrderLoadsCancelled;
 var
   O: TStoredOrder;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
   Assert.IsTrue(FStore.TryLoadOrder(1, O));
   Assert.IsTrue(O.Cancelled);
@@ -611,10 +623,10 @@ procedure TOrderStoreTests.NumberingContinuesAfterCancellingNewestOs21;
 var
   O: TStoredOrder;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
-  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 9995, OneLine('P003', 5)));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 9995, OneLine('P003', 5), '2026-12-01'));
   Assert.IsTrue(FStore.CancelOrder(2, O) = crCancelled);
-  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 9995, OneLine('P003', 5)));
+  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 9995, OneLine('P003', 5), '2026-12-01'));
   Assert.IsTrue(FStore.TryLoadOrder(2, O));
   Assert.IsTrue(O.Cancelled);
 end;
@@ -623,10 +635,10 @@ procedure TOrderStoreTests.ResetClearsCancellations;
 var
   O: TStoredOrder;
 begin
-  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
   FStore.Reset;
-  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01'));
   Assert.IsTrue(FStore.TryLoadOrder(1, O));
   Assert.IsFalse(O.Cancelled);
 end;
@@ -671,6 +683,160 @@ begin
       Assert.AreEqual(Int64(0), Store.OpenOrders('C002', 0).CreditCents);
     finally
       Store.Free;
+    end;
+  finally
+    DeleteDb(Path);
+  end;
+end;
+
+procedure TOrderStoreTests.SaveStoresTheAsOfDate;
+var
+  L: TArray<TListedOrder>;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-03');
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(1, Integer(Length(L)));
+  Assert.AreEqual('2026-12-03', L[0].OrderDate);
+end;
+
+procedure TOrderStoreTests.ListIsNewestDateFirstThenHigherNumber;
+var
+  L: TArray<TListedOrder>;
+  O: TStoredOrder;
+begin
+  { OS-28: the newest date comes first, not the newest number. }
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01');
+  FStore.SaveOrder('C002', 19990, OneLine('P003', 10), '2026-12-03');
+  FStore.SaveOrder('C002', 15750, OneLine('P001', 15), '2026-12-02');
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(3, Integer(Length(L)));
+  Assert.AreEqual(Int64(2), L[0].OrderId);
+  Assert.AreEqual(Int64(3), L[1].OrderId);
+  Assert.AreEqual(Int64(1), L[2].OrderId);
+  { OS-29: the same date lists the higher number first; a cancelled order stays listed. }
+  FStore.Reset;
+  FStore.SaveOrder('C002', 9995, OneLine('P003', 5), '2026-12-02');
+  FStore.SaveOrder('C002', 11994, OneLine('P003', 6), '2026-12-02');
+  Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(2, Integer(Length(L)));
+  Assert.AreEqual(Int64(2), L[0].OrderId);
+  Assert.IsFalse(L[0].Cancelled);
+  Assert.AreEqual(Int64(1), L[1].OrderId);
+  Assert.IsTrue(L[1].Cancelled);
+end;
+
+procedure TOrderStoreTests.ListHoldsOnlyThatCustomersOrders;
+var
+  L: TArray<TListedOrder>;
+begin
+  FStore.SaveOrder('C002', 7996, OneLine('P003', 4), '2026-12-01');
+  FStore.SaveOrder('C004', 21000, OneLine('P001', 20), '2026-12-01');
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(1, Integer(Length(L)));
+  Assert.AreEqual(Int64(1), L[0].OrderId);
+  L := FStore.ListOrders('C004');
+  Assert.AreEqual(1, Integer(Length(L)));
+  Assert.AreEqual(Int64(2), L[0].OrderId);
+  Assert.AreEqual(0, Integer(Length(FStore.ListOrders('C003'))));
+end;
+
+procedure TOrderStoreTests.ListMatchesTheSavedOrderRead;
+var
+  Lines: TArray<TStoredLine>;
+  L: TArray<TListedOrder>;
+  O, Cancelled: TStoredOrder;
+  I, J: Integer;
+begin
+  SetLength(Lines, 3);
+  Lines[0] := MakeLine('P001', 12);
+  Lines[1] := MakeLine('P001', 8);
+  Lines[2] := MakeLine('P003', 5);
+  FStore.SaveOrder('C002', 30995, Lines, '2026-12-01');
+  FStore.SaveOrder('C002', 7996, OneLine('P003', 4), '2026-12-02');
+  FStore.CancelOrder(2, Cancelled);
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(2, Integer(Length(L)));
+  for I := 0 to High(L) do
+  begin
+    Assert.IsTrue(FStore.TryLoadOrder(L[I].OrderId, O));
+    Assert.AreEqual(O.OrderTotalCents, L[I].OrderTotalCents);
+    Assert.AreEqual(O.Cancelled, L[I].Cancelled);
+    Assert.AreEqual(Integer(Length(O.Lines)), Integer(Length(L[I].Lines)));
+    for J := 0 to High(O.Lines) do
+    begin
+      Assert.AreEqual(O.Lines[J].ProductId, L[I].Lines[J].ProductId);
+      Assert.AreEqual(O.Lines[J].Quantity, L[I].Lines[J].Quantity);
+    end;
+  end;
+end;
+
+procedure TOrderStoreTests.AmendmentKeepsTheOrderDate;
+var
+  Customer: TCustomer;
+  Products: TArray<TProduct>;
+  AsOf, Later: TIsoDate;
+  S: TStoredOrder;
+  L: TArray<TListedOrder>;
+begin
+  LoadFixtures(Customer, Products, AsOf);
+  Assert.IsTrue(TryParseIsoDate('2026-12-05', Later));
+  SaveCheckedOrder(FStore, Customer, Products, PriceOne(Products, 'P001', '30'), AsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsTrue(AmendSavedOrder(FStore, S, Customer, Products, PriceOne(Products, 'P001', '20'),
+    Later, False).Saved);
+  L := FStore.ListOrders('C002');
+  Assert.AreEqual(1, Integer(Length(L)));
+  Assert.AreEqual('2026-12-01', L[0].OrderDate);
+  Assert.AreEqual(Int64(21000), L[0].OrderTotalCents);
+  Assert.AreEqual(20, L[0].Lines[0].Quantity);
+end;
+
+procedure TOrderStoreTests.OlderFileGainsTheColumnAndListsUndatedOrdersLast;
+var
+  Path: string;
+  Conn: TFDConnection;
+  First, Second: TOrderStore;
+  L: TArray<TListedOrder>;
+begin
+  { A release 9 file has no order_date column on orders. }
+  Path := TempDbPath;
+  try
+    Conn := TFDConnection.Create(nil);
+    try
+      Conn.DriverName := 'SQLite';
+      Conn.Params.Values['Database'] := Path;
+      Conn.LoginPrompt := False;
+      Conn.Open;
+      Conn.ExecSQL('CREATE TABLE orders (order_id INTEGER PRIMARY KEY, ' +
+        'customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL)');
+      Conn.ExecSQL('CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES ' +
+        'orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, ' +
+        'quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))');
+      Conn.ExecSQL('CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
+        'orders(order_id))');
+      Conn.ExecSQL('INSERT INTO orders VALUES (1, ''C002'', 21000)');
+      Conn.ExecSQL('INSERT INTO order_lines VALUES (1, 1, ''P001'', 20)');
+    finally
+      Conn.Free;
+    end;
+    First := TOrderStore.Create(Path);
+    try
+      Second := TOrderStore.Create(Path);
+      try
+        Assert.AreEqual(Int64(2), Second.SaveOrder('C002', 7996, OneLine('P003', 4),
+          '2026-12-01'));
+      finally
+        Second.Free;
+      end;
+      L := First.ListOrders('C002');
+      Assert.AreEqual(2, Integer(Length(L)));
+      Assert.AreEqual(Int64(2), L[0].OrderId);
+      Assert.AreEqual('2026-12-01', L[0].OrderDate);
+      Assert.AreEqual(Int64(1), L[1].OrderId);
+      Assert.AreEqual('', L[1].OrderDate);
+    finally
+      First.Free;
     end;
   finally
     DeleteDb(Path);
@@ -1024,7 +1190,7 @@ begin
     begin
       PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P001', '15'), FAsOf, False);
     end, EStoredOrderCancelled);
-  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01'));
   Ghost := S;
   Ghost.OrderId := 7;
   Assert.WillRaise(
@@ -1032,7 +1198,7 @@ begin
     begin
       PreviewAmendment(FStore, Ghost, FCustomer, FProducts, Priced('P001', '15'), FAsOf, False);
     end, EStoredOrderNotFound);
-  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
+  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01'));
 end;
 
 procedure TSavedOrderLayerTests.CancelledOrderFreesStockOtherCustomersStillHold;
@@ -1041,8 +1207,8 @@ var
   R: TCreditCheckResult;
 begin
   { Review Focus 4: C004's P001 x 40 is open; C002's own P001 x 10 is cancelled. }
-  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
-  FStore.SaveOrder('C002', 10500, OneLine('P001', 10));
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40), '2026-12-01');
+  FStore.SaveOrder('C002', 10500, OneLine('P001', 10), '2026-12-01');
   Assert.IsTrue(FStore.CancelOrder(2, S) = crCancelled);
   R := CheckPricedOrder(FCustomer, FProducts, Priced('P001', '21'), FAsOf, False,
     OpenOrdersFor(FStore, 'C002'));
@@ -1121,12 +1287,12 @@ var
 begin
   SetLength(L, 1);
   L[0] := MakeLine('P001', 20);
-  FStore.SaveOrder('C002', 21000, L);
+  FStore.SaveOrder('C002', 21000, L, '2026-12-01');
   SetLength(L, 3);
   L[0] := MakeLine('P001', 12);
   L[1] := MakeLine('P001', 8);
   L[2] := MakeLine('P003', 5);
-  FStore.SaveOrder('C002', 30995, L);
+  FStore.SaveOrder('C002', 30995, L, '2026-12-01');
   Assert.IsTrue(FStore.TryLoadOrder(2, S));
   Assert.AreEqual('{"orderId":2,"customerId":"C002","orderTotalCents":30995,' +
     '"cancelled":false,"lines":' +

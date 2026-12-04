@@ -9,6 +9,7 @@ program CreditCheckCli;
     ... --db <p> [--as-of <d>] [--allow-partial] --amend <orderId> [--preview] --line <productId> <quantity> [--line ...]
     ... --db <p> --order <orderId>
     ... --db <p> --cancel <orderId>
+    ... --db <p> --orders <customerId>   (a customer's saved orders, newest date first)
   A plain check with --db counts that database's open orders (not cancelled) against the
   customer's credit and the stock; without --db it counts none.
   --allow-partial goes after --as-of and only with --line orders. --original-line (an amended
@@ -91,11 +92,11 @@ const
     '[--db <orders.db>] [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
     '[--original-line <productId> <quantity> ...]) | ' +
     '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId> [--preview]) --line <productId> <quantity> [--line ...] | ' +
-    '... --db <orders.db> (--order <orderId> | --cancel <orderId>)';
+    '... --db <orders.db> (--order <orderId> | --cancel <orderId> | --orders <customerId>)';
   MaxLines = 100;
 
 type
-  TCliMode = (cmCheck, cmSave, cmAmend, cmRead, cmCancel);
+  TCliMode = (cmCheck, cmSave, cmAmend, cmRead, cmCancel, cmList);
 
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText, DbPath, OrderIdText: string;
@@ -124,11 +125,17 @@ begin
     Req.DbPath := Args[I + 1];
     Inc(I, 2);
   end;
-  if (N >= I + 1) and ((Args[I] = '--order') or (Args[I] = '--cancel')) then
+  if (N >= I + 1) and ((Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--orders')) then
   begin
-    // --order and --cancel are the last option pair: nothing before it but --db, nothing after its value.
+    // --order, --cancel and --orders are the last option pair: nothing before it but --db, nothing after its value.
     if not Req.HasDb or (N <> I + 2) then
       Exit;
+    if Args[I] = '--orders' then
+    begin
+      Req.Mode := cmList;
+      Req.CustomerId := Args[I + 1];
+      Exit(True);
+    end;
     if Args[I] = '--order' then
       Req.Mode := cmRead
     else
@@ -151,8 +158,8 @@ begin
     Exit;
   if (Args[I] = '--save') or (Args[I] = '--amend') then
   begin
-    // --preview is only valid straight after --amend <orderId>, never as an id.
-    if not Req.HasDb or (Args[I + 1] = '--preview') then
+    // --preview is only valid straight after --amend <orderId>, never as an id; --orders never takes a customer's place.
+    if not Req.HasDb or (Args[I + 1] = '--preview') or (Args[I + 1] = '--orders') then
       Exit;
     if Args[I] = '--save' then
     begin
@@ -173,7 +180,7 @@ begin
     if (N < I + 3) or (Args[I] <> '--line') then
       Exit;
   end
-  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--preview') then
+  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--orders') or (Args[I] = '--preview') then
     Exit
   else
   begin
@@ -182,7 +189,7 @@ begin
   end;
   if Args[I] <> '--line' then
   begin
-    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') then
+    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') or (Args[I] = '--orders') then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);
@@ -241,6 +248,7 @@ var
   OrderId: Int64;
   Stored: TStoredOrder;
   Store: TOrderStore;
+  Listed: TArray<TListedOrder>;
 
   function OrderNotFound: Integer;
   begin
@@ -255,6 +263,23 @@ var
   end;
 
 begin
+  if Req.Mode = cmList then
+  begin
+    if not TryFindCustomer(Customers, Req.CustomerId, Customer) then
+    begin
+      WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + Req.CustomerId + '".'));
+      Exit(3);
+    end;
+    Store := TOrderStore.Create(Req.DbPath);
+    try
+      Listed := Store.ListOrders(Customer.Id);
+    finally
+      Store.Free;
+    end;
+    WriteUtf8(ListedOrdersToJson(Listed));
+    Exit(0);
+  end;
+
   if Req.Mode = cmCancel then
   begin
     if not TryParseOrderId(Req.OrderIdText, OrderId) then

@@ -82,7 +82,7 @@ begin
     Result.OrderId := 0;
     if Result.Saved then
       Result.OrderId := Store.SaveOrder(Customer.Id, Result.Result.OrderTotalCents,
-        ToStoredLines(Result.Result));
+        ToStoredLines(Result.Result), IsoDateText(AsOf));
     Store.CommitWrite;
   except
     Store.RollbackWrite;

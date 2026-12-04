@@ -24,16 +24,26 @@ type
     Lines: TArray<TStoredLine>;
   end;
 
+  /// One row of a customer's order list; OrderDate is '' for an order from an older file.
+  TListedOrder = record
+    OrderId: Int64;
+    OrderDate: string;
+    Cancelled: Boolean;
+    OrderTotalCents: Int64;
+    Lines: TArray<TStoredLine>;
+  end;
+
   TCancelResult = (crCancelled, crNotFound, crAlreadyCancelled);
 
   TOrderStore = class
   private
     FConn: TFDConnection;
     function StartOwnWrite: Boolean;
+    function HasOrderDateColumn: Boolean;
     procedure InsertLines(OrderId: Int64; const Lines: TArray<TStoredLine>);
   public
-    /// Opens the database file, creating it and the schema when missing (a release 7 file
-    /// gains the cancelled_orders table).
+    /// Opens the database file, creating it and the schema when missing (an older file
+    /// gains the cancelled_orders table and the orders.order_date column).
     constructor Create(const DbPath: string);
     destructor Destroy; override;
     /// Starts a write transaction with BEGIN IMMEDIATE: the write lock is taken now, waiting up
@@ -44,9 +54,10 @@ type
     procedure CommitWrite;
     procedure RollbackWrite;
     /// Stores a new order under the next number (max + 1 over every order, cancelled or not,
-    /// computed in the write transaction) and returns that number.
+    /// computed in the write transaction) and returns that number. OrderDate is the check's
+    /// as-of date as YYYY-MM-DD; amending or cancelling never changes it.
     function SaveOrder(const CustomerId: string; OrderTotalCents: Int64;
-      const Lines: TArray<TStoredLine>): Int64;
+      const Lines: TArray<TStoredLine>; const OrderDate: string): Int64;
     function TryLoadOrder(OrderId: Int64; out Order: TStoredOrder): Boolean;
     /// Replaces the lines and the total of a stored order in one transaction.
     procedure ReplaceOrder(OrderId, OrderTotalCents: Int64; const Lines: TArray<TStoredLine>);
@@ -58,6 +69,10 @@ type
     /// is cancelled, otherwise records it as cancelled. Order is the stored order as it now
     /// stands (empty for crNotFound).
     function CancelOrder(OrderId: Int64; out Order: TStoredOrder): TCancelResult;
+    /// Every order of CustomerId, cancelled ones included, in one SELECT (no transaction of
+    /// its own): orders with a date first, newest date first, then the higher number; undated
+    /// orders (from an older file) last, higher number first. Lines are in line order.
+    function ListOrders(const CustomerId: string): TArray<TListedOrder>;
     /// Deletes every cancellation, order and line.
     procedure Reset;
   end;
@@ -145,6 +160,20 @@ begin
     FConn.ExecSQL(CreateOrdersSql);
     FConn.ExecSQL(CreateLinesSql);
     FConn.ExecSQL(CreateCancelledSql);
+    { An older file has no order_date. The check is repeated inside the write transaction
+      (which holds the write lock), so two programs opening one older file add it once. }
+    if not HasOrderDateColumn then
+    begin
+      FConn.StartTransaction;
+      try
+        if not HasOrderDateColumn then
+          FConn.ExecSQL('ALTER TABLE orders ADD COLUMN order_date TEXT');
+        FConn.Commit;
+      except
+        FConn.Rollback;
+        raise;
+      end;
+    end;
   except
     { The destructor runs after a constructor raises and frees FConn again. }
     FreeAndNil(FConn);
@@ -156,6 +185,27 @@ destructor TOrderStore.Destroy;
 begin
   FConn.Free;
   inherited;
+end;
+
+function TOrderStore.HasOrderDateColumn: Boolean;
+var
+  Q: TFDQuery;
+begin
+  Result := False;
+  Q := TFDQuery.Create(nil);
+  try
+    Q.Connection := FConn;
+    Q.SQL.Text := 'PRAGMA table_info(orders)';
+    Q.Open;
+    while not Q.Eof do
+    begin
+      if SameText(Q.FieldByName('name').AsString, 'order_date') then
+        Exit(True);
+      Q.Next;
+    end;
+  finally
+    Q.Free;
+  end;
 end;
 
 procedure TOrderStore.StartWrite;
@@ -193,7 +243,7 @@ begin
 end;
 
 function TOrderStore.SaveOrder(const CustomerId: string; OrderTotalCents: Int64;
-  const Lines: TArray<TStoredLine>): Int64;
+  const Lines: TArray<TStoredLine>; const OrderDate: string): Int64;
 var
   Own: Boolean;
 begin
@@ -201,8 +251,9 @@ begin
   try
     Result := Int64(FConn.ExecSQLScalar('SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders'));
     FConn.ExecSQL(
-      'INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES (:o, :c, :t)',
-      [Result, CustomerId, OrderTotalCents]);
+      'INSERT INTO orders (order_id, customer_id, order_total_cents, order_date) ' +
+      'VALUES (:o, :c, :t, :d)',
+      [Result, CustomerId, OrderTotalCents, OrderDate]);
     InsertLines(Result, Lines);
     if Own then
       FConn.Commit;
@@ -313,6 +364,56 @@ begin
       Result.Quantities[N].ProductId := Q.FieldByName('product_id').AsString;
       Result.Quantities[N].Quantity := Q.FieldByName('amount').AsInteger;
       Inc(N);
+      Q.Next;
+    end;
+  finally
+    Q.Free;
+  end;
+end;
+
+function TOrderStore.ListOrders(const CustomerId: string): TArray<TListedOrder>;
+var
+  Q: TFDQuery;
+  N, M: Integer;
+  OrderId: Int64;
+begin
+  SetLength(Result, 0);
+  Q := TFDQuery.Create(nil);
+  try
+    Q.Connection := FConn;
+    Q.SQL.Text :=
+      'SELECT o.order_id, o.order_date, o.order_total_cents, ' +
+      'CASE WHEN c.order_id IS NULL THEN 0 ELSE 1 END AS cancelled, ' +
+      'l.product_id, l.quantity ' +
+      'FROM orders o ' +
+      'LEFT JOIN order_lines l ON l.order_id = o.order_id ' +
+      'LEFT JOIN cancelled_orders c ON c.order_id = o.order_id ' +
+      'WHERE o.customer_id = :c ' +
+      'ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no';
+    Q.ParamByName('c').DataType := ftWideString;
+    Q.ParamByName('c').AsWideString := CustomerId;
+    Q.Open;
+    N := 0;
+    while not Q.Eof do
+    begin
+      OrderId := Q.FieldByName('order_id').AsLargeInt;
+      if (N = 0) or (Result[N - 1].OrderId <> OrderId) then
+      begin
+        SetLength(Result, N + 1);
+        Result[N].OrderId := OrderId;
+        Result[N].OrderDate := Q.FieldByName('order_date').AsString;
+        Result[N].Cancelled := Q.FieldByName('cancelled').AsInteger <> 0;
+        Result[N].OrderTotalCents := Q.FieldByName('order_total_cents').AsLargeInt;
+        SetLength(Result[N].Lines, 0);
+        Inc(N);
+      end;
+      if not Q.FieldByName('product_id').IsNull then
+      begin
+        M := Length(Result[N - 1].Lines);
+        SetLength(Result[N - 1].Lines, M + 1);
+        Result[N - 1].Lines[M].ProductId := Q.FieldByName('product_id').AsString;
+        Result[N - 1].Lines[M].Quantity := Q.FieldByName('quantity').AsInteger;
+      end;
       Q.Next;
     end;
   finally
