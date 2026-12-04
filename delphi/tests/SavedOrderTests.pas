@@ -38,6 +38,26 @@ type
     procedure TwoOpenStoresShareOneFile;
     [Test]
     procedure ConcurrentSavesAllSucceed;
+    [Test]
+    procedure OpenOrdersSumCustomerTotalsAndEveryCustomersQuantities;
+    [Test]
+    procedure OpenOrdersLeaveOutTheExcludedOrder;
+    [Test]
+    procedure OpenOrdersLeaveOutCancelledOrders;
+    [Test]
+    procedure CancelThenCancelAgain;
+    [Test]
+    procedure CancellingMissingOrderIsNotFound;
+    [Test]
+    procedure CancelledOrderLoadsCancelled;
+    [Test]
+    procedure NumberingContinuesAfterCancellingNewestOs21;
+    [Test]
+    procedure ResetClearsCancellations;
+    [Test]
+    procedure ReleaseSevenFileIsUpgraded;
+    [Test]
+    procedure ConcurrentChecksOnlyOneSaveApproved;
   end;
 
   [TestFixture]
@@ -85,6 +105,18 @@ type
     procedure Os07HeldAmendmentChangesNothing;
     [Test]
     procedure AmendingUnpriceableStoredOrderRaisesAndChangesNothing;
+    [Test]
+    procedure Os14SecondSaveIsHeldForCredit;
+    [Test]
+    procedure Os17AmendmentLeavesOutItsOwnStock;
+    [Test]
+    procedure Os18AmendmentLeavesOutItsOwnCredit;
+    [Test]
+    procedure AmendingCancelledOrderRaisesAndChangesNothing;
+    [Test]
+    procedure CancelledOrderFreesStockOtherCustomersStillHold;
+    [Test]
+    procedure NoStoreMeansNoOpenOrders;
   end;
 
   [TestFixture]
@@ -109,6 +141,8 @@ type
     procedure HeldAmendmentJsonKeepsOrderId;
     [Test]
     procedure StoredOrderJson;
+    [Test]
+    procedure CancelledStoredOrderJsonOs19;
   end;
 
 implementation
@@ -116,6 +150,7 @@ implementation
 uses
   System.Classes,
   System.IOUtils,
+  FireDAC.Comp.Client,
   CustomerData,
   ProductData,
   CreditCheckJson;
@@ -165,6 +200,55 @@ begin
   end;
 end;
 
+type
+  /// Runs SaveCheckedOrder once through its own store; Error holds a failure, if any.
+  TCheckedSaverThread = class(TThread)
+  private
+    FPath: string;
+    FCustomer: TCustomer;
+    FProducts: TArray<TProduct>;
+    FPriced: TPricingResult;
+    FAsOf: TIsoDate;
+    FOutcome: TOrderOutcome;
+    FError: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(const Path: string; const Customer: TCustomer;
+      const Products: TArray<TProduct>; const Priced: TPricingResult; const AsOf: TIsoDate);
+    property Outcome: TOrderOutcome read FOutcome;
+    property Error: string read FError;
+  end;
+
+constructor TCheckedSaverThread.Create(const Path: string; const Customer: TCustomer;
+  const Products: TArray<TProduct>; const Priced: TPricingResult; const AsOf: TIsoDate);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FPath := Path;
+  FCustomer := Customer;
+  FProducts := Products;
+  FPriced := Priced;
+  FAsOf := AsOf;
+end;
+
+procedure TCheckedSaverThread.Execute;
+var
+  Store: TOrderStore;
+begin
+  try
+    Store := TOrderStore.Create(FPath);
+    try
+      FOutcome := SaveCheckedOrder(Store, FCustomer, FProducts, FPriced, FAsOf, False);
+    finally
+      Store.Free;
+    end;
+  except
+    on E: Exception do
+      FError := E.ClassName + ': ' + E.Message;
+  end;
+end;
+
 function TempDbPath: string;
 begin
   Result := TPath.Combine(TPath.GetTempPath, 'wod-' + TGUID.NewGuid.ToString + '.db');
@@ -197,6 +281,23 @@ begin
   L[0].ProductId := ProductId;
   L[0].QuantityText := Qty;
   Result := PriceOrder(Products, L);
+end;
+
+function OneLine(const ProductId: string; Qty: Integer): TArray<TStoredLine>;
+begin
+  SetLength(Result, 1);
+  Result[0] := MakeLine(ProductId, Qty);
+end;
+
+/// The open quantity of a product; 0 when it is not listed.
+function OpenQuantityOf(const Open: TOpenOrders; const ProductId: string): Integer;
+var
+  Q: TOpenQuantity;
+begin
+  Result := 0;
+  for Q in Open.Quantities do
+    if Q.ProductId = ProductId then
+      Inc(Result, Q.Quantity);
 end;
 
 procedure DeleteDb(const Path: string);
@@ -359,6 +460,217 @@ begin
   Assert.IsFalse(FStore.TryLoadOrder(2 * PerThread + 1, O));
 end;
 
+procedure TOrderStoreTests.OpenOrdersSumCustomerTotalsAndEveryCustomersQuantities;
+var
+  L: TArray<TStoredLine>;
+  Open: TOpenOrders;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  SetLength(L, 2);
+  L[0] := MakeLine('P001', 12);
+  L[1] := MakeLine('P003', 5);
+  FStore.SaveOrder('C002', 22595, L);
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(Int64(43595), Open.CreditCents);
+  Assert.AreEqual(72, OpenQuantityOf(Open, 'P001'));
+  Assert.AreEqual(5, OpenQuantityOf(Open, 'P003'));
+  Assert.AreEqual(2, Integer(Length(Open.Quantities)));
+  Open := FStore.OpenOrders('C004', 0);
+  Assert.AreEqual(Int64(42000), Open.CreditCents);
+  Assert.AreEqual(72, OpenQuantityOf(Open, 'P001'));
+  Open := FStore.OpenOrders('C001', 0);
+  Assert.AreEqual(Int64(0), Open.CreditCents);
+  Assert.AreEqual(72, OpenQuantityOf(Open, 'P001'));
+end;
+
+procedure TOrderStoreTests.OpenOrdersLeaveOutTheExcludedOrder;
+var
+  L: TArray<TStoredLine>;
+  Open: TOpenOrders;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  SetLength(L, 2);
+  L[0] := MakeLine('P001', 12);
+  L[1] := MakeLine('P003', 5);
+  FStore.SaveOrder('C002', 22595, L);
+  Open := FStore.OpenOrders('C002', 2);
+  Assert.AreEqual(Int64(21000), Open.CreditCents);
+  Assert.AreEqual(20, OpenQuantityOf(Open, 'P001'));
+  Assert.AreEqual(1, Integer(Length(Open.Quantities)));
+end;
+
+procedure TOrderStoreTests.OpenOrdersLeaveOutCancelledOrders;
+var
+  O: TStoredOrder;
+  Open: TOpenOrders;
+begin
+  { Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled. }
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
+  FStore.SaveOrder('C002', 10500, OneLine('P001', 10));
+  Assert.IsTrue(FStore.CancelOrder(2, O) = crCancelled);
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(Int64(0), Open.CreditCents);
+  Assert.AreEqual(40, OpenQuantityOf(Open, 'P001'));
+end;
+
+procedure TOrderStoreTests.CancelThenCancelAgain;
+var
+  O: TStoredOrder;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
+  Assert.AreEqual(Int64(1), O.OrderId);
+  Assert.AreEqual('C002', O.CustomerId);
+  Assert.AreEqual(Int64(21000), O.OrderTotalCents);
+  Assert.IsTrue(O.Cancelled);
+  Assert.AreEqual(1, Integer(Length(O.Lines)));
+  Assert.IsTrue(FStore.CancelOrder(1, O) = crAlreadyCancelled);
+end;
+
+procedure TOrderStoreTests.CancellingMissingOrderIsNotFound;
+var
+  O: TStoredOrder;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  Assert.IsTrue(FStore.CancelOrder(5, O) = crNotFound);
+  Assert.IsTrue(FStore.TryLoadOrder(1, O));
+  Assert.IsFalse(O.Cancelled);
+end;
+
+procedure TOrderStoreTests.CancelledOrderLoadsCancelled;
+var
+  O: TStoredOrder;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
+  Assert.IsTrue(FStore.TryLoadOrder(1, O));
+  Assert.IsTrue(O.Cancelled);
+  Assert.AreEqual(Int64(21000), O.OrderTotalCents);
+  Assert.AreEqual(20, O.Lines[0].Quantity);
+  Assert.IsTrue(FStore.TryLoadOrder(2, O));
+  Assert.IsFalse(O.Cancelled);
+end;
+
+procedure TOrderStoreTests.NumberingContinuesAfterCancellingNewestOs21;
+var
+  O: TStoredOrder;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 9995, OneLine('P003', 5)));
+  Assert.IsTrue(FStore.CancelOrder(2, O) = crCancelled);
+  Assert.AreEqual(Int64(3), FStore.SaveOrder('C002', 9995, OneLine('P003', 5)));
+  Assert.IsTrue(FStore.TryLoadOrder(2, O));
+  Assert.IsTrue(O.Cancelled);
+end;
+
+procedure TOrderStoreTests.ResetClearsCancellations;
+var
+  O: TStoredOrder;
+begin
+  FStore.SaveOrder('C002', 21000, OneLine('P001', 20));
+  Assert.IsTrue(FStore.CancelOrder(1, O) = crCancelled);
+  FStore.Reset;
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, OneLine('P001', 20)));
+  Assert.IsTrue(FStore.TryLoadOrder(1, O));
+  Assert.IsFalse(O.Cancelled);
+end;
+
+procedure TOrderStoreTests.ReleaseSevenFileIsUpgraded;
+var
+  Path: string;
+  Conn: TFDConnection;
+  Store: TOrderStore;
+  O: TStoredOrder;
+  Open: TOpenOrders;
+begin
+  { Review Focus 3: a file written by release 7 has orders and order_lines only. }
+  Path := TempDbPath;
+  try
+    Conn := TFDConnection.Create(nil);
+    try
+      Conn.DriverName := 'SQLite';
+      Conn.Params.Values['Database'] := Path;
+      Conn.LoginPrompt := False;
+      Conn.Open;
+      Conn.ExecSQL('CREATE TABLE orders (order_id INTEGER PRIMARY KEY, ' +
+        'customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL)');
+      Conn.ExecSQL('CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES ' +
+        'orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, ' +
+        'quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))');
+      Conn.ExecSQL('INSERT INTO orders VALUES (1, ''C002'', 21000)');
+      Conn.ExecSQL('INSERT INTO order_lines VALUES (1, 1, ''P001'', 20)');
+    finally
+      Conn.Free;
+    end;
+    Store := TOrderStore.Create(Path);
+    try
+      Assert.IsTrue(Store.TryLoadOrder(1, O));
+      Assert.IsFalse(O.Cancelled);
+      Assert.AreEqual(Int64(21000), O.OrderTotalCents);
+      Assert.AreEqual(20, O.Lines[0].Quantity);
+      Open := Store.OpenOrders('C002', 0);
+      Assert.AreEqual(Int64(21000), Open.CreditCents);
+      Assert.AreEqual(20, OpenQuantityOf(Open, 'P001'));
+      Assert.IsTrue(Store.CancelOrder(1, O) = crCancelled);
+      Assert.AreEqual(Int64(0), Store.OpenOrders('C002', 0).CreditCents);
+    finally
+      Store.Free;
+    end;
+  finally
+    DeleteDb(Path);
+  end;
+end;
+
+procedure TOrderStoreTests.ConcurrentChecksOnlyOneSaveApproved;
+var
+  Customer: TCustomer;
+  Products: TArray<TProduct>;
+  AsOf: TIsoDate;
+  Priced: TPricingResult;
+  A, B: TCheckedSaverThread;
+  Approved, Held: TOrderOutcome;
+  O: TStoredOrder;
+begin
+  { Review Focus 2: each thread saves C002 P003 x 100 ($1,999.00) through its own store. The
+    open orders are read inside the write transaction, so the second writer waits and then
+    sees the first writer's order. }
+  LoadFixtures(Customer, Products, AsOf);
+  Priced := PriceOne(Products, 'P003', '100');
+  A := TCheckedSaverThread.Create(FPath, Customer, Products, Priced, AsOf);
+  B := TCheckedSaverThread.Create(FPath, Customer, Products, Priced, AsOf);
+  try
+    A.Start;
+    B.Start;
+    A.WaitFor;
+    B.WaitFor;
+    Assert.AreEqual('', A.Error);
+    Assert.AreEqual('', B.Error);
+    Assert.IsTrue(A.Outcome.Saved <> B.Outcome.Saved, 'exactly one save must be approved');
+    if A.Outcome.Saved then
+    begin
+      Approved := A.Outcome;
+      Held := B.Outcome;
+    end
+    else
+    begin
+      Approved := B.Outcome;
+      Held := A.Outcome;
+    end;
+  finally
+    A.Free;
+    B.Free;
+  end;
+  Assert.AreEqual(Int64(1), Approved.OrderId);
+  Assert.AreEqual('Approved: order is within available credit of $3,000.00.',
+    Approved.Result.ReasonText);
+  Assert.AreEqual(Int64(0), Held.OrderId);
+  Assert.AreEqual('Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) ' +
+    'by $998.00.', Held.Result.ReasonText);
+  Assert.IsFalse(FStore.TryLoadOrder(2, O));
+end;
+
 { TOrderIdTests }
 
 procedure TOrderIdTests.ValidIds(const Text: string);
@@ -495,6 +807,100 @@ begin
   Assert.AreEqual(20, S.Lines[0].Quantity);
 end;
 
+procedure TSavedOrderLayerTests.Os14SecondSaveIsHeldForCredit;
+var
+  O: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  O := SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P003', '100'), FAsOf, False);
+  Assert.IsTrue(O.Saved);
+  O := SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P003', '60'), FAsOf, False);
+  Assert.IsFalse(O.Saved);
+  Assert.AreEqual(Int64(0), O.OrderId);
+  Assert.AreEqual(Int64(100100), O.Result.AvailableCreditCents);
+  Assert.AreEqual(Int64(19840), O.Result.ShortfallCents);
+  Assert.AreEqual('Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) ' +
+    'by $198.40.', O.Result.ReasonText);
+  Assert.IsFalse(FStore.TryLoadOrder(2, S));
+end;
+
+procedure TSavedOrderLayerTests.Os17AmendmentLeavesOutItsOwnStock;
+var
+  O: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '55'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  O := AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P001', '58'), FAsOf, False);
+  Assert.IsTrue(O.Saved);
+  Assert.AreEqual(58, O.Result.Lines[0].AllocatedQuantity);
+  Assert.AreEqual('Approved: order is within available credit of $3,000.00. ' +
+    'The amendment adds $27.00.', O.Result.ReasonText);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(Int64(52200), S.OrderTotalCents);
+  Assert.AreEqual(58, S.Lines[0].Quantity);
+end;
+
+procedure TSavedOrderLayerTests.Os18AmendmentLeavesOutItsOwnCredit;
+var
+  O: TOrderOutcome;
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P003', '140'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  O := AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P003', '145'), FAsOf, False);
+  Assert.IsTrue(O.Saved);
+  Assert.AreEqual(Int64(300000), O.Result.AvailableCreditCents);
+  Assert.AreEqual('Approved: order is within available credit of $3,000.00. ' +
+    'The amendment adds $99.95.', O.Result.ReasonText);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual(Int64(289855), S.OrderTotalCents);
+end;
+
+procedure TSavedOrderLayerTests.AmendingCancelledOrderRaisesAndChangesNothing;
+var
+  S, C: TStoredOrder;
+begin
+  { The order was loaded, then cancelled elsewhere before the amendment was saved. }
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsTrue(FStore.CancelOrder(1, C) = crCancelled);
+  Assert.WillRaise(
+    procedure
+    begin
+      AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P001', '15'), FAsOf, False);
+    end, EStoredOrderCancelled);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsTrue(S.Cancelled);
+  Assert.AreEqual(Int64(21000), S.OrderTotalCents);
+  Assert.AreEqual(20, S.Lines[0].Quantity);
+end;
+
+procedure TSavedOrderLayerTests.CancelledOrderFreesStockOtherCustomersStillHold;
+var
+  S: TStoredOrder;
+  R: TCreditCheckResult;
+begin
+  { Review Focus 4: C004's P001 x 40 is open; C002's own P001 x 10 is cancelled. }
+  FStore.SaveOrder('C004', 42000, OneLine('P001', 40));
+  FStore.SaveOrder('C002', 10500, OneLine('P001', 10));
+  Assert.IsTrue(FStore.CancelOrder(2, S) = crCancelled);
+  R := CheckPricedOrder(FCustomer, FProducts, Priced('P001', '21'), FAsOf, False,
+    OpenOrdersFor(FStore, 'C002'));
+  Assert.AreEqual(Int64(300000), R.AvailableCreditCents);
+  Assert.AreEqual('Held: not enough stock of P001 (21 ordered, 20 available, ' +
+    '40 on open orders).', R.ReasonText);
+end;
+
+procedure TSavedOrderLayerTests.NoStoreMeansNoOpenOrders;
+var
+  Open: TOpenOrders;
+begin
+  Open := OpenOrdersFor(nil, 'C002');
+  Assert.AreEqual(Int64(0), Open.CreditCents);
+  Assert.AreEqual(0, Integer(Length(Open.Quantities)));
+end;
+
 { TSavedOrderJsonTests }
 
 function TSavedOrderJsonTests.Priced(const ProductId, Qty: string): TPricingResult;
@@ -563,9 +969,23 @@ begin
   L[2] := MakeLine('P003', 5);
   FStore.SaveOrder('C002', 30995, L);
   Assert.IsTrue(FStore.TryLoadOrder(2, S));
-  Assert.AreEqual('{"orderId":2,"customerId":"C002","orderTotalCents":30995,"lines":' +
+  Assert.AreEqual('{"orderId":2,"customerId":"C002","orderTotalCents":30995,' +
+    '"cancelled":false,"lines":' +
     '[{"productId":"P001","quantity":12},{"productId":"P001","quantity":8},' +
     '{"productId":"P003","quantity":5}]}', StoredOrderToJson(S));
+end;
+
+procedure TSavedOrderJsonTests.CancelledStoredOrderJsonOs19;
+var
+  S: TStoredOrder;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '40'), FAsOf, False);
+  Assert.IsTrue(FStore.CancelOrder(1, S) = crCancelled);
+  Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,' +
+    '"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,' +
+    '"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
 end;
 
 initialization

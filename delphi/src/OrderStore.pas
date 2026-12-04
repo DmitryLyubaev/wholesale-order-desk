@@ -7,7 +7,8 @@ unit OrderStore;
 interface
 
 uses
-  FireDAC.Comp.Client;
+  FireDAC.Comp.Client,
+  CreditRules;
 
 type
   TStoredLine = record
@@ -19,25 +20,45 @@ type
     OrderId: Int64;
     CustomerId: string;
     OrderTotalCents: Int64;
+    Cancelled: Boolean;
     Lines: TArray<TStoredLine>;
   end;
+
+  TCancelResult = (crCancelled, crNotFound, crAlreadyCancelled);
 
   TOrderStore = class
   private
     FConn: TFDConnection;
+    function StartOwnWrite: Boolean;
     procedure InsertLines(OrderId: Int64; const Lines: TArray<TStoredLine>);
   public
-    /// Opens the database file, creating it and the schema when missing.
+    /// Opens the database file, creating it and the schema when missing (a release 7 file
+    /// gains the cancelled_orders table).
     constructor Create(const DbPath: string);
     destructor Destroy; override;
-    /// Stores a new order under the next number (max + 1, computed in the write
-    /// transaction) and returns that number.
+    /// Starts a write transaction with BEGIN IMMEDIATE: the write lock is taken now, waiting up
+    /// to the busy timeout while another writer holds it. Reads made before CommitWrite or
+    /// RollbackWrite see the file as it stands under that lock, and SaveOrder, ReplaceOrder and
+    /// CancelOrder join the transaction instead of starting their own.
+    procedure StartWrite;
+    procedure CommitWrite;
+    procedure RollbackWrite;
+    /// Stores a new order under the next number (max + 1 over every order, cancelled or not,
+    /// computed in the write transaction) and returns that number.
     function SaveOrder(const CustomerId: string; OrderTotalCents: Int64;
       const Lines: TArray<TStoredLine>): Int64;
     function TryLoadOrder(OrderId: Int64; out Order: TStoredOrder): Boolean;
     /// Replaces the lines and the total of a stored order in one transaction.
     procedure ReplaceOrder(OrderId, OrderTotalCents: Int64; const Lines: TArray<TStoredLine>);
-    /// Deletes every order and line.
+    /// The open (not cancelled) orders a check of CustomerId counts, leaving out
+    /// ExcludeOrderId (0 excludes nothing): the customer's order totals, and every customer's
+    /// quantities per product, in product id order.
+    function OpenOrders(const CustomerId: string; ExcludeOrderId: Int64): TOpenOrders;
+    /// In one transaction: crNotFound when the order is not stored, crAlreadyCancelled when it
+    /// is cancelled, otherwise records it as cancelled. Order is the stored order as it now
+    /// stands (empty for crNotFound).
+    function CancelOrder(OrderId: Int64; out Order: TStoredOrder): TCancelResult;
+    /// Deletes every cancellation, order and line.
     procedure Reset;
   end;
 
@@ -68,6 +89,9 @@ const
     'CREATE TABLE IF NOT EXISTS order_lines (order_id INTEGER NOT NULL REFERENCES ' +
     'orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, ' +
     'quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))';
+  CreateCancelledSql =
+    'CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
+    'orders(order_id))';
 
 function TryParseOrderId(const Text: string; out OrderId: Int64): Boolean;
 var
@@ -120,6 +144,7 @@ begin
     FConn.Open;
     FConn.ExecSQL(CreateOrdersSql);
     FConn.ExecSQL(CreateLinesSql);
+    FConn.ExecSQL(CreateCancelledSql);
   except
     { The destructor runs after a constructor raises and frees FConn again. }
     FreeAndNil(FConn);
@@ -131,6 +156,30 @@ destructor TOrderStore.Destroy;
 begin
   FConn.Free;
   inherited;
+end;
+
+procedure TOrderStore.StartWrite;
+begin
+  FConn.StartTransaction;
+end;
+
+procedure TOrderStore.CommitWrite;
+begin
+  FConn.Commit;
+end;
+
+procedure TOrderStore.RollbackWrite;
+begin
+  FConn.Rollback;
+end;
+
+/// Starts a write transaction unless StartWrite already has one open; True when this call
+/// started it (and so must end it).
+function TOrderStore.StartOwnWrite: Boolean;
+begin
+  Result := not FConn.InTransaction;
+  if Result then
+    FConn.StartTransaction;
 end;
 
 procedure TOrderStore.InsertLines(OrderId: Int64; const Lines: TArray<TStoredLine>);
@@ -145,17 +194,21 @@ end;
 
 function TOrderStore.SaveOrder(const CustomerId: string; OrderTotalCents: Int64;
   const Lines: TArray<TStoredLine>): Int64;
+var
+  Own: Boolean;
 begin
-  FConn.StartTransaction;
+  Own := StartOwnWrite;
   try
     Result := Int64(FConn.ExecSQLScalar('SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders'));
     FConn.ExecSQL(
       'INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES (:o, :c, :t)',
       [Result, CustomerId, OrderTotalCents]);
     InsertLines(Result, Lines);
-    FConn.Commit;
+    if Own then
+      FConn.Commit;
   except
-    FConn.Rollback;
+    if Own then
+      FConn.Rollback;
     raise;
   end;
 end;
@@ -168,6 +221,7 @@ begin
   Order.OrderId := 0;
   Order.CustomerId := '';
   Order.OrderTotalCents := 0;
+  Order.Cancelled := False;
   SetLength(Order.Lines, 0);
   Q := TFDQuery.Create(nil);
   try
@@ -183,6 +237,8 @@ begin
     Order.CustomerId := Q.FieldByName('customer_id').AsString;
     Order.OrderTotalCents := Q.FieldByName('order_total_cents').AsLargeInt;
     Q.Close;
+    Order.Cancelled := Integer(FConn.ExecSQLScalar(
+      'SELECT COUNT(*) FROM cancelled_orders WHERE order_id = :o', [OrderId])) > 0;
     Q.SQL.Text := 'SELECT product_id, quantity FROM order_lines WHERE order_id = :o ' +
       'ORDER BY line_no';
     Q.ParamByName('o').DataType := ftLargeint;
@@ -204,16 +260,78 @@ end;
 
 procedure TOrderStore.ReplaceOrder(OrderId, OrderTotalCents: Int64;
   const Lines: TArray<TStoredLine>);
+var
+  Own: Boolean;
 begin
-  FConn.StartTransaction;
+  Own := StartOwnWrite;
   try
     FConn.ExecSQL('DELETE FROM order_lines WHERE order_id = :o', [OrderId]);
     InsertLines(OrderId, Lines);
     FConn.ExecSQL('UPDATE orders SET order_total_cents = :t WHERE order_id = :o',
       [OrderTotalCents, OrderId]);
-    FConn.Commit;
+    if Own then
+      FConn.Commit;
   except
-    FConn.Rollback;
+    if Own then
+      FConn.Rollback;
+    raise;
+  end;
+end;
+
+function TOrderStore.OpenOrders(const CustomerId: string; ExcludeOrderId: Int64): TOpenOrders;
+var
+  Q: TFDQuery;
+  N: Integer;
+begin
+  Result := NoOpenOrders;
+  Result.CreditCents := Int64(FConn.ExecSQLScalar(
+    'SELECT COALESCE(SUM(order_total_cents), 0) FROM orders WHERE customer_id = :c ' +
+    'AND order_id <> :x AND order_id NOT IN (SELECT order_id FROM cancelled_orders)',
+    [CustomerId, ExcludeOrderId]));
+  Q := TFDQuery.Create(nil);
+  try
+    Q.Connection := FConn;
+    Q.SQL.Text := 'SELECT product_id, SUM(quantity) AS quantity FROM order_lines ' +
+      'WHERE order_id <> :x AND order_id NOT IN (SELECT order_id FROM cancelled_orders) ' +
+      'GROUP BY product_id ORDER BY product_id';
+    Q.ParamByName('x').DataType := ftLargeint;
+    Q.ParamByName('x').AsLargeInt := ExcludeOrderId;
+    Q.Open;
+    N := 0;
+    while not Q.Eof do
+    begin
+      SetLength(Result.Quantities, N + 1);
+      Result.Quantities[N].ProductId := Q.FieldByName('product_id').AsString;
+      Result.Quantities[N].Quantity := Q.FieldByName('quantity').AsInteger;
+      Inc(N);
+      Q.Next;
+    end;
+  finally
+    Q.Free;
+  end;
+end;
+
+function TOrderStore.CancelOrder(OrderId: Int64; out Order: TStoredOrder): TCancelResult;
+var
+  Own: Boolean;
+begin
+  Own := StartOwnWrite;
+  try
+    if not TryLoadOrder(OrderId, Order) then
+      Result := crNotFound
+    else if Order.Cancelled then
+      Result := crAlreadyCancelled
+    else
+    begin
+      FConn.ExecSQL('INSERT INTO cancelled_orders (order_id) VALUES (:o)', [OrderId]);
+      Order.Cancelled := True;
+      Result := crCancelled;
+    end;
+    if Own then
+      FConn.Commit;
+  except
+    if Own then
+      FConn.Rollback;
     raise;
   end;
 end;
@@ -222,6 +340,7 @@ procedure TOrderStore.Reset;
 begin
   FConn.StartTransaction;
   try
+    FConn.ExecSQL('DELETE FROM cancelled_orders');
     FConn.ExecSQL('DELETE FROM order_lines');
     FConn.ExecSQL('DELETE FROM orders');
     FConn.Commit;
