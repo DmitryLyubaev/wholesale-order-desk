@@ -108,6 +108,46 @@
     return "Preview of order " + orderId + ": nothing was saved.";
   }
 
+  var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var LIST_SEP = " \u00B7 ";
+
+  // Whole number from a two-character piece of a date, read as the Delphi form reads it (leading
+  // blanks and a sign are accepted); 0 when it is not a number.
+  function pieceNumber(text) {
+    return /^ *[+-]?[0-9]+$/.test(text) ? parseInt(text, 10) : 0;
+  }
+
+  // "2026-12-03" -> "3 Dec 2026"; no date (null, "") or a date that does not read as one -> an em
+  // dash. English month names from a fixed list, never the browser locale.
+  function orderDateText(iso) {
+    var dash = "\u2014";
+    if (typeof iso !== "string" || iso.length !== 10) return dash;
+    var month = pieceNumber(iso.substr(5, 2));
+    var day = pieceNumber(iso.substr(8, 2));
+    if (month < 1 || month > 12 || day < 1) return dash;
+    return day + " " + MONTH_NAMES[month - 1] + " " + iso.substr(0, 4);
+  }
+
+  // The first two lines as "P001 x 58, P003 x 5" (U+00D7), then " +k more" for the rest.
+  function savedLinesText(orderLines) {
+    var shown = orderLines.slice(0, 2).map(function (l) {
+      return l.productId + " \u00D7 " + l.quantity;
+    }).join(", ");
+    if (orderLines.length > 2) shown += " +" + (orderLines.length - 2) + " more";
+    return shown;
+  }
+
+  // One item of the Saved orders drop-down:
+  // "3 . 3 Dec 2026 . open . $199.90 . P003 x 10" (U+00B7 between the parts).
+  function savedOrderText(order) {
+    return [String(order.orderId), orderDateText(order.orderDate), order.cancelled ? "cancelled" : "open",
+      formatMoney(order.orderTotalCents), savedLinesText(order.lines)].join(LIST_SEP);
+  }
+
+  var PICK_SAVED_TEXT = "Pick a saved order";
+  var NO_SAVED_TEXT = "No saved orders";
+  var SAVED_UNAVAILABLE_TEXT = "Saved orders unavailable";
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -130,7 +170,7 @@
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
       cancelledMessage: cancelledMessage, cancelConfirmMessage: cancelConfirmMessage,
-      notFoundMessage: notFoundMessage,
+      notFoundMessage: notFoundMessage, orderDateText: orderDateText, savedOrderText: savedOrderText,
       orderGoneMessage: orderGoneMessage, previewMessage: previewMessage, localDateString: localDateString, errorText: errorText
     };
     return;
@@ -161,6 +201,7 @@
 
   var els = {
     customer: document.getElementById("customer"),
+    savedOrders: document.getElementById("saved-orders"),
     summary: document.getElementById("summary"),
     product: document.getElementById("product"),
     breaks: document.getElementById("breaks"),
@@ -397,6 +438,7 @@
   }
 
   var busy = false;
+  var savedOrdersToken = 0; // bumped by every refresh, so only the latest answer is shown
 
   // Save order, Save amendment, Cancel order, Load order and the preview (Check with an order
   // loaded) block the page until their answer
@@ -419,6 +461,7 @@
     customersError = "";
     els.customer.textContent = "";
     els.summary.textContent = "";
+    showSavedOrders(null);
     updateButtons();
     loadProducts();
 
@@ -444,10 +487,58 @@
         if (!els.customer.value && list.length) els.customer.value = list[0].id;
         renderSummary();
         updateButtons();
+        refreshSavedOrders();
       }, function () {
         if (token !== loadToken) return;
         customersFailed(notReachable(used));
       });
+  }
+
+  // Fills the Saved orders drop-down: a non-empty list shows the prompt and the orders; an empty
+  // list (or null, nothing to show) the disabled "No saved orders"; unavailable the disabled
+  // "Saved orders unavailable". The drop-down always ends on its first option.
+  function showSavedOrders(list, unavailable) {
+    els.savedOrders.textContent = "";
+    function add(value, text) {
+      var opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = text;
+      els.savedOrders.appendChild(opt);
+    }
+    if (unavailable) {
+      add("", SAVED_UNAVAILABLE_TEXT);
+    } else if (!list || list.length === 0) {
+      add("", NO_SAVED_TEXT);
+    } else {
+      add("", PICK_SAVED_TEXT);
+      list.forEach(function (o) { add(String(o.orderId), savedOrderText(o)); });
+    }
+    els.savedOrders.selectedIndex = 0;
+    els.savedOrders.disabled = !!unavailable || !list || list.length === 0;
+  }
+
+  // Fetches the selected customer's saved orders (an order request: the page is locked until
+  // the answer is handled). Any failure - not 200, unreachable, not a list - shows
+  // "Saved orders unavailable" and changes nothing else.
+  function refreshSavedOrders() {
+    var used = backend;
+    var customerId = els.customer.value;
+    var token = ++savedOrdersToken;
+    if (!customerId) { showSavedOrders(null); return; }
+    blockPage(true);
+
+    function finish(list) {
+      blockPage(false);
+      if (token !== savedOrdersToken) return;
+      showSavedOrders(list, !list);
+    }
+    fetch(BACKENDS[used].base + "/api/customers/" + encodeURIComponent(customerId) + "/orders")
+      .then(function (r) {
+        if (r.status !== 200) return null;
+        return r.json().catch(function () { return null; });
+      })
+      .then(function (list) { finish(Array.isArray(list) ? list : null); },
+        function () { finish(null); });
   }
 
   function customersFailed(text) {
@@ -518,6 +609,7 @@
           // A saved order or amendment stays loaded, with the saved lines as the new original.
           if (b.saved) loadOrderForAmendment(b.orderId, b.result.lines);
           showSaved(savedMessage(b, isAmendment));
+          if (b.saved) refreshSavedOrders();
         } else if (gone) {
           showSaved(gone);
           cancelAmendment();
@@ -558,9 +650,11 @@
         if (res.status === 200 && b && b.cancelled === true) {
           showSaved(cancelledMessage(orderId, false));
           cancelAmendment();
+          refreshSavedOrders();
         } else if (gone) {
           showSaved(gone);
           cancelAmendment();
+          refreshSavedOrders();
         } else {
           showError(errorText(res.status, b && b.error));
         }
@@ -611,6 +705,7 @@
           }
           if (!orderDataAvailable(b)) {
             showSaved("Cannot load order " + b.orderId + ": it refers to data that is no longer available.");
+            refreshSavedOrders();
             return;
           }
           els.customer.value = b.customerId;
@@ -627,8 +722,10 @@
           } else {
             loadOrderForAmendment(b.orderId, b.lines);
           }
+          refreshSavedOrders();
         } else if (res.status === 404) {
           showSaved(notFoundMessage(text));
+          refreshSavedOrders();
         } else {
           showError(errorText(res.status, b && b.error));
         }
@@ -760,7 +857,18 @@
   els.orderNumber.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); runLoad(); }
   });
-  els.customer.addEventListener("change", function () { cancelAmendment(); renderSummary(); clearResult(); });
+  els.customer.addEventListener("change", function () {
+    cancelAmendment(); renderSummary(); clearResult(); refreshSavedOrders();
+  });
+  // Picking a saved order puts its number in the box and loads it as Load order does; the
+  // drop-down goes back to its prompt.
+  els.savedOrders.addEventListener("change", function () {
+    var picked = els.savedOrders.value;
+    els.savedOrders.selectedIndex = 0;
+    if (picked === "" || busy) return;
+    els.orderNumber.value = picked;
+    runLoad();
+  });
   els.partial.addEventListener("change", clearResult);
   els.asOf.addEventListener("input", clearResult);
   els.asOf.addEventListener("change", clearResult);
