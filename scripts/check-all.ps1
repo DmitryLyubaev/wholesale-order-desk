@@ -3,11 +3,13 @@
 One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
 for --original-line with a typed total and for --original-line before --line, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the eight failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+the nine failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
 demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port;
-demo-held-order-saved-bug.ps1 on 5195; demo-own-order-counted-bug.ps1 on 5194. It also checks that the
-Delphi CLI exits 1 for --save without --db and for --cancel without --db.
+demo-held-order-saved-bug.ps1 on 5195; demo-own-order-counted-bug.ps1 on 5194;
+demo-preview-saves-bug.ps1 on Delphi, no port. It also checks that the Delphi CLI exits 1 for --save
+without --db, for --cancel without --db, for --preview without --amend, for --save with --preview, for --amend with --preview in the order
+position and for --preview as the order total.
 Both APIs run with a scratch order database (--db) and --allow-reset, so the scenarios can run;
 the repository's data folder is never written to.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
@@ -97,6 +99,46 @@ try {
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
     }
+    Invoke-Step 'Delphi CLI rejects --preview without --amend' {
+        $previewDb = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-preview-{0}.db" -f [guid]::NewGuid().ToString('N'))
+        try {
+            & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+                --products (Join-Path $repoRoot 'data/products.json') --db $previewDb --preview --line P001 1 *> $null
+            $cliExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+        }
+        finally { Remove-Item -LiteralPath $previewDb -Force -ErrorAction SilentlyContinue }
+    }
+    Invoke-Step 'Delphi CLI rejects --save with --preview' {
+        $previewDb = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-preview-{0}.db" -f [guid]::NewGuid().ToString('N'))
+        try {
+            & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+                --products (Join-Path $repoRoot 'data/products.json') --db $previewDb --save --preview --line P001 20 *> $null
+            $cliExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+        }
+        finally { Remove-Item -LiteralPath $previewDb -Force -ErrorAction SilentlyContinue }
+    }
+    Invoke-Step 'Delphi CLI rejects --amend with --preview in the order position' {
+        $previewDb = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-preview-{0}.db" -f [guid]::NewGuid().ToString('N'))
+        try {
+            & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+                --products (Join-Path $repoRoot 'data/products.json') --db $previewDb --amend --preview --line P001 20 *> $null
+            $cliExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+        }
+        finally { Remove-Item -LiteralPath $previewDb -Force -ErrorAction SilentlyContinue }
+    }
+    Invoke-Step 'Delphi CLI rejects --preview as the order total' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') C002 --preview *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
@@ -159,6 +201,9 @@ try {
     }
     Invoke-Step 'Demo 8: an order counted against its own amendment (Rust)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-own-order-counted-bug.ps1') -Port $Demo8Port
+    }
+    Invoke-Step 'Demo 9: a preview saves the amendment (Delphi)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-preview-saves-bug.ps1')
     }
     $exitCode = 0
 }

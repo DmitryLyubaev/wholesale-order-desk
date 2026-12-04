@@ -562,6 +562,23 @@ impl Orders {
         .await
     }
 
+    async fn preview(&self, id: &str, lines: &str, allow_partial: bool) -> (StatusCode, String) {
+        let partial = if allow_partial { r#","allowPartial":true"# } else { "" };
+        self.post(
+            &format!("/api/orders/{id}/amendment-checks"),
+            &format!(r#"{{"lines":{lines},"asOfDate":"2026-12-01"{partial}}}"#),
+        )
+        .await
+    }
+
+    async fn amend_partial(&self, id: &str, lines: &str) -> (StatusCode, String) {
+        self.post(
+            &format!("/api/orders/{id}/amendments"),
+            &format!(r#"{{"lines":{lines},"asOfDate":"2026-12-01","allowPartial":true}}"#),
+        )
+        .await
+    }
+
     async fn read(&self, id: &str) -> (StatusCode, String) {
         self.call(Request::get(format!("/api/orders/{id}")).body(Body::empty()).unwrap()).await
     }
@@ -913,6 +930,10 @@ fn write_route(route: &str, id: &str) -> (String, String) {
             format!("/api/orders/{id}/amendments"),
             format!(r#"{{"lines":{},"asOfDate":"2026-12-01"}}"#, lines("P001", 10)),
         ),
+        "preview" => (
+            format!("/api/orders/{id}/amendment-checks"),
+            format!(r#"{{"lines":{},"asOfDate":"2026-12-01"}}"#, lines("P001", 10)),
+        ),
         _ => (format!("/api/orders/{id}/cancellation"), "{}".to_string()),
     }
 }
@@ -978,7 +999,7 @@ async fn concurrent_save_round(round: u32) {
 
 #[tokio::test]
 async fn other_content_types_are_415_and_change_nothing() {
-    for route in ["save", "amend", "cancel"] {
+    for route in ["save", "amend", "preview", "cancel"] {
         for content_type in [
             None,
             Some("text/plain"),
@@ -1002,7 +1023,7 @@ async fn other_content_types_are_415_and_change_nothing() {
 #[tokio::test]
 async fn unsupported_media_type_comes_before_the_order_number() {
     let o = Orders::new();
-    for route in ["amend", "cancel"] {
+    for route in ["amend", "preview", "cancel"] {
         for id in ["abc", "9"] {
             let (url, body) = write_route(route, id);
             let answer = o.post_as(&url, &body, Some("text/plain")).await;
@@ -1015,7 +1036,12 @@ async fn unsupported_media_type_comes_before_the_order_number() {
 
 #[tokio::test]
 async fn json_content_types_are_accepted() {
-    for (route, status) in [("save", StatusCode::CREATED), ("amend", StatusCode::OK), ("cancel", StatusCode::OK)] {
+    for (route, status) in [
+        ("save", StatusCode::CREATED),
+        ("amend", StatusCode::OK),
+        ("preview", StatusCode::OK),
+        ("cancel", StatusCode::OK),
+    ] {
         // The media type is the text before the first ';', trimmed, in any case; parameters are not read.
         for content_type in [
             "application/json",
@@ -1032,7 +1058,11 @@ async fn json_content_types_are_accepted() {
             assert_eq!(answer, status, "{route} {content_type}: {text}");
             let (read, stored) = o.read(if route == "save" { "2" } else { "1" }).await;
             assert_eq!(read, StatusCode::OK);
-            let expected = if route == "cancel" { r#""cancelled":true"# } else { r#""quantity":10"# };
+            let expected = match route {
+                "cancel" => r#""cancelled":true"#,
+                "preview" => r#""quantity":20"#,
+                _ => r#""quantity":10"#,
+            };
             assert!(stored.contains(expected), "{route} {content_type}: {stored}");
         }
     }
@@ -1047,4 +1077,126 @@ async fn credit_checks_and_reset_need_no_content_type() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(o.reset().await.0, StatusCode::NO_CONTENT);
+}
+
+// ---- amendment preview (release 9) ----
+
+fn result_of(body: &str) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    v["result"].clone()
+}
+
+#[tokio::test]
+async fn preview_answers_as_the_amendment_and_writes_nothing() {
+    let o = Orders::new();
+    o.save(&lines("P001", 55)).await;
+    let (status, preview) = o.preview("1", &lines("P001", 58), false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(preview.starts_with(r#"{"orderId":1,"saved":false,"result":"#), "{preview}");
+    o.assert_order(1, 49500, r#"[{"productId":"P001","quantity":55}]"#).await;
+
+    let (status, amend) = o.amend("1", &lines("P001", 58)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(amend.starts_with(r#"{"orderId":1,"saved":true,"result":"#), "{amend}");
+    assert_eq!(result_of(&amend), result_of(&preview));
+}
+
+#[tokio::test]
+async fn held_preview_writes_nothing() {
+    let o = Orders::new();
+    o.save(&lines("P003", 140)).await;
+    let (status, text) = o.preview("1", &lines("P003", 160), false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text.starts_with(r#"{"orderId":1,"saved":false,"result":"#), "{text}");
+    assert!(
+        text.contains("Held: order exceeds available credit of $3,000.00 by $198.40. The amendment adds $399.80."),
+        "{text}"
+    );
+    o.assert_order(1, 279860, r#"[{"productId":"P003","quantity":140}]"#).await;
+}
+
+#[tokio::test]
+async fn preview_with_allow_partial_matches_the_amendment() {
+    let o = Orders::new();
+    o.save(&lines("P001", 40)).await;
+    let (status, preview) = o.preview("1", &lines("P001", 61), true).await;
+    assert_eq!(status, StatusCode::OK);
+    o.assert_order(1, 42000, r#"[{"productId":"P001","quantity":40}]"#).await;
+    // Partial allocation really happened: 61 ordered against 60 in stock.
+    let result = result_of(&preview);
+    assert_eq!(result["lines"][0]["shortQuantity"], 1, "{preview}");
+    assert!(result["backOrderTotalCents"].as_i64().is_some_and(|c| c > 0), "{preview}");
+    let (status, amend) = o.amend_partial("1", &lines("P001", 61)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result_of(&amend), result);
+}
+
+#[tokio::test]
+async fn preview_invalid_shape_is_400() {
+    let bodies = [
+        r#"{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}]}"#,
+        r#"{"lines":[{"productId":"P001","quantity":"20"}],"orderTotal":"100.00"}"#,
+        r#"{"lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}"#,
+        r#"{"asOfDate":"2026-12-01"}"#,
+    ];
+    for body in bodies {
+        let o = Orders::new();
+        o.save(&lines("P001", 20)).await;
+        let answer = o.post("/api/orders/1/amendment-checks", body).await;
+        assert_error(&answer, StatusCode::BAD_REQUEST, "INVALID_REQUEST", Some(INVALID_AMEND));
+        o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+    }
+}
+
+#[tokio::test]
+async fn preview_of_bad_or_missing_number_is_404() {
+    for id in ["abc", "0", "9"] {
+        let o = Orders::new();
+        o.save(&lines("P001", 20)).await;
+        assert_error(&o.preview(id, &lines("P001", 15), false).await, StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", None);
+    }
+}
+
+#[tokio::test]
+async fn preview_of_cancelled_order_is_409_and_bad_quantity_still_400() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    o.cancel("1", "{}").await;
+    assert_error(
+        &o.preview("1", &lines("P001", 15), false).await,
+        StatusCode::CONFLICT,
+        "ORDER_CANCELLED",
+        Some(ORDER_CANCELLED),
+    );
+    assert_error(&o.preview("1", &lines("P001", 0), false).await, StatusCode::BAD_REQUEST, "INVALID_QUANTITY", None);
+    o.assert_stored(1, 21000, true, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+/// Rolls the blocking transaction back when dropped, so a failed assertion still releases the lock.
+struct Blocker(rusqlite::Connection);
+
+impl Drop for Blocker {
+    fn drop(&mut self) {
+        let _ = self.0.execute_batch("ROLLBACK");
+    }
+}
+
+#[tokio::test]
+async fn preview_takes_no_write_lock() {
+    let path = std::env::temp_dir().join(format!("wod-rust-api-preview-lock-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let o = Orders { app: router_with(Arc::new(OrderStore::open(&path).unwrap()), false) };
+    o.save(&lines("P001", 20)).await;
+
+    let blocker = Blocker(rusqlite::Connection::open(&path).unwrap());
+    blocker.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The handler blocks its thread (busy timeout 5 s), so measure rather than wrap in a timeout.
+    let started = std::time::Instant::now();
+    let (status, body) = o.preview("1", &lines("P001", 15), false).await;
+    let elapsed = started.elapsed();
+    drop(blocker);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(elapsed < std::time::Duration::from_secs(2), "preview took {elapsed:?}");
+    drop(o);
+    let _ = std::fs::remove_file(&path);
 }

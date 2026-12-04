@@ -3,7 +3,8 @@ unit SavedOrders;
 { The save/amend layer over the credit checks: an order is stored only when the check
   approves it. Save and amend each run in one write transaction (BEGIN IMMEDIATE) that
   re-loads the order (amend), reads the open orders, runs the check and writes when it
-  approves, so a second writer waits and then counts the first writer's order. }
+  approves, so a second writer waits and then counts the first writer's order. A preview
+  of an amendment runs the same transaction and check but rolls back, so it never writes. }
 
 interface
 
@@ -42,6 +43,12 @@ function SaveCheckedOrder(Store: TOrderStore; const Customer: TCustomer;
 /// the order is cancelled, EStoredOrderNotFound when it is gone, and EStoredOrderUnpriced when
 /// the stored lines cannot be priced.
 function AmendSavedOrder(Store: TOrderStore; const Order: TStoredOrder;
+  const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
+  const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
+/// The result AmendSavedOrder would give right now, without writing: the same transaction and
+/// check, rolled back. Saved is always False and OrderId is Order.OrderId. Raises exactly as
+/// AmendSavedOrder does.
+function PreviewAmendment(Store: TOrderStore; const Order: TStoredOrder;
   const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
   const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
 /// The open orders a plain check of CustomerId counts (read without a write transaction);
@@ -83,9 +90,10 @@ begin
   end;
 end;
 
-function AmendSavedOrder(Store: TOrderStore; const Order: TStoredOrder;
+/// Shared by AmendSavedOrder (Write) and PreviewAmendment (not Write).
+function RunAmendment(Store: TOrderStore; const Order: TStoredOrder;
   const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
-  const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
+  const AsOf: TIsoDate; AllowPartial, Write: Boolean): TOrderOutcome;
 var
   Stored: TStoredOrder;
   Original: TArray<TOrderLineInput>;
@@ -111,16 +119,33 @@ begin
         [Order.OrderId, OriginalPriced.ErrorLine]);
     Result.Result := CheckAmendedOrder(Customer, Products, Priced, OriginalPriced, AsOf,
       AllowPartial, Store.OpenOrders(Customer.Id, Order.OrderId));
-    Result.Saved := Result.Result.Decision = dcApprove;
+    Result.Saved := Write and (Result.Result.Decision = dcApprove);
     Result.OrderId := Order.OrderId;
     if Result.Saved then
       Store.ReplaceOrder(Order.OrderId, Result.Result.OrderTotalCents,
         ToStoredLines(Result.Result));
-    Store.CommitWrite;
+    if Write then
+      Store.CommitWrite
+    else
+      Store.RollbackWrite;
   except
     Store.RollbackWrite;
     raise;
   end;
+end;
+
+function AmendSavedOrder(Store: TOrderStore; const Order: TStoredOrder;
+  const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
+  const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
+begin
+  Result := RunAmendment(Store, Order, Customer, Products, Priced, AsOf, AllowPartial, True);
+end;
+
+function PreviewAmendment(Store: TOrderStore; const Order: TStoredOrder;
+  const Customer: TCustomer; const Products: TArray<TProduct>; const Priced: TPricingResult;
+  const AsOf: TIsoDate; AllowPartial: Boolean): TOrderOutcome;
+begin
+  Result := RunAmendment(Store, Order, Customer, Products, Priced, AsOf, AllowPartial, False);
 end;
 
 function OpenOrdersFor(Store: TOrderStore; const CustomerId: string): TOpenOrders;

@@ -15,7 +15,7 @@ use tower_http::services::ServeDir;
 
 use crate::date::{IsoDate, parse_iso_date, today_utc};
 use crate::money::parse_order_total;
-use crate::orders::{CancelOutcome, OrderStore, StoredLine, parse_order_id};
+use crate::orders::{CancelOutcome, OrderStore, OrderTransaction, StoredLine, parse_order_id};
 use crate::pricing::{OrderLineInput, PricedOrder, PricingError, Product, price_order};
 use crate::rules::{
     CreditCheckResult, Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
@@ -339,20 +339,42 @@ async fn create_order(State(state): State<AppState>, headers: HeaderMap, body: B
     }
 }
 
-/// Amends a saved order: content type, shape, lines priced, date, then the order (not stored, then
-/// cancelled). The stored customer is used and the stored lines, priced, are the original of the
-/// amended check, which leaves the order itself out of the open orders.
+/// Amends a saved order.
 async fn amend_order(
     State(state): State<AppState>,
     order_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_json(&headers) {
+    amend_or_preview(&state, order_id, &headers, &body, true)
+}
+
+/// Checks an amendment exactly as `amend_order` would, and writes nothing: no write lock is taken.
+async fn preview_amendment(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    amend_or_preview(&state, order_id, &headers, &body, false)
+}
+
+/// Amends a saved order, or only previews the amendment when `write` is false: content type, shape,
+/// lines priced, date, then the order (not stored, then cancelled). The stored customer is used and
+/// the stored lines, priced, are the original of the amended check, which leaves the order itself out
+/// of the open orders.
+fn amend_or_preview(
+    state: &AppState,
+    order_id: Result<Path<String>, PathRejection>,
+    headers: &HeaderMap,
+    body: &Bytes,
+    write: bool,
+) -> Response {
+    if !is_json(headers) {
         return unsupported_media_type();
     }
     let invalid = || invalid_request(INVALID_AMEND);
-    let Some(fields) = read_object(&body) else {
+    let Some(fields) = read_object(body) else {
         return invalid();
     };
     if ["customerId", "orderTotal", "originalLines"]
@@ -379,8 +401,9 @@ async fn amend_order(
         return order_not_found();
     };
     // The order is loaded, open orders read, the check run and an approved amendment written in one
-    // write transaction, so the original is the order as stored at that moment.
-    let answer = state.store.in_write_transaction(|tx| {
+    // transaction, so the original is the order as stored at that moment. A preview reads in a
+    // deferred transaction and never writes.
+    let work = |tx: &OrderTransaction<'_>| {
         let Some(stored) = tx.load(id)? else {
             return Ok(order_not_found());
         };
@@ -405,12 +428,17 @@ async fn amend_order(
         let open = tx.open_orders(&customer.id, Some(stored.order_id))?;
         let result =
             check_amended_order(customer, &state.products, order, original, &as_of, allow_partial, &open);
-        let saved = result.decision == "approve";
+        let saved = write && result.decision == "approve";
         if saved {
             tx.replace(stored.order_id, result.order_total_cents, &stored_lines(&result))?;
         }
         Ok(axum::Json(OrderOutcome { order_id: Some(stored.order_id), saved, result }).into_response())
-    });
+    };
+    let answer = if write {
+        state.store.in_write_transaction(work)
+    } else {
+        state.store.in_read_transaction(work)
+    };
     answer.unwrap_or_else(|_| storage_error())
 }
 
@@ -538,6 +566,10 @@ pub fn router(
         .route(
             "/api/orders/{order_id}/amendments",
             axum::routing::post(amend_order),
+        )
+        .route(
+            "/api/orders/{order_id}/amendment-checks",
+            axum::routing::post(preview_amendment),
         )
         .route(
             "/api/orders/{order_id}/cancellation",

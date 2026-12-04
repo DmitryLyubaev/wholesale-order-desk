@@ -1,0 +1,99 @@
+{
+  "failures": [
+    {
+      "target": "delphi",
+      "case": "OS-23.2",
+      "field": "saved"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-23.3",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-23.3",
+      "field": "lines[0].quantity"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-23.4",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-23.4",
+      "field": "result.originalTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-23.4",
+      "field": "result.amendmentDeltaCents"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.2",
+      "field": "saved"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "status"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "orderId"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "saved"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.decision"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.3",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.4",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "delphi",
+      "case": "OS-27.4",
+      "field": "lines[0].quantity"
+    }
+  ]
+}

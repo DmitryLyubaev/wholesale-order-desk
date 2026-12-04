@@ -6,7 +6,7 @@ program CreditCheckCli;
     [--line ...] [--original-line <productId> <quantity> ...])
   Saved orders (--db required, and only these forms open it):
     ... --db <p> [--as-of <d>] [--allow-partial] --save <customerId> --line <productId> <quantity> [--line ...]
-    ... --db <p> [--as-of <d>] [--allow-partial] --amend <orderId> --line <productId> <quantity> [--line ...]
+    ... --db <p> [--as-of <d>] [--allow-partial] --amend <orderId> [--preview] --line <productId> <quantity> [--line ...]
     ... --db <p> --order <orderId>
     ... --db <p> --cancel <orderId>
   A plain check with --db counts that database's open orders (not cancelled) against the
@@ -90,7 +90,7 @@ const
   Usage = 'Usage: CreditCheckCli.exe --data <customers.json> --products <products.json> ' +
     '[--db <orders.db>] [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
     '[--original-line <productId> <quantity> ...]) | ' +
-    '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId>) --line <productId> <quantity> [--line ...] | ' +
+    '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId> [--preview]) --line <productId> <quantity> [--line ...] | ' +
     '... --db <orders.db> (--order <orderId> | --cancel <orderId>)';
   MaxLines = 100;
 
@@ -99,7 +99,7 @@ type
 
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText, DbPath, OrderIdText: string;
-    HasAsOf, HasLines, AllowPartial, HasDb: Boolean;
+    HasAsOf, HasLines, AllowPartial, HasDb, Preview: Boolean;
     Mode: TCliMode;
     Lines, OriginalLines: TArray<TOrderLineInput>;
   end;
@@ -151,7 +151,8 @@ begin
     Exit;
   if (Args[I] = '--save') or (Args[I] = '--amend') then
   begin
-    if not Req.HasDb then
+    // --preview is only valid straight after --amend <orderId>, never as an id.
+    if not Req.HasDb or (Args[I + 1] = '--preview') then
       Exit;
     if Args[I] = '--save' then
     begin
@@ -164,10 +165,15 @@ begin
       Req.OrderIdText := Args[I + 1];
     end;
     Inc(I, 2);
+    if (Req.Mode = cmAmend) and (N >= I + 1) and (Args[I] = '--preview') then
+    begin
+      Req.Preview := True;
+      Inc(I);
+    end;
     if (N < I + 3) or (Args[I] <> '--line') then
       Exit;
   end
-  else if (Args[I] = '--order') or (Args[I] = '--cancel') then
+  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--preview') then
     Exit
   else
   begin
@@ -176,7 +182,7 @@ begin
   end;
   if Args[I] <> '--line' then
   begin
-    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') then
+    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);
@@ -327,8 +333,12 @@ begin
     if Stored.Cancelled then
       Exit(OrderCancelled);
     try
-      WriteUtf8(OutcomeToJson(AmendSavedOrder(Store, Stored, Customer, Products, Priced, AsOf,
-        Req.AllowPartial), False));
+      if Req.Preview then
+        WriteUtf8(OutcomeToJson(PreviewAmendment(Store, Stored, Customer, Products, Priced, AsOf,
+          Req.AllowPartial), False))
+      else
+        WriteUtf8(OutcomeToJson(AmendSavedOrder(Store, Stored, Customer, Products, Priced, AsOf,
+          Req.AllowPartial), False));
     except
       on EStoredOrderCancelled do
         Exit(OrderCancelled);

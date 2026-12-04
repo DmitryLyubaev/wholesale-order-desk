@@ -45,39 +45,12 @@ public static class OrderEndpoints
             return Results.Json(outcome, json, statusCode: outcome.Saved ? 201 : 200);
         }));
 
-        app.MapPost("/api/orders/{id}/amendments", (string id, HttpRequest request) => Guard(async () =>
-        {
-            if (!IsJson(request)) return UnsupportedMediaType();
-            if (await CreditCheckEndpoints.ReadObject(request, ReadAmendRequest) is not { } body)
-                return CreditCheckEndpoints.Error(400, "INVALID_REQUEST", InvalidAmendMessage);
+        app.MapPost("/api/orders/{id}/amendments", (string id, HttpRequest request) =>
+            Guard(() => AmendOrPreview(id, request, write: true, customers, products, store)));
 
-            if (CreditCheckEndpoints.PriceLines(products, body.Lines, out var priced) is { } lineError) return lineError;
-            if (CreditCheckEndpoints.ResolveAsOf(body.AsOfDate, out var asOf) is { } dateError) return dateError;
-
-            if (!OrderStore.TryParseOrderId(id, out var orderId)) return NotFound();
-
-            // The order is loaded, open orders read (leaving the order itself out), the check run and an approved
-            // amendment written in one write transaction, so the original is the order as stored at that moment.
-            return store.InWriteTransaction(tx =>
-            {
-                var order = tx.Load(orderId);
-                if (order is null) return NotFound();
-                if (order.Cancelled) return OrderCancelled();
-                if (CreditCheckEndpoints.FindCustomer(customers, order.CustomerId, out var customer) is { } customerError)
-                    return customerError;
-
-                // The stored lines, priced as the original with the existing pricing function.
-                var original = PricingRules.Price(products, order.Lines
-                    .Select(l => new OrderLineInput(l.ProductId, l.Quantity.ToString(CultureInfo.InvariantCulture))).ToList());
-                if (original.Error != PricingError.None) return StorageError();
-
-                var result = CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial,
-                    tx.ReadOpenOrders(customer.Id, order.OrderId));
-                var saved = IsSaved(result);
-                if (saved) tx.Replace(order.OrderId, result.OrderTotalCents, ToStored(result));
-                return Results.Json(new OrderOutcome(order.OrderId, saved, result), json);
-            });
-        }));
+        // The same check as an amendment, answered without writing: a read transaction, and never saved.
+        app.MapPost("/api/orders/{id}/amendment-checks", (string id, HttpRequest request) =>
+            Guard(() => AmendOrPreview(id, request, write: false, customers, products, store)));
 
         app.MapPost("/api/orders/{id}/cancellation", (string id, HttpRequest request) => Guard(async () =>
         {
@@ -108,6 +81,43 @@ public static class OrderEndpoints
         }));
     }
 
+    private static async Task<IResult> AmendOrPreview(string id, HttpRequest request, bool write,
+        IReadOnlyList<Customer> customers, IReadOnlyList<Product> products, OrderStore store)
+    {
+        if (!IsJson(request)) return UnsupportedMediaType();
+        if (await CreditCheckEndpoints.ReadObject(request, ReadAmendRequest) is not { } body)
+            return CreditCheckEndpoints.Error(400, "INVALID_REQUEST", InvalidAmendMessage);
+
+        if (CreditCheckEndpoints.PriceLines(products, body.Lines, out var priced) is { } lineError) return lineError;
+        if (CreditCheckEndpoints.ResolveAsOf(body.AsOfDate, out var asOf) is { } dateError) return dateError;
+
+        if (!OrderStore.TryParseOrderId(id, out var orderId)) return NotFound();
+
+        // The order is loaded, open orders read (leaving the order itself out), the check run and, for an amendment,
+        // an approved one written in one transaction, so the original is the order as stored at that moment.
+        // A preview runs the same steps in a read transaction and never writes.
+        Func<OrderTransaction, IResult> work = tx =>
+        {
+            var order = tx.Load(orderId);
+            if (order is null) return NotFound();
+            if (order.Cancelled) return OrderCancelled();
+            if (CreditCheckEndpoints.FindCustomer(customers, order.CustomerId, out var customer) is { } customerError)
+                return customerError;
+
+            // The stored lines, priced as the original with the existing pricing function.
+            var original = PricingRules.Price(products, order.Lines
+                .Select(l => new OrderLineInput(l.ProductId, l.Quantity.ToString(CultureInfo.InvariantCulture))).ToList());
+            if (original.Error != PricingError.None) return StorageError();
+
+            var result = CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial,
+                tx.ReadOpenOrders(customer.Id, order.OrderId));
+            var saved = write && IsSaved(result);
+            if (saved) tx.Replace(order.OrderId, result.OrderTotalCents, ToStored(result));
+            return Results.Json(new OrderOutcome(order.OrderId, saved, result), CreditCheckEndpoints.Json);
+        };
+        return write ? store.InWriteTransaction(work) : store.InReadTransaction(work);
+    }
+
     private sealed record AmendRequest(IReadOnlyList<OrderLineInput> Lines, string? AsOfDate, bool AllowPartial);
 
     private static AmendRequest? ReadAmendRequest(JsonElement root)
@@ -128,7 +138,7 @@ public static class OrderEndpoints
         root.EnumerateObject().Any() ? null : new CancelRequest();
 
     /// <summary>
-    /// Save, amend and cancel take only a body whose media type is application/json: the text before the first ';',
+    /// Save, amend, preview and cancel take only a body whose media type is application/json: the text before the first ';',
     /// trimmed, in any case. Parameters (such as charset) are not read, as in the Rust API. A missing header is not JSON.
     /// </summary>
     private static bool IsJson(HttpRequest request) =>

@@ -52,9 +52,11 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
 
     private readonly HttpClient _client;
+    private readonly OrderFactory _factory;
 
     public OrderApiTests(OrderFactory factory)
     {
+        _factory = factory;
         _client = factory.CreateClient();
         Assert.Equal(HttpStatusCode.NoContent, _client.Post("/api/test/reset").Result.StatusCode);
     }
@@ -66,6 +68,19 @@ public class OrderApiTests : IClassFixture<OrderFactory>
 
     private Task<HttpResponseMessage> Amend(string id, string lines) =>
         _client.Post($"/api/orders/{id}/amendments", $$"""{"lines":{{lines}},"asOfDate":"2026-12-01"}""");
+
+    private Task<HttpResponseMessage> Preview(string id, string lines, bool allowPartial = false) =>
+        _client.Post($"/api/orders/{id}/amendment-checks",
+            $$"""{"lines":{{lines}},"asOfDate":"2026-12-01"{{(allowPartial ? ",\"allowPartial\":true" : "")}}}""");
+
+    private Task<HttpResponseMessage> AmendPartial(string id, string lines) =>
+        _client.Post($"/api/orders/{id}/amendments", $$"""{"lines":{{lines}},"asOfDate":"2026-12-01","allowPartial":true}""");
+
+    private static async Task<string> ResultOf(HttpResponseMessage resp)
+    {
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("result").GetRawText();
+    }
 
     private Task<HttpResponseMessage> Read(string id) => _client.GetAsync($"/api/orders/{id}");
 
@@ -145,6 +160,108 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         var missing = await Amend("9", Lines("P001", 20));
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal("ORDER_NOT_FOUND", OrderHttp.ErrorCode(await missing.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task PreviewAnswersAsTheAmendmentAndWritesNothing()
+    {
+        await Save(Lines("P001", 55));
+        var preview = await Preview("1", Lines("P001", 58));
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var previewText = await preview.Content.ReadAsStringAsync();
+        Assert.StartsWith("""{"orderId":1,"saved":false,"result":""", previewText);
+        await AssertOrder(1, 49500, """[{"productId":"P001","quantity":55}]""");
+
+        var amend = await Amend("1", Lines("P001", 58));
+        Assert.Equal(HttpStatusCode.OK, amend.StatusCode);
+        var amendText = await amend.Content.ReadAsStringAsync();
+        Assert.StartsWith("""{"orderId":1,"saved":true,"result":""", amendText);
+        Assert.Equal(await ResultOf(amend), await ResultOf(preview));
+        Assert.Contains(await ResultOf(preview), amendText);
+    }
+
+    [Fact]
+    public async Task HeldPreviewWritesNothing()
+    {
+        await Save(Lines("P003", 140));
+        var resp = await Preview("1", Lines("P003", 160));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var text = await resp.Content.ReadAsStringAsync();
+        Assert.StartsWith("""{"orderId":1,"saved":false,"result":""", text);
+        Assert.Contains("Held: order exceeds available credit of $3,000.00 by $198.40. The amendment adds $399.80.", text);
+        await AssertOrder(1, 279860, """[{"productId":"P003","quantity":140}]""");
+    }
+
+    [Fact]
+    public async Task PreviewWithAllowPartialMatchesTheAmendment()
+    {
+        await Save(Lines("P001", 40));
+        var preview = await Preview("1", Lines("P001", 61), allowPartial: true);
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        await AssertOrder(1, 42000, """[{"productId":"P001","quantity":40}]""");
+        var amend = await AmendPartial("1", Lines("P001", 61));
+        Assert.Equal(HttpStatusCode.OK, amend.StatusCode);
+        Assert.Equal(await ResultOf(amend), await ResultOf(preview));
+    }
+
+    [Theory]
+    [InlineData("""{"customerId":"C002","lines":[{"productId":"P001","quantity":"20"}]}""")]
+    [InlineData("""{"lines":[{"productId":"P001","quantity":"20"}],"orderTotal":"100.00"}""")]
+    [InlineData("""{"lines":[{"productId":"P001","quantity":"20"}],"originalLines":[{"productId":"P001","quantity":"20"}]}""")]
+    [InlineData("""{"asOfDate":"2026-12-01"}""")]
+    public async Task PreviewInvalidShapeIs400(string body)
+    {
+        await Save(Lines("P001", 20));
+        await AssertError(await _client.Post("/api/orders/1/amendment-checks", body), HttpStatusCode.BadRequest,
+            "INVALID_REQUEST", InvalidAmend);
+        await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""");
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("9")]
+    public async Task PreviewOfBadOrMissingNumberIs404(string id)
+    {
+        await Save(Lines("P001", 20));
+        await AssertError(await Preview(id, Lines("P001", 15)), HttpStatusCode.NotFound, "ORDER_NOT_FOUND");
+    }
+
+    [Fact]
+    public async Task PreviewOfCancelledOrderIs409AndBadQuantityStill400()
+    {
+        await Save(Lines("P001", 20));
+        await Cancel("1");
+        await AssertError(await Preview("1", Lines("P001", 15)), HttpStatusCode.Conflict, "ORDER_CANCELLED", Cancelled);
+        await AssertError(await Preview("1", Lines("P001", 0)), HttpStatusCode.BadRequest, "INVALID_QUANTITY");
+        await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""", cancelled: true);
+    }
+
+    [Fact]
+    public async Task PreviewTakesNoWriteLock()
+    {
+        await Save(Lines("P001", 20));
+        using var blocker = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_factory.DbPath};Pooling=False");
+        blocker.Open();
+        try
+        {
+            using (var begin = blocker.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE";
+                begin.ExecuteNonQuery();
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var resp = await Preview("1", Lines("P001", 15));
+            watch.Stop();
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"preview took {watch.Elapsed}");
+        }
+        finally
+        {
+            using var rollback = blocker.CreateCommand();
+            rollback.CommandText = "ROLLBACK";
+            rollback.ExecuteNonQuery();
+        }
     }
 
     [Fact]
@@ -395,7 +512,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     public static TheoryData<string, string?> RejectedContentTypes()
     {
         var data = new TheoryData<string, string?>();
-        foreach (var route in new[] { "save", "amend", "cancel" })
+        foreach (var route in new[] { "save", "amend", "preview", "cancel" })
             foreach (var type in new[] { null, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/jsonx",
                          "application/json, text/plain" })
                 data.Add(route, type);
@@ -406,7 +523,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     public static TheoryData<string, string, HttpStatusCode> AcceptedContentTypes()
     {
         var data = new TheoryData<string, string, HttpStatusCode>();
-        foreach (var (route, status) in new[] { ("save", HttpStatusCode.Created), ("amend", HttpStatusCode.OK), ("cancel", HttpStatusCode.OK) })
+        foreach (var (route, status) in new[] { ("save", HttpStatusCode.Created), ("amend", HttpStatusCode.OK), ("preview", HttpStatusCode.OK), ("cancel", HttpStatusCode.OK) })
             foreach (var type in new[] { "application/json", "Application/JSON", "application/json; charset=utf-8", "application/json;",
                          "application/json ; charset=utf-8", "application/json; =x" })
                 data.Add(route, type, status);
@@ -417,6 +534,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     {
         "save" => ("/api/orders", $$"""{"customerId":"C002","lines":{{Lines("P001", 10)}},"asOfDate":"2026-12-01"}"""),
         "amend" => ($"/api/orders/{id}/amendments", $$"""{"lines":{{Lines("P001", 10)}},"asOfDate":"2026-12-01"}"""),
+        "preview" => ($"/api/orders/{id}/amendment-checks", $$"""{"lines":{{Lines("P001", 10)}},"asOfDate":"2026-12-01"}"""),
         _ => ($"/api/orders/{id}/cancellation", "{}"),
     };
 
@@ -435,6 +553,8 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     [Theory]
     [InlineData("amend", "abc")]
     [InlineData("amend", "9")]
+    [InlineData("preview", "abc")]
+    [InlineData("preview", "9")]
     [InlineData("cancel", "abc")]
     [InlineData("cancel", "9")]
     public async Task UnsupportedMediaTypeComesBeforeTheOrderNumber(string route, string id)
@@ -455,7 +575,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         var read = await Read(route == "save" ? "2" : "1");
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         var stored = await read.Content.ReadAsStringAsync();
-        Assert.Contains(route == "cancel" ? "\"cancelled\":true" : "\"quantity\":10", stored);
+        Assert.Contains(route == "cancel" ? "\"cancelled\":true" : route == "preview" ? "\"quantity\":20" : "\"quantity\":10", stored);
     }
 }
 

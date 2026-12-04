@@ -2,7 +2,7 @@
 
 A personal portfolio project: one small business application, built first in Delphi and then
 ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, a set of
-order scenarios (22 as of release 8), on which all three show identical answers. Every later
+order scenarios (27 as of release 9), on which all three show identical answers. Every later
 feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -308,7 +308,9 @@ amendment. So that orders do not pile up for ever, the clerk can also cancel a s
   fills in its customer and lines without starting an amendment and shows `Order {n} is
   cancelled.`; an amend or cancel answered `ORDER_CANCELLED` shows the same text and ends the
   amendment.
-- **Decided during the build** (amending the design's screens). While a saved order is loaded,
+- **Decided during the build** (amending the design's screens). *Changed by release 9: Check is no
+  longer disabled while a saved order is loaded, it previews the amendment (see release 9
+  below); the rest of this paragraph is how release 8 was built.* While a saved order is loaded,
   Check is disabled on both screens: Save amendment is the check for a loaded order (it shows the
   result and saves only when approved). A plain check counts the loaded order as open while the
   amendment leaves it out, so the two could disagree, and the API has no way to leave an order
@@ -328,6 +330,70 @@ amendment. So that orders do not pile up for ever, the clerk can also cancel a s
 
 The rules, scenarios and API contract are in
 [docs/superpowers/specs/2026-12-04-open-orders-design.md](docs/superpowers/specs/2026-12-04-open-orders-design.md).
+
+## Release 9: preview an amendment
+
+Since release 8, Check was disabled while a saved order was loaded, so the only way to see what a
+change to a saved order would do was Save amendment, which saves at once if the answer is
+approve. A clerk on the phone with a customer ("if I bump that order to 140, will it still go
+through?") could not ask without risking the save. Now Check previews: it gives the answer Save
+amendment would give at that moment, and nothing is saved.
+
+- **Route and answer.** `POST /api/orders/{orderId}/amendment-checks` with an amendment's body
+  (`lines`, and optionally `asOfDate` and `allowPartial`). The answer is always `200` with `{
+  "orderId": n, "saved": false, "result": {...} }`, approve or hold, and `result` is field for
+  field what an amendment with the same request would return in that state. Nothing is written
+  under any answer. It is a separate route, not a flag on the amendment, so that a client cannot
+  save by forgetting a flag, and so that the 20-field body of `POST /api/credit-checks` and the
+  102 cases do not change.
+- **Validation order.** The amendment's, exactly: content type (`415 UNSUPPORTED_MEDIA_TYPE`),
+  shape (`400 INVALID_REQUEST`), lines priced (`400` with the line errors), then the date (`400
+  INVALID_AS_OF_DATE`), then the order (`404 ORDER_NOT_FOUND`), cancelled (`409
+  ORDER_CANCELLED`) and the customer, and then the check, with the stored lines priced as the
+  original and the order itself left out of the open orders (OS-17's rule). No new error codes.
+- **One code path.** Each stack runs preview and amendment through the same routine, with the
+  write as the only difference, so the two cannot drift. C# and Rust read the order, its lines
+  and the open orders in one read (deferred) transaction and take no write lock; Delphi runs the
+  shared routine and always rolls back. A preview never consults the save decision (demo 7's
+  line): in C# and Rust `saved` is the write flag and the decision, and a preview's flag is
+  false, so it never reaches the write.
+- **Delphi command line.** `--amend <orderId> --preview --line <productId> <quantity> ...`, with
+  `--db`: the same output and exit codes as `--amend` (0, 2, 3, 4), with `saved` false and
+  nothing written. `--preview` without `--amend`, or with `--save`, exits 1 (so does `--amend`
+  without `--db`, as before). The parser reads arguments by position, so `--preview` in the
+  customer, order-id or order-total position needed its own rule: it would otherwise have been
+  read as a customer id or order id and exited 3, or as an order total and exited 2. All of
+  these exit 1, and `check-all.ps1` asserts it.
+- **Screens.** Check is enabled again while a saved order is loaded, exactly when Save amendment
+  is (so a loaded order never falls back to the typed-total check), and previews. It sends what
+  Save amendment would send and shows the result as a check does, with the line `Preview of order
+  {n}: nothing was saved.` The order stays loaded and the amendment label is unchanged. A preview
+  answered `ORDER_CANCELLED` shows `Order {n} is cancelled.`, and one answered `ORDER_NOT_FOUND`
+  the release 8 text for a missing order; both end the amendment, as for Save amendment. With no
+  saved order loaded Check is the plain credit check, as before. On the browser page every input
+  and button is locked while a preview is in flight, as for save, amend, cancel and load. This
+  replaces release 8's advice to use Save amendment to see an amendment: load the order, change
+  the lines and press Check, and press Save amendment only when the customer says yes. A preview
+  holds nothing back: Save amendment checks again.
+- **Scenarios.** `spec/order-scenarios.json` now holds 27 scenarios, with a new step kind,
+  `preview` (the route above; on Delphi `--amend <orderId> --preview`). OS-23 (a preview answers
+  as the amendment would, and changes nothing), OS-24 (a held preview), OS-25 (a preview counts
+  the other open orders, not its own), OS-26 (a preview of a cancelled or missing order) and
+  OS-27 (a preview holds back nothing) are new; OS-01 to OS-22 and the 102 cases are unchanged,
+  and the checker prints, for example, `csharp: 102/102 cases, 27/27 scenarios`. The file's
+  `amendments` entry (4 December 2026) records the addition.
+- **Demo 9** (Delphi, no port, `./scripts/demo-preview-saves-bug.ps1`): the preview passes `True`
+  instead of `False` as the save flag of the shared routine, so an approved preview is committed.
+  6 scenario steps are expected to fail, 19 fields in all, and all 102 cases still pass; the
+  headline step is OS-27.3 (see Failure demonstrations). The expectation file is
+  `spec/demo-preview-saves-expected.json`.
+- **Demo 8 re-derived.** The preview shares the amendment's leaving-out of its own order, so under
+  demo 8's bug the new previews count their own order too. Its script is unchanged; its
+  expectation file (dated amendment, 4 December 2026) is now 58 fields in 15 steps, the release 8
+  set of 28 fields in 9 steps plus OS-23.2, OS-23.4, OS-23.5, OS-24.2, OS-25.3 and OS-27.2.
+
+The rules, scenarios and API contract are in
+[docs/superpowers/specs/2026-12-04-amendment-preview-design.md](docs/superpowers/specs/2026-12-04-amendment-preview-design.md).
 
 ## Screenshots
 
@@ -397,6 +463,18 @@ The browser page with the same order, on the C# backend:
 
 ![Browser page (C# backend) showing the same order held because of $1,999.00 on open orders](docs/screenshots/web-open-orders.jpg)
 
+For release 9, a preview on each screen. The Delphi form has order 1 (P001 × 55, $495.00) loaded
+and a second P001 line of 3 added, so the lines read 55 + 3 = 58 cartons (priced as 58, $9.00
+each); Check shows `Preview of order 1: nothing was saved.` and an approval whose text says `The
+amendment adds $27.00.`, and the order is still 55 cartons in the store:
+
+![Delphi desktop app showing a preview of order 1 with P001 lines of 55 and 3: nothing was saved, approved](docs/screenshots/delphi-amendment-preview.png)
+
+The browser page, on the C# backend, with order 1 changed from P001 × 55 to 58: `The amendment
+adds $27.00.` and `Preview of order 1: nothing was saved.`:
+
+![Browser page (C# backend) showing a preview of order 1, P001 55 to 58: nothing was saved](docs/screenshots/web-amendment-preview.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -412,6 +490,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-quantities-only-reduction-bug.ps1
 ./scripts/demo-held-order-saved-bug.ps1
 ./scripts/demo-own-order-counted-bug.ps1
+./scripts/demo-preview-saves-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -422,10 +501,10 @@ an API started with `--allow-reset` and a scratch database, for example
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
-scenarios, and stops the APIs again (also on failure), then runs all eight failure demonstrations. The APIs run
+scenarios, and stops the APIs again (also on failure), then runs all nine failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
-for `--save` or `--cancel` without `--db`. It refuses to start
+for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total. It refuses to start
 if port 5101, 5102 or 5194 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
@@ -526,10 +605,70 @@ shared cases detect that one mistake; none shows they detect every possible one.
   approved and saved, but the 55 cartons of order 1 hold back stock from its own amendment, so it
   is held (`58 ordered, 5 available, 55 on open orders`) and not saved. OS-18.2 is held for credit
   the same way, and OS-05 to OS-08's amendments show less available credit.
+  *Amendment, 4 December 2026 (release 9):* the preview route shares the amendment's leaving-out,
+  so under the bug the new previews count their own order as well. The expected set is now 15
+  steps, 58 fields in all: OS-23.2, OS-23.4, OS-23.5, OS-24.2, OS-25.3 and OS-27.2 are added; the
+  headline stays OS-17.2.
+- **Demo 9, `./scripts/demo-preview-saves-bug.ps1` (Delphi, no port):** the one line that makes a
+  preview run the shared amendment routine (`Result := RunAmendment(Store, Order, Customer,
+  Products, Priced, AsOf, AllowPartial, False);`) passes `True` instead of `False`, so an
+  approved preview is committed. 6 scenario steps are expected to fail (OS-23.2, OS-23.3, OS-23.4,
+  OS-27.2, OS-27.3, OS-27.4), 19 fields in all, and all 102 cases still pass; the held previews
+  (OS-24, OS-25) are unaffected. The headline step is OS-27.3 (C002, order 1 of P001 × 40,
+  previewed at 60, then a save of P001 × 20): the preview stored the 60, so the save is held for
+  stock (`0 available, 60 on open orders`) instead of approved as order 2, and OS-27.4 reads
+  order 1 back as 60 cartons, not 40.
 
 ## Measured results
 
-Release 8, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+Release 9, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 499 s) on commit 00827bb
+(the fix commit that follows the whole-branch review; the branch head before this README commit,
+so only this measured-results edit was uncommitted at the time):
+
+- the checker's self-test passed
+- the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
+  total, `--original-line` before `--line`, `--save` without `--db`, `--cancel` without `--db`,
+  `--preview` without `--amend`, `--save --preview`, `--amend --preview` and `C002 --preview`)
+  passed, each asserting exit code 1 (nine steps)
+- delphi: 102/102 cases, 27/27 scenarios
+- csharp: 102/102 cases, 27/27 scenarios
+- rust: 102/102 cases, 27/27 scenarios
+- unit tests: DUnitX 237 passed, xUnit 426 passed, cargo 100 + 66 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 cases, 27/27 scenarios` and
+  `Demo passed: exactly the expected 2 cases failed`.
+- `demo-held-order-saved-bug.ps1` printed `csharp: 102/102 cases, 21/27 scenarios` and
+  `Demo passed: exactly the expected 12 steps failed`.
+- `demo-own-order-counted-bug.ps1` printed `rust: 102/102 cases, 17/27 scenarios` and
+  `Demo passed: exactly the expected 15 steps failed`.
+- `demo-preview-saves-bug.ps1` printed `delphi: 102/102 cases, 25/27 scenarios` and
+  `Demo passed: exactly the expected 6 steps failed`. For OS-27.3 (the save of P001 x 20 after a
+  preview of order 1 at 60) it reported:
+  - `status: expected 201, actual 200` and `orderId: expected 2, actual null`
+  - `saved: expected true, actual false`
+  - `result.decision: expected "approve", actual "hold"`
+  - `result.reasonText` actual: `Held: not enough stock of P001 (20 ordered, 0 available, 60 on
+    open orders).`
+  - `result.lines[0].allocatedQuantity: expected 20, actual 0` and `shortQuantity: expected 0,
+    actual 20`
+  - `result.availableCreditCents`, `result.reasonCode` and `result.holdReasons`, which also differ
+    (ten failing fields in all)
+- Nothing was left listening on ports 5101, 5102 or 5194 to 5199 afterwards, and no `*.db` file
+  appeared in `data/`.
+
+Hosted CI has not yet run on release 9.
+
+Release 8 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 461 s) on commit 60e9f71
 (the branch head before this README commit; the script change that adds the `--cancel` CLI step
 and demo 8 was uncommitted at the time):
@@ -819,7 +958,13 @@ in Delphi, C# and Rust, and eight through the save endpoint in C# and Rust (in R
 own store, as separate processes would be). Reading the open orders outside the write
 transaction fails the endpoint tests; Delphi's test already goes through its save path.
 
+Not proven for release 9: Delphi and all nine demos were run on this machine only (CI runs C#
+and Rust), and hosted CI has not yet run on this release. The Delphi form, and the browser page in
+a headless browser (Edge) against both backends, were driven by script through the preview; hand
+checks of the two screens are still to be done by Dmitry. The screenshots show one preview each,
+the 55 to 58 addition of OS-23; the other scenarios reach the screens only through the API checks.
+
 ## Later releases
 
-Not part of releases 1 to 8, and out of scope for now: editing customers, invoices or payments,
+Not part of releases 1 to 9, and out of scope for now: editing customers, invoices or payments,
 authentication and deployment.
