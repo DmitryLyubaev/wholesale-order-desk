@@ -705,8 +705,8 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 10, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 571 s) on commit 0515c31
-(the fix commit that makes the drop-down load only on a deliberate pick; only this
+host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 581 s) on commit 032e713
+(the key fix commit, on top of the fix commit that makes the drop-down load only on a deliberate pick; only this
 measured-results edit was uncommitted at the time):
 
 - the checker's self-test passed
