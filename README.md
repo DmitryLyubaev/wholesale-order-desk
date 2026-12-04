@@ -622,14 +622,15 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 9, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 502 s) on commit 2aa74c8
-(the branch head before this README commit; the `check-all.ps1` change that adds demo 9 and the
-two `--preview` CLI steps was uncommitted at the time):
+host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 499 s) on commit 00827bb
+(the fix commit that follows the whole-branch review; the branch head before this README commit,
+so only this measured-results edit was uncommitted at the time):
 
 - the checker's self-test passed
 - the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
   total, `--original-line` before `--line`, `--save` without `--db`, `--cancel` without `--db`,
-  `--preview` without `--amend` and `--save` with `--preview`) passed, each asserting exit code 1
+  `--preview` without `--amend`, `--save --preview`, `--amend --preview` and `C002 --preview`)
+  passed, each asserting exit code 1 (nine steps)
 - delphi: 102/102 cases, 27/27 scenarios
 - csharp: 102/102 cases, 27/27 scenarios
 - rust: 102/102 cases, 27/27 scenarios
