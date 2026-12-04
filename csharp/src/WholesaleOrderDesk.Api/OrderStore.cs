@@ -47,9 +47,12 @@ public sealed class OrderStore(string path)
 
     private static bool HasOrderDateColumn(SqliteConnection connection, SqliteTransaction? tx)
     {
-        using var command = Command(connection, tx,
-            "SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'order_date'");
-        return (long)command.ExecuteScalar()! != 0;
+        using var command = Command(connection, tx, "PRAGMA table_info(orders)");
+        using var reader = command.ExecuteReader();
+        var name = reader.GetOrdinal("name");
+        while (reader.Read())
+            if (string.Equals(reader.GetString(name), "order_date", StringComparison.Ordinal)) return true;
+        return false;
     }
 
     /// <summary>
