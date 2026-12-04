@@ -666,7 +666,10 @@ so only this measured-results edit was uncommitted at the time):
 - Nothing was left listening on ports 5101, 5102 or 5194 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
-Hosted CI has not yet run on release 9.
+Hosted CI, release 9: GitHub Actions runs 47419869472 (push) and 47419914505 (pull request) on
+commit 6fd2867 and run 47421239367 on its merge to main (commit 7ea3f78), 4 December 2026, all
+passed both jobs on ubuntu-latest; the merge run printed `csharp: 102/102 cases, 27/27 scenarios`
+and `rust: 102/102 cases, 27/27 scenarios`.
 
 Release 8 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 461 s) on commit 60e9f71
@@ -959,7 +962,8 @@ own store, as separate processes would be). Reading the open orders outside the 
 transaction fails the endpoint tests; Delphi's test already goes through its save path.
 
 Not proven for release 9: Delphi and all nine demos were run on this machine only (CI runs C#
-and Rust), and hosted CI has not yet run on this release. The Delphi form, and the browser page in
+and Rust); hosted CI ran on the release 9 pull request and its merge, and both jobs passed (see
+above). The Delphi form, and the browser page in
 a headless browser (Edge) against both backends, were driven by script through the preview; hand
 checks of the two screens are still to be done by Dmitry. The screenshots show one preview each,
 the 55 to 58 addition of OS-23; the other scenarios reach the screens only through the API checks.
