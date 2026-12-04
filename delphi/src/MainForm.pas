@@ -50,6 +50,8 @@ type
     lblSaved: TLabel;
     btnSave: TButton;
     btnCancelOrder: TButton;
+    lblSavedOrders: TLabel;
+    cbSavedOrders: TComboBox;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
@@ -63,6 +65,7 @@ type
     procedure btnSaveClick(Sender: TObject);
     procedure btnLoadOrderClick(Sender: TObject);
     procedure btnCancelOrderClick(Sender: TObject);
+    procedure cbSavedOrdersChange(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
@@ -71,7 +74,9 @@ type
     FOriginalLines: TArray<TOrderLineInput>;
     FStore: TOrderStore;
     FLoadedOrderId: Int64;
+    FSavedOrders: TArray<TListedOrder>;
     procedure ClearResult;
+    procedure RefreshSavedOrders;
     procedure UpdateAmendButton;
     procedure UpdateSaveButton;
     function TryRunSave(Preview: Boolean; out Priced: TPricingResult;
@@ -101,6 +106,7 @@ uses
   Vcl.Dialogs,
   Vcl.Graphics,
   IsoDates,
+  OrderListText,
   CustomerData,
   ProductData;
 
@@ -110,6 +116,8 @@ const
     'Lines for the same product must add up to 9999 or less.';
   BreakSeparator = ' ' + #$00B7 + ' ';
   StoreErrorMessage = 'The order store could not be read or written: ';
+  PickSavedOrderText = 'Pick a saved order';
+  NoSavedOrdersText = 'No saved orders';
 
 function PlainTotal(Cents: Int64): string;
 begin
@@ -165,6 +173,7 @@ begin
   if cbProduct.Items.Count > 0 then
     cbProduct.ItemIndex := 0;
   dtAsOf.Date := Date;
+  RefreshSavedOrders;
   ShowBreaks;
   ShowSummary;
   ClearResult;
@@ -174,6 +183,51 @@ end;
 procedure TfrmMain.FormDestroy(Sender: TObject);
 begin
   FStore.Free;
+end;
+
+procedure TfrmMain.RefreshSavedOrders;
+var
+  I: Integer;
+begin
+  SetLength(FSavedOrders, 0);
+  cbSavedOrders.Items.BeginUpdate;
+  try
+    cbSavedOrders.Items.Clear;
+    if (FStore <> nil) and (cbCustomer.ItemIndex >= 0) then
+    try
+      FSavedOrders := FStore.ListOrders(FCustomers[cbCustomer.ItemIndex].Id);
+    except
+      on E: Exception do
+      begin
+        SetLength(FSavedOrders, 0);
+        MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+      end;
+    end;
+    if Length(FSavedOrders) = 0 then
+      cbSavedOrders.Items.Add(NoSavedOrdersText)
+    else
+    begin
+      cbSavedOrders.Items.Add(PickSavedOrderText);
+      for I := 0 to High(FSavedOrders) do
+        cbSavedOrders.Items.Add(SavedOrderText(FSavedOrders[I]));
+    end;
+  finally
+    cbSavedOrders.Items.EndUpdate;
+  end;
+  cbSavedOrders.ItemIndex := 0;
+  cbSavedOrders.Enabled := Length(FSavedOrders) > 0;
+end;
+
+procedure TfrmMain.cbSavedOrdersChange(Sender: TObject);
+var
+  Index: Integer;
+begin
+  Index := cbSavedOrders.ItemIndex;
+  if (Index < 1) or (Index > Length(FSavedOrders)) then
+    Exit;
+  edOrderNumber.Text := IntToStr(FSavedOrders[Index - 1].OrderId);
+  btnLoadOrderClick(btnLoadOrder);
+  cbSavedOrders.ItemIndex := 0;
 end;
 
 procedure TfrmMain.ClearResult;
@@ -399,6 +453,7 @@ begin
   CancelAmendment;
   ShowSummary;
   ClearResult;
+  RefreshSavedOrders;
 end;
 
 procedure TfrmMain.dtAsOfChange(Sender: TObject);
@@ -641,6 +696,7 @@ begin
       SavedLines[I].QuantityText := IntToStr(Outcome.Result.Lines[I].Quantity);
     end;
     AmendLoadedOrder(Outcome.OrderId, SavedLines);
+    RefreshSavedOrders;
   end
   else if FLoadedOrderId > 0 then
     lblSaved.Caption := 'Not saved: the amendment is held.'
@@ -680,6 +736,7 @@ begin
       lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.'
     else
       lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
+    RefreshSavedOrders;
     Exit;
   end;
   { Refuse before touching the form when the order refers to a customer or product that
@@ -702,6 +759,7 @@ begin
   begin
     lblSaved.Caption := 'Cannot load order ' + IntToStr(OrderId) +
       ': it refers to data that is no longer available.';
+    RefreshSavedOrders;
     Exit;
   end;
   { Set the customer first: changing it through the combo box cancels an amendment. }
@@ -733,6 +791,7 @@ begin
   ClearResult;
   if Stored.Cancelled then
     lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is cancelled.';
+  RefreshSavedOrders;
 end;
 
 procedure TfrmMain.btnCancelOrderClick(Sender: TObject);
@@ -768,6 +827,7 @@ begin
   end;
   { The amendment ends; the customer and lines stay. }
   CancelAmendment;
+  RefreshSavedOrders;
 end;
 
 end.

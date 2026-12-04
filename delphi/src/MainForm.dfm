@@ -2,7 +2,7 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'Credit check'
-  ClientHeight = 624
+  ClientHeight = 658
   ClientWidth = 640
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -25,21 +25,21 @@ object frmMain: TfrmMain
   end
   object lblProduct: TLabel
     Left = 16
-    Top = 103
+    Top = 137
     Width = 44
     Height = 15
     Caption = 'Product'
   end
   object lblQuantity: TLabel
     Left = 450
-    Top = 103
+    Top = 137
     Width = 21
     Height = 15
     Caption = 'Qty'
   end
   object lblBreaks: TLabel
     Left = 100
-    Top = 128
+    Top = 162
     Width = 3
     Height = 15
   end
@@ -57,21 +57,21 @@ object frmMain: TfrmMain
   end
   object lblOrderTotal: TLabel
     Left = 16
-    Top = 333
+    Top = 367
     Width = 61
     Height = 15
     Caption = 'Order total'
   end
   object lblAsOf: TLabel
     Left = 212
-    Top = 333
+    Top = 367
     Width = 32
     Height = 15
     Caption = 'As of'
   end
   object lblInputError: TLabel
     Left = 100
-    Top = 394
+    Top = 428
     Width = 3
     Height = 15
     Font.Charset = DEFAULT_CHARSET
@@ -83,31 +83,31 @@ object frmMain: TfrmMain
   end
   object lblAvailable: TLabel
     Left = 16
-    Top = 434
+    Top = 468
     Width = 3
     Height = 15
   end
   object lblShipment: TLabel
     Left = 16
-    Top = 454
+    Top = 488
     Width = 3
     Height = 15
   end
   object lblAmendment: TLabel
     Left = 16
-    Top = 474
+    Top = 508
     Width = 3
     Height = 15
   end
   object lblAmending: TLabel
     Left = 260
-    Top = 297
+    Top = 331
     Width = 3
     Height = 15
   end
   object lblDecision: TLabel
     Left = 16
-    Top = 499
+    Top = 533
     Width = 4
     Height = 32
     Font.Charset = DEFAULT_CHARSET
@@ -119,11 +119,18 @@ object frmMain: TfrmMain
   end
   object lblReason: TLabel
     Left = 16
-    Top = 539
+    Top = 573
     Width = 608
     Height = 70
     AutoSize = False
     WordWrap = True
+  end
+  object lblSavedOrders: TLabel
+    Left = 16
+    Top = 99
+    Width = 71
+    Height = 15
+    Caption = 'Saved orders'
   end
   object cbCustomer: TComboBox
     Left = 100
@@ -134,9 +141,18 @@ object frmMain: TfrmMain
     TabOrder = 0
     OnChange = cbCustomerChange
   end
+  object cbSavedOrders: TComboBox
+    Left = 100
+    Top = 96
+    Width = 524
+    Height = 23
+    Style = csDropDownList
+    TabOrder = 15
+    OnChange = cbSavedOrdersChange
+  end
   object cbProduct: TComboBox
     Left = 100
-    Top = 100
+    Top = 134
     Width = 330
     Height = 23
     Style = csDropDownList
@@ -145,14 +161,14 @@ object frmMain: TfrmMain
   end
   object edQuantity: TEdit
     Left = 478
-    Top = 100
+    Top = 134
     Width = 60
     Height = 23
     TabOrder = 2
   end
   object btnAddLine: TButton
     Left = 546
-    Top = 99
+    Top = 133
     Width = 78
     Height = 25
     Caption = 'Add'
@@ -161,7 +177,7 @@ object frmMain: TfrmMain
   end
   object lvLines: TListView
     Left = 16
-    Top = 154
+    Top = 188
     Width = 608
     Height = 130
     Columns = <
@@ -211,7 +227,7 @@ object frmMain: TfrmMain
   end
   object btnRemoveLine: TButton
     Left = 16
-    Top = 292
+    Top = 326
     Width = 100
     Height = 25
     Caption = 'Remove line'
@@ -220,14 +236,14 @@ object frmMain: TfrmMain
   end
   object edOrderTotal: TEdit
     Left = 100
-    Top = 330
+    Top = 364
     Width = 100
     Height = 23
     TabOrder = 7
   end
   object btnCheck: TButton
     Left = 534
-    Top = 329
+    Top = 363
     Width = 90
     Height = 25
     Caption = 'Check'
@@ -237,7 +253,7 @@ object frmMain: TfrmMain
   end
   object dtAsOf: TDateTimePicker
     Left = 252
-    Top = 330
+    Top = 364
     Width = 110
     Height = 23
     Date = 46000.000000000000000000
@@ -247,7 +263,7 @@ object frmMain: TfrmMain
   end
   object chkShipPartial: TCheckBox
     Left = 376
-    Top = 332
+    Top = 366
     Width = 150
     Height = 19
     Caption = 'Ship what'#39's in stock'
@@ -257,7 +273,7 @@ object frmMain: TfrmMain
   end
   object btnAmend: TButton
     Left = 124
-    Top = 292
+    Top = 326
     Width = 120
     Height = 25
     Caption = 'Start amendment'
@@ -268,27 +284,27 @@ object frmMain: TfrmMain
 
   object lblOrderNumber: TLabel
     Left = 16
-    Top = 366
+    Top = 400
     Width = 71
     Height = 15
     Caption = 'Order number'
   end
   object lblSaved: TLabel
     Left = 100
-    Top = 414
+    Top = 448
     Width = 3
     Height = 15
   end
   object edOrderNumber: TEdit
     Left = 100
-    Top = 363
+    Top = 397
     Width = 80
     Height = 23
     TabOrder = 12
   end
   object btnLoadOrder: TButton
     Left = 188
-    Top = 362
+    Top = 396
     Width = 90
     Height = 25
     Caption = 'Load order'
@@ -297,7 +313,7 @@ object frmMain: TfrmMain
   end
   object btnCancelOrder: TButton
     Left = 286
-    Top = 362
+    Top = 396
     Width = 100
     Height = 25
     Caption = 'Cancel order'
@@ -307,7 +323,7 @@ object frmMain: TfrmMain
   end
   object btnSave: TButton
     Left = 504
-    Top = 362
+    Top = 396
     Width = 120
     Height = 25
     Caption = 'Save order'
