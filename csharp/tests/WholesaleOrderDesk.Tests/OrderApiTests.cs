@@ -371,12 +371,45 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""");
     }
 
+    [Fact]
+    public async Task ConcurrentSavesThroughTheEndpointApproveOnlyOne()
+    {
+        // Review Focus 2 through the real endpoint: eight saves of C002 P003 x 100 ($1,999.00) at once. Each request
+        // opens its own connection, so only reading open orders inside the write transaction keeps all but one held.
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => Save(Lines("P003", 100)))));
+        var bodies = await Task.WhenAll(responses.Select(r => r.Content.ReadAsStringAsync()));
+
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Created);
+        Assert.Equal(7, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Single(bodies, b => b.StartsWith("""{"orderId":1,"saved":true,"""));
+        foreach (var held in bodies.Where(b => !b.StartsWith("""{"orderId":1,""")))
+        {
+            using var doc = JsonDocument.Parse(held);
+            Assert.False(doc.RootElement.GetProperty("saved").GetBoolean());
+            Assert.Equal("Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) by $998.00.",
+                doc.RootElement.GetProperty("result").GetProperty("reasonText").GetString());
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await Read("2")).StatusCode);
+    }
+
     public static TheoryData<string, string?> RejectedContentTypes()
     {
         var data = new TheoryData<string, string?>();
         foreach (var route in new[] { "save", "amend", "cancel" })
-            foreach (var type in new[] { null, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/jsonx" })
+            foreach (var type in new[] { null, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/jsonx",
+                         "application/json, text/plain" })
                 data.Add(route, type);
+        return data;
+    }
+
+    /// <summary>The media type is the text before the first ';', trimmed, in any case; parameters are not read.</summary>
+    public static TheoryData<string, string, HttpStatusCode> AcceptedContentTypes()
+    {
+        var data = new TheoryData<string, string, HttpStatusCode>();
+        foreach (var (route, status) in new[] { ("save", HttpStatusCode.Created), ("amend", HttpStatusCode.OK), ("cancel", HttpStatusCode.OK) })
+            foreach (var type in new[] { "application/json", "Application/JSON", "application/json; charset=utf-8", "application/json;",
+                         "application/json ; charset=utf-8", "application/json; =x" })
+                data.Add(route, type, status);
         return data;
     }
 
@@ -412,15 +445,7 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     }
 
     [Theory]
-    [InlineData("save", "application/json", HttpStatusCode.Created)]
-    [InlineData("save", "Application/JSON", HttpStatusCode.Created)]
-    [InlineData("save", "application/json; charset=utf-8", HttpStatusCode.Created)]
-    [InlineData("amend", "application/json", HttpStatusCode.OK)]
-    [InlineData("amend", "Application/JSON", HttpStatusCode.OK)]
-    [InlineData("amend", "application/json; charset=utf-8", HttpStatusCode.OK)]
-    [InlineData("cancel", "application/json", HttpStatusCode.OK)]
-    [InlineData("cancel", "Application/JSON", HttpStatusCode.OK)]
-    [InlineData("cancel", "application/json; charset=utf-8", HttpStatusCode.OK)]
+    [MemberData(nameof(AcceptedContentTypes))]
     public async Task JsonContentTypesAreAccepted(string route, string contentType, HttpStatusCode status)
     {
         await Save(Lines("P001", 20));

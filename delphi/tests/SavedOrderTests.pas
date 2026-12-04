@@ -45,6 +45,12 @@ type
     [Test]
     procedure OpenOrdersLeaveOutCancelledOrders;
     [Test]
+    procedure OpenOrdersOnAnEmptyFileAreNone;
+    [Test]
+    procedure OpenQuantitiesComeInProductIdOrder;
+    [Test]
+    procedure OpenCreditAbove32BitsIsExact;
+    [Test]
     procedure CancelThenCancelAgain;
     [Test]
     procedure CancellingMissingOrderIsNotFound;
@@ -512,6 +518,46 @@ begin
   Open := FStore.OpenOrders('C002', 0);
   Assert.AreEqual(Int64(0), Open.CreditCents);
   Assert.AreEqual(40, OpenQuantityOf(Open, 'P001'));
+end;
+
+procedure TOrderStoreTests.OpenOrdersOnAnEmptyFileAreNone;
+var
+  Open: TOpenOrders;
+begin
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(Int64(0), Open.CreditCents);
+  Assert.AreEqual(0, Integer(Length(Open.Quantities)));
+end;
+
+procedure TOrderStoreTests.OpenQuantitiesComeInProductIdOrder;
+var
+  L: TArray<TStoredLine>;
+  Open: TOpenOrders;
+begin
+  SetLength(L, 2);
+  L[0] := MakeLine('P003', 5);
+  L[1] := MakeLine('P001', 12);
+  FStore.SaveOrder('C004', 22595, L);
+  FStore.SaveOrder('C002', 1999, OneLine('P002', 1));
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(3, Integer(Length(Open.Quantities)));
+  Assert.AreEqual('P001', Open.Quantities[0].ProductId);
+  Assert.AreEqual(12, Open.Quantities[0].Quantity);
+  Assert.AreEqual('P002', Open.Quantities[1].ProductId);
+  Assert.AreEqual(1, Open.Quantities[1].Quantity);
+  Assert.AreEqual('P003', Open.Quantities[2].ProductId);
+  Assert.AreEqual(5, Open.Quantities[2].Quantity);
+end;
+
+procedure TOrderStoreTests.OpenCreditAbove32BitsIsExact;
+var
+  Open: TOpenOrders;
+begin
+  FStore.SaveOrder('C002', 3000000000, OneLine('P001', 1));
+  FStore.SaveOrder('C002', 1000000001, OneLine('P001', 1));
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(Int64(4000000001), Open.CreditCents);
+  Assert.AreEqual(2, OpenQuantityOf(Open, 'P001'));
 end;
 
 procedure TOrderStoreTests.CancelThenCancelAgain;

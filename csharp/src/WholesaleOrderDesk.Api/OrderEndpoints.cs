@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using Microsoft.Net.Http.Headers;
 using WholesaleOrderDesk.Core;
 
 namespace WholesaleOrderDesk.Api;
@@ -128,10 +127,13 @@ public static class OrderEndpoints
     private static CancelRequest? ReadCancelRequest(JsonElement root) =>
         root.EnumerateObject().Any() ? null : new CancelRequest();
 
-    /// <summary>Save, amend and cancel take only a body whose media type is application/json (any case, any parameters).</summary>
+    /// <summary>
+    /// Save, amend and cancel take only a body whose media type is application/json: the text before the first ';',
+    /// trimmed, in any case. Parameters (such as charset) are not read, as in the Rust API. A missing header is not JSON.
+    /// </summary>
     private static bool IsJson(HttpRequest request) =>
-        MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
-        && type.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase);
+        request.ContentType is { } type
+        && type.Split(';')[0].Trim().Equals("application/json", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Only an approved check is stored (save) or replaces the stored order (amend).</summary>
     private static bool IsSaved(CreditCheckResult result)

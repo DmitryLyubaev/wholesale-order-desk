@@ -283,26 +283,35 @@ var
   Q: TFDQuery;
   N: Integer;
 begin
+  { One statement, so the credit and the quantities come from one snapshot of the file even
+    when no transaction is open (a plain check), as C# and Rust read them. The first row (kind
+    0) is the customer's open credit; the rest (kind 1) are every customer's open quantities. }
   Result := NoOpenOrders;
-  Result.CreditCents := Int64(FConn.ExecSQLScalar(
-    'SELECT COALESCE(SUM(order_total_cents), 0) FROM orders WHERE customer_id = :c ' +
-    'AND order_id <> :x AND order_id NOT IN (SELECT order_id FROM cancelled_orders)',
-    [CustomerId, ExcludeOrderId]));
   Q := TFDQuery.Create(nil);
   try
     Q.Connection := FConn;
-    Q.SQL.Text := 'SELECT product_id, SUM(quantity) AS quantity FROM order_lines ' +
+    Q.SQL.Text :=
+      'SELECT 0 AS kind, '''' AS product_id, COALESCE(SUM(order_total_cents), 0) AS amount ' +
+      'FROM orders WHERE customer_id = :c AND order_id <> :x ' +
+      'AND order_id NOT IN (SELECT order_id FROM cancelled_orders) ' +
+      'UNION ALL ' +
+      'SELECT 1, product_id, SUM(quantity) FROM order_lines ' +
       'WHERE order_id <> :x AND order_id NOT IN (SELECT order_id FROM cancelled_orders) ' +
-      'GROUP BY product_id ORDER BY product_id';
+      'GROUP BY product_id ' +
+      'ORDER BY kind, product_id';
+    Q.ParamByName('c').DataType := ftWideString;
+    Q.ParamByName('c').AsWideString := CustomerId;
     Q.ParamByName('x').DataType := ftLargeint;
     Q.ParamByName('x').AsLargeInt := ExcludeOrderId;
     Q.Open;
+    Result.CreditCents := Q.FieldByName('amount').AsLargeInt;
+    Q.Next;
     N := 0;
     while not Q.Eof do
     begin
       SetLength(Result.Quantities, N + 1);
       Result.Quantities[N].ProductId := Q.FieldByName('product_id').AsString;
-      Result.Quantities[N].Quantity := Q.FieldByName('quantity').AsInteger;
+      Result.Quantities[N].Quantity := Q.FieldByName('amount').AsInteger;
       Inc(N);
       Q.Next;
     end;
