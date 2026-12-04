@@ -8,7 +8,9 @@ interface
 uses
   OrderStore;
 
-/// '2026-12-03' reads '3 Dec 2026'; no date ('') reads as an em dash (U+2014).
+/// '2026-12-03' reads '3 Dec 2026'. Only exactly 4 digits, '-', 2 digits, '-', 2 digits (ASCII
+/// digits; no spaces, signs or hex) with month 1 to 12 and day 1 to 31 reads as a date; anything
+/// else, including no date (''), reads as an em dash (U+2014). The browser page applies the same rule.
 function OrderDateText(const IsoText: string): string;
 
 /// '{n} . {date} . {open|cancelled} . {money} . {lines}' with U+00B7 between the parts.
@@ -27,14 +29,22 @@ const
 
 function OrderDateText(const IsoText: string): string;
 var
-  Month, Day: Integer;
+  I, Month, Day: Integer;
 begin
   Result := #$2014;
   if Length(IsoText) <> 10 then
     Exit;
-  Month := StrToIntDef(Copy(IsoText, 6, 2), 0);
-  Day := StrToIntDef(Copy(IsoText, 9, 2), 0);
-  if (Month < 1) or (Month > 12) or (Day < 1) then
+  for I := 1 to 10 do
+    if (I = 5) or (I = 8) then
+    begin
+      if IsoText[I] <> '-' then
+        Exit;
+    end
+    else if not CharInSet(IsoText[I], ['0'..'9']) then
+      Exit;
+  Month := StrToInt(Copy(IsoText, 6, 2));
+  Day := StrToInt(Copy(IsoText, 9, 2));
+  if (Month < 1) or (Month > 12) or (Day < 1) or (Day > 31) then
     Exit;
   Result := IntToStr(Day) + ' ' + MonthNames[Month] + ' ' + Copy(IsoText, 1, 4);
 end;

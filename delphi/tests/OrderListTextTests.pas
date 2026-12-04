@@ -23,6 +23,10 @@ type
     [Test]
     procedure NoDateReadsAsDash;
     [Test]
+    procedure LastDayOfDecemberReads;
+    [Test]
+    procedure OnlyExactIsoDatesReadAsDates;
+    [Test]
     procedure OpenOrderWithOneLine;
     [Test]
     procedure CancelledUndatedOrderShowsFirstTwoLinesAndMore;
@@ -49,6 +53,22 @@ end;
 procedure TOrderListTextTests.NoDateReadsAsDash;
 begin
   Assert.AreEqual(#$2014, OrderDateText(''));
+end;
+
+procedure TOrderListTextTests.LastDayOfDecemberReads;
+begin
+  Assert.AreEqual('31 Dec 2026', OrderDateText('2026-12-31'));
+end;
+
+procedure TOrderListTextTests.OnlyExactIsoDatesReadAsDates;
+const
+  NotDates: array[0..7] of string = ('2026-1$-0A', '2026- 1-05', '2026-+1-05', '2026-13-01',
+    '2026-12-00', '2026-12-32', '2026/12/03', '26-12-03');
+var
+  I: Integer;
+begin
+  for I := Low(NotDates) to High(NotDates) do
+    Assert.AreEqual(#$2014, OrderDateText(NotDates[I]), NotDates[I]);
 end;
 
 procedure TOrderListTextTests.OpenOrderWithOneLine;

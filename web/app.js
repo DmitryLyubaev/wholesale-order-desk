@@ -111,20 +111,16 @@
   var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var LIST_SEP = " \u00B7 ";
 
-  // Whole number from a two-character piece of a date, read as the Delphi form reads it (leading
-  // blanks and a sign are accepted); 0 when it is not a number.
-  function pieceNumber(text) {
-    return /^ *[+-]?[0-9]+$/.test(text) ? parseInt(text, 10) : 0;
-  }
-
-  // "2026-12-03" -> "3 Dec 2026"; no date (null, "") or a date that does not read as one -> an em
-  // dash. English month names from a fixed list, never the browser locale.
+  // "2026-12-03" -> "3 Dec 2026". Only exactly 4 digits, "-", 2 digits, "-", 2 digits (ASCII, no
+  // spaces, signs or hex) with month 1-12 and day 1-31 reads as a date; anything else, including
+  // null and "", is an em dash. English month names from a fixed list, never the browser locale.
+  // The Delphi form applies the same rule.
   function orderDateText(iso) {
     var dash = "\u2014";
-    if (typeof iso !== "string" || iso.length !== 10) return dash;
-    var month = pieceNumber(iso.substr(5, 2));
-    var day = pieceNumber(iso.substr(8, 2));
-    if (month < 1 || month > 12 || day < 1) return dash;
+    if (typeof iso !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(iso)) return dash;
+    var month = parseInt(iso.substr(5, 2), 10);
+    var day = parseInt(iso.substr(8, 2), 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return dash;
     return day + " " + MONTH_NAMES[month - 1] + " " + iso.substr(0, 4);
   }
 
