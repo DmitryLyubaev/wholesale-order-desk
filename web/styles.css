@@ -60,11 +60,15 @@ h1 { margin: 0; font-size: 1.25rem; }
 }
 .switch button:first-child { border-radius: 6px 0 0 6px; }
 .switch button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.switch button:disabled { opacity: 0.6; cursor: default; }
 .switch button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
+
+/* Holds every form control, so an order request can disable them all at once. */
+.controls { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 0.9rem; }
 
@@ -77,6 +81,7 @@ select, input {
   color: var(--text);
   font: inherit;
 }
+select:disabled, input:disabled { opacity: 0.6; }
 
 .summary { margin: 8px 0 16px; color: var(--muted); font-size: 0.95rem; min-height: 2.8em; white-space: pre-line; }
 
@@ -112,6 +117,7 @@ select, input {
   font: inherit;
   cursor: pointer;
 }
+.lines td button:disabled { opacity: 0.6; cursor: default; }
 
 .row { display: flex; gap: 8px; align-items: flex-end; }
 .row .field { flex: 1 1 0; min-width: 0; }

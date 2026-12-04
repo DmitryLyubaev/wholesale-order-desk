@@ -171,6 +171,7 @@
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
     form: document.getElementById("form"),
+    controls: document.getElementById("controls"),
     error: document.getElementById("error"),
     result: document.getElementById("result"),
     available: document.getElementById("available"),
@@ -385,6 +386,17 @@
 
   var busy = false;
 
+  // Save order, Save amendment, Cancel order and Load order block the page until their answer
+  // has been handled, as the Delphi form does during the call: every input and button is
+  // disabled (the form's fieldset and the backend switch), so the answer always applies to the
+  // screen it was sent from.
+  function blockPage(on) {
+    busy = on;
+    els.controls.disabled = on;
+    Array.prototype.forEach.call(els.buttons, function (b) { b.disabled = on; });
+    updateButtons();
+  }
+
   function loadCustomers() {
     var token = ++loadToken;
     var used = backend;
@@ -452,17 +464,13 @@
   }
 
   function runSave() {
-    var token = loadToken;
     var used = backend;
     var customerId = els.customer.value;
     var orderId = loadedOrderId;
     var isAmendment = orderId > 0;
-    var sentChange;
     if (busy || els.save.disabled || (!isAmendment && !customerId)) return;
     clearResult();
-    sentChange = changeToken;
-    busy = true;
-    updateButtons();
+    blockPage(true);
 
     var payload = {};
     if (!isAmendment) payload.customerId = customerId;
@@ -482,9 +490,7 @@
         });
       })
       .then(function (res) {
-        busy = false;
-        updateButtons();
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         var b = res.body;
         var gone = isAmendment ? orderGoneMessage(orderId, res.status, b && b.error) : null;
         if ((res.status === 200 || res.status === 201) && b && typeof b.saved === "boolean" && b.result) {
@@ -500,9 +506,7 @@
           showError(errorText(res.status, b && b.error));
         }
       }, function () {
-        busy = false;
-        updateButtons();
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         showError(notReachable(used));
       });
   }
@@ -510,15 +514,11 @@
   // Cancels the loaded order. Success, or an answer that the order is already cancelled or
   // gone, ends the amendment; the customer and lines stay.
   function runCancel() {
-    var token = loadToken;
     var used = backend;
     var orderId = loadedOrderId;
-    var sentChange;
     if (busy || orderId === 0) return;
     clearResult();
-    sentChange = changeToken;
-    busy = true;
-    updateButtons();
+    blockPage(true);
 
     fetch(BACKENDS[used].base + "/api/orders/" + orderId + "/cancellation", {
       method: "POST",
@@ -531,9 +531,7 @@
         });
       })
       .then(function (res) {
-        busy = false;
-        updateButtons();
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         var b = res.body;
         var gone = orderGoneMessage(orderId, res.status, b && b.error);
         if (res.status === 200 && b && b.cancelled === true) {
@@ -546,9 +544,7 @@
           showError(errorText(res.status, b && b.error));
         }
       }, function () {
-        busy = false;
-        updateButtons();
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         showError(notReachable(used));
       });
   }
@@ -569,14 +565,12 @@
   }
 
   function runLoad() {
-    var token = loadToken;
     var used = backend;
     var text = els.orderNumber.value;
-    var sentChange;
     if (busy) return;
     clearResult();
-    sentChange = changeToken;
     if (text === "") { showSaved(notFoundMessage(text)); return; }
+    blockPage(true);
 
     fetch(BACKENDS[used].base + "/api/orders/" + encodeURIComponent(text))
       .then(function (r) {
@@ -585,7 +579,7 @@
         });
       })
       .then(function (res) {
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         var b = res.body;
         if (res.status === 200 && b && Array.isArray(b.lines) && typeof b.orderId === "number") {
           // Without a loaded catalogue every order would look like it refers to missing
@@ -618,7 +612,7 @@
           showError(errorText(res.status, b && b.error));
         }
       }, function () {
-        if (token !== loadToken || sentChange !== changeToken) return;
+        blockPage(false);
         showError(notReachable(used));
       });
   }
