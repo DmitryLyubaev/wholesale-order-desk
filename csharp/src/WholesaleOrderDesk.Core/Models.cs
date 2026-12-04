@@ -20,6 +20,15 @@ public sealed record CreditCheckResult(string CustomerId, string CustomerName,
     IReadOnlyList<PricedLine>? Lines, long? ShipTotalCents, long? BackOrderTotalCents,
     long? OriginalTotalCents, long? AmendmentDeltaCents);
 
+/// <summary>
+/// What open orders hold back for a check: the customer's open order totals, and every customer's open
+/// quantities per product.
+/// </summary>
+public sealed record OpenOrders(long CreditCents, IReadOnlyDictionary<string, int> Quantities)
+{
+    public static OpenOrders None { get; } = new(0, new Dictionary<string, int>().AsReadOnly());
+}
+
 public sealed class CustomerDataException(string message) : Exception(message);
 
 public sealed record PriceBreak(int MinQuantity, long UnitPriceCents);

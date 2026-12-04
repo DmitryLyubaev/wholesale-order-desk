@@ -48,6 +48,7 @@ type
     btnLoadOrder: TButton;
     lblSaved: TLabel;
     btnSave: TButton;
+    btnCancelOrder: TButton;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
@@ -60,6 +61,7 @@ type
     procedure btnAmendClick(Sender: TObject);
     procedure btnSaveClick(Sender: TObject);
     procedure btnLoadOrderClick(Sender: TObject);
+    procedure btnCancelOrderClick(Sender: TObject);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
@@ -74,6 +76,8 @@ type
     function TryPriceLines(out Priced: TPricingResult): Boolean;
     procedure ShowResult(const R: TCreditCheckResult);
     procedure CancelAmendment;
+    procedure AmendLoadedOrder(OrderId: Int64; const Lines: TArray<TOrderLineInput>);
+    function TryOpenOrders(const CustomerId: string; out Open: TOpenOrders): Boolean;
     procedure ShowSummary;
     procedure ShowBreaks;
     procedure SetTotalReadOnly(ReadOnly: Boolean);
@@ -102,6 +106,7 @@ const
   InvalidQuantityMessage = 'Enter a whole quantity from 1 to 9999. ' +
     'Lines for the same product must add up to 9999 or less.';
   BreakSeparator = ' ' + #$00B7 + ' ';
+  StoreErrorMessage = 'The order store could not be read or written: ';
 
 function PlainTotal(Cents: Int64): string;
 begin
@@ -204,6 +209,10 @@ begin
   btnSave.Enabled := (FStore <> nil) and (lvLines.Items.Count > 0) and
     ((FLoadedOrderId > 0) or not FAmending);
   btnLoadOrder.Enabled := FStore <> nil;
+  btnCancelOrder.Enabled := FLoadedOrderId > 0;
+  { Save amendment is the check for a loaded order: a plain check would count the order
+    itself as open. }
+  btnCheck.Enabled := FLoadedOrderId = 0;
 end;
 
 procedure TfrmMain.CancelAmendment;
@@ -214,6 +223,35 @@ begin
   lblAmending.Caption := '';
   btnAmend.Caption := 'Start amendment';
   UpdateAmendButton;
+end;
+
+procedure TfrmMain.AmendLoadedOrder(OrderId: Int64; const Lines: TArray<TOrderLineInput>);
+begin
+  FOriginalLines := Copy(Lines);
+  FAmending := True;
+  FLoadedOrderId := OrderId;
+  if Length(Lines) = 1 then
+    lblAmending.Caption := 'Amending order ' + IntToStr(OrderId) + ' (1 line)'
+  else
+    lblAmending.Caption := 'Amending order ' + IntToStr(OrderId) + ' (' +
+      IntToStr(Length(Lines)) + ' lines)';
+  btnAmend.Caption := 'Cancel amendment';
+  UpdateAmendButton;
+end;
+
+function TfrmMain.TryOpenOrders(const CustomerId: string; out Open: TOpenOrders): Boolean;
+begin
+  Result := False;
+  try
+    Open := OpenOrdersFor(FStore, CustomerId);
+  except
+    on E: Exception do
+    begin
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+      Exit;
+    end;
+  end;
+  Result := True;
 end;
 
 procedure TfrmMain.btnAmendClick(Sender: TObject);
@@ -440,10 +478,15 @@ var
   TotalCents: Int64;
   R: TCreditCheckResult;
   Priced, OriginalPriced: TPricingResult;
+  Customer: TCustomer;
+  Open: TOpenOrders;
 begin
+  if FLoadedOrderId > 0 then
+    Exit;
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
     Exit;
+  Customer := FCustomers[cbCustomer.ItemIndex];
   if lvLines.Items.Count > 0 then
   begin
     if not TryPriceLines(Priced) then
@@ -471,14 +514,16 @@ begin
           end;
       end;
     end;
+    if not TryOpenOrders(Customer.Id, Open) then
+      Exit;
     edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
     FTotalIsComputed := True;
     if FAmending then
-      R := CheckAmendedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
-        OriginalPriced, IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked)
+      R := CheckAmendedOrder(Customer, FProducts, Priced, OriginalPriced,
+        IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked, Open)
     else
-      R := CheckPricedOrder(FCustomers[cbCustomer.ItemIndex], FProducts, Priced,
-        IsoDateFromDateTime(dtAsOf.Date), chkShipPartial.Checked);
+      R := CheckPricedOrder(Customer, FProducts, Priced, IsoDateFromDateTime(dtAsOf.Date),
+        chkShipPartial.Checked, Open);
   end
   else
   begin
@@ -487,8 +532,9 @@ begin
       lblInputError.Caption := InvalidTotalMessage;
       Exit;
     end;
-    R := CheckCredit(FCustomers[cbCustomer.ItemIndex], TotalCents,
-      IsoDateFromDateTime(dtAsOf.Date));
+    if not TryOpenOrders(Customer.Id, Open) then
+      Exit;
+    R := CheckCredit(Customer, TotalCents, IsoDateFromDateTime(dtAsOf.Date), Open);
   end;
   ShowResult(R);
 end;
@@ -500,6 +546,8 @@ var
   Stored: TStoredOrder;
   Customer: TCustomer;
   AsOf: TIsoDate;
+  SavedLines: TArray<TOrderLineInput>;
+  I: Integer;
 begin
   ClearResult;
   if (FStore = nil) or (cbCustomer.ItemIndex < 0) or (lvLines.Items.Count = 0) then
@@ -511,11 +559,9 @@ begin
   try
     if FLoadedOrderId > 0 then
     begin
-      if not FStore.TryLoadOrder(FLoadedOrderId, Stored) then
-      begin
-        lblSaved.Caption := 'No order ' + IntToStr(FLoadedOrderId) + '.';
-        Exit;
-      end;
+      { AmendSavedOrder re-loads the order in its own transaction; only the number is used. }
+      Stored := Default(TStoredOrder);
+      Stored.OrderId := FLoadedOrderId;
       Outcome := AmendSavedOrder(FStore, Stored, Customer, FProducts, Priced, AsOf,
         chkShipPartial.Checked);
     end
@@ -523,28 +569,44 @@ begin
       Outcome := SaveCheckedOrder(FStore, Customer, FProducts, Priced, AsOf,
         chkShipPartial.Checked);
   except
+    on E: EStoredOrderCancelled do
+    begin
+      lblSaved.Caption := 'Order ' + IntToStr(FLoadedOrderId) + ' is cancelled.';
+      CancelAmendment;
+      Exit;
+    end;
+    on E: EStoredOrderNotFound do
+    begin
+      lblSaved.Caption := 'No order ' + IntToStr(FLoadedOrderId) + '.';
+      CancelAmendment;
+      Exit;
+    end;
     on E: Exception do
     begin
-      MessageDlg('The order store could not be read or written: ' + E.Message, mtError,
-        [mbOK], 0);
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
       Exit;
     end;
   end;
   edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
   FTotalIsComputed := True;
   ShowResult(Outcome.Result);
-  if FLoadedOrderId > 0 then
+  if Outcome.Saved then
   begin
-    if Outcome.Saved then
-    begin
-      lblSaved.Caption := 'Order ' + IntToStr(Outcome.OrderId) + ' amended.';
-      CancelAmendment;
-    end
+    if FLoadedOrderId > 0 then
+      lblSaved.Caption := 'Order ' + IntToStr(Outcome.OrderId) + ' amended.'
     else
-      lblSaved.Caption := 'Not saved: the amendment is held.';
+      lblSaved.Caption := 'Saved as order ' + IntToStr(Outcome.OrderId) + '.';
+    { The saved order stays loaded, with the saved lines as the new original. }
+    SetLength(SavedLines, Length(Outcome.Result.Lines));
+    for I := 0 to High(SavedLines) do
+    begin
+      SavedLines[I].ProductId := Outcome.Result.Lines[I].ProductId;
+      SavedLines[I].QuantityText := IntToStr(Outcome.Result.Lines[I].Quantity);
+    end;
+    AmendLoadedOrder(Outcome.OrderId, SavedLines);
   end
-  else if Outcome.Saved then
-    lblSaved.Caption := 'Saved as order ' + IntToStr(Outcome.OrderId) + '.'
+  else if FLoadedOrderId > 0 then
+    lblSaved.Caption := 'Not saved: the amendment is held.'
   else
     lblSaved.Caption := 'Not saved: the order is held.';
 end;
@@ -558,6 +620,7 @@ var
   Item: TListItem;
   Parsed: Boolean;
   ProdIndexes: TArray<Integer>;
+  Original: TArray<TOrderLineInput>;
 begin
   if FStore = nil then
     Exit;
@@ -569,8 +632,7 @@ begin
   except
     on E: Exception do
     begin
-      MessageDlg('The order store could not be read or written: ' + E.Message, mtError,
-        [mbOK], 0);
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
       Exit;
     end;
   end;
@@ -609,7 +671,7 @@ begin
   cbCustomer.ItemIndex := CustIndex;
   ShowSummary;
   lvLines.Items.Clear;
-  SetLength(FOriginalLines, Length(Stored.Lines));
+  SetLength(Original, Length(Stored.Lines));
   for I := 0 to High(Stored.Lines) do
   begin
     Item := lvLines.Items.Add;
@@ -618,23 +680,57 @@ begin
     Item.SubItems.Add(IntToStr(Stored.Lines[I].Quantity));
     for J := 1 to 6 do
       Item.SubItems.Add('');
-    FOriginalLines[I].ProductId := Stored.Lines[I].ProductId;
-    FOriginalLines[I].QuantityText := IntToStr(Stored.Lines[I].Quantity);
+    Original[I].ProductId := Stored.Lines[I].ProductId;
+    Original[I].QuantityText := IntToStr(Stored.Lines[I].Quantity);
   end;
   SetTotalReadOnly(True);
   edOrderTotal.Text := '';
   FTotalIsComputed := False;
   chkShipPartial.Enabled := True;
-  FAmending := True;
-  FLoadedOrderId := Stored.OrderId;
-  if Length(Stored.Lines) = 1 then
-    lblAmending.Caption := 'Amending order ' + IntToStr(Stored.OrderId) + ' (1 line)'
+  { A cancelled order fills the screen but starts no amendment: Save order then saves its
+    lines as a new order. }
+  if Stored.Cancelled then
+    CancelAmendment
   else
-    lblAmending.Caption := 'Amending order ' + IntToStr(Stored.OrderId) + ' (' +
-      IntToStr(Length(Stored.Lines)) + ' lines)';
-  btnAmend.Caption := 'Cancel amendment';
-  UpdateAmendButton;
+    AmendLoadedOrder(Stored.OrderId, Original);
   ClearResult;
+  if Stored.Cancelled then
+    lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is cancelled.';
+end;
+
+procedure TfrmMain.btnCancelOrderClick(Sender: TObject);
+var
+  OrderId: Int64;
+  Stored: TStoredOrder;
+  Outcome: TCancelResult;
+begin
+  if (FStore = nil) or (FLoadedOrderId <= 0) then
+    Exit;
+  OrderId := FLoadedOrderId;
+  { Cancelling cannot be undone, so ask first; No changes nothing. }
+  if MessageDlg('Cancel order ' + IntToStr(OrderId) + '? It cannot be undone.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  ClearResult;
+  try
+    Outcome := FStore.CancelOrder(OrderId, Stored);
+  except
+    on E: Exception do
+    begin
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+      Exit;
+    end;
+  end;
+  case Outcome of
+    crCancelled:
+      lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' cancelled.';
+    crAlreadyCancelled:
+      lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is cancelled.';
+  else
+    lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.';
+  end;
+  { The amendment ends; the customer and lines stay. }
+  CancelAmendment;
 end;
 
 end.

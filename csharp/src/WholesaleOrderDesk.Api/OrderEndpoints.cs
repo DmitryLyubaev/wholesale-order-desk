@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Net.Http.Headers;
 using WholesaleOrderDesk.Core;
 
 namespace WholesaleOrderDesk.Api;
@@ -13,6 +14,7 @@ public static class OrderEndpoints
         "Body must be a JSON object with a string customerId, a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
     private const string InvalidAmendMessage =
         "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+    private const string InvalidCancelMessage = "Body must be an empty JSON object.";
 
     public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products,
         OrderStore store, bool allowReset)
@@ -21,6 +23,7 @@ public static class OrderEndpoints
 
         app.MapPost("/api/orders", (HttpRequest request) => Guard(async () =>
         {
+            if (!IsJson(request)) return UnsupportedMediaType();
             // The credit check's own reading and validation, with the lines form required.
             var body = await CreditCheckEndpoints.TryReadRequest(request);
             if (body is not { Lines: { } lines } || body.OriginalLines is not null)
@@ -31,35 +34,64 @@ public static class OrderEndpoints
             if (CreditCheckEndpoints.FindCustomer(customers, body.CustomerId, out var customer) is { } customerError)
                 return customerError;
 
-            var result = CreditRules.CheckPricedOrder(customer, products, priced, asOf, body.AllowPartial);
-            var saved = IsSaved(result);
-            if (!saved) return Results.Json(new OrderOutcome(null, false, result), json);
-            var orderId = store.Save(customer.Id, result.OrderTotalCents, ToStored(result));
-            return Results.Json(new OrderOutcome(orderId, true, result), json, statusCode: 201);
+            // Open orders are read, the check runs and an approved order is written in one write transaction.
+            var outcome = store.InWriteTransaction(tx =>
+            {
+                var result = CreditRules.CheckPricedOrder(customer, products, priced, asOf, body.AllowPartial,
+                    tx.ReadOpenOrders(customer.Id, null));
+                return IsSaved(result)
+                    ? new OrderOutcome(tx.Save(customer.Id, result.OrderTotalCents, ToStored(result)), true, result)
+                    : new OrderOutcome(null, false, result);
+            });
+            return Results.Json(outcome, json, statusCode: outcome.Saved ? 201 : 200);
         }));
 
         app.MapPost("/api/orders/{id}/amendments", (string id, HttpRequest request) => Guard(async () =>
         {
+            if (!IsJson(request)) return UnsupportedMediaType();
             if (await CreditCheckEndpoints.ReadObject(request, ReadAmendRequest) is not { } body)
                 return CreditCheckEndpoints.Error(400, "INVALID_REQUEST", InvalidAmendMessage);
 
             if (CreditCheckEndpoints.PriceLines(products, body.Lines, out var priced) is { } lineError) return lineError;
             if (CreditCheckEndpoints.ResolveAsOf(body.AsOfDate, out var asOf) is { } dateError) return dateError;
 
-            var order = OrderStore.TryParseOrderId(id, out var orderId) ? store.Load(orderId) : null;
-            if (order is null) return NotFound();
-            if (CreditCheckEndpoints.FindCustomer(customers, order.CustomerId, out var customer) is { } customerError)
-                return customerError;
+            if (!OrderStore.TryParseOrderId(id, out var orderId)) return NotFound();
 
-            // The stored lines, priced as the original with the existing pricing function.
-            var original = PricingRules.Price(products, order.Lines
-                .Select(l => new OrderLineInput(l.ProductId, l.Quantity.ToString(CultureInfo.InvariantCulture))).ToList());
-            if (original.Error != PricingError.None) return StorageError();
+            // The order is loaded, open orders read (leaving the order itself out), the check run and an approved
+            // amendment written in one write transaction, so the original is the order as stored at that moment.
+            return store.InWriteTransaction(tx =>
+            {
+                var order = tx.Load(orderId);
+                if (order is null) return NotFound();
+                if (order.Cancelled) return OrderCancelled();
+                if (CreditCheckEndpoints.FindCustomer(customers, order.CustomerId, out var customer) is { } customerError)
+                    return customerError;
 
-            var result = CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial);
-            var saved = IsSaved(result);
-            if (saved) store.Replace(order.OrderId, result.OrderTotalCents, ToStored(result));
-            return Results.Json(new OrderOutcome(order.OrderId, saved, result), json);
+                // The stored lines, priced as the original with the existing pricing function.
+                var original = PricingRules.Price(products, order.Lines
+                    .Select(l => new OrderLineInput(l.ProductId, l.Quantity.ToString(CultureInfo.InvariantCulture))).ToList());
+                if (original.Error != PricingError.None) return StorageError();
+
+                var result = CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial,
+                    tx.ReadOpenOrders(customer.Id, order.OrderId));
+                var saved = IsSaved(result);
+                if (saved) tx.Replace(order.OrderId, result.OrderTotalCents, ToStored(result));
+                return Results.Json(new OrderOutcome(order.OrderId, saved, result), json);
+            });
+        }));
+
+        app.MapPost("/api/orders/{id}/cancellation", (string id, HttpRequest request) => Guard(async () =>
+        {
+            if (!IsJson(request)) return UnsupportedMediaType();
+            if (await CreditCheckEndpoints.ReadObject(request, ReadCancelRequest) is null)
+                return CreditCheckEndpoints.Error(400, "INVALID_REQUEST", InvalidCancelMessage);
+            if (!OrderStore.TryParseOrderId(id, out var orderId)) return NotFound();
+            return store.Cancel(orderId, out var order) switch
+            {
+                CancelResult.Cancelled => Results.Json(order, json),
+                CancelResult.AlreadyCancelled => OrderCancelled(),
+                _ => NotFound(),
+            };
         }));
 
         app.MapGet("/api/orders/{id}", (string id) => Guard(() =>
@@ -90,6 +122,17 @@ public static class OrderEndpoints
         return new AmendRequest(lines, asOf, allowPartial);
     }
 
+    private sealed record CancelRequest;
+
+    /// <summary>A cancellation carries nothing: the body is an object with no fields.</summary>
+    private static CancelRequest? ReadCancelRequest(JsonElement root) =>
+        root.EnumerateObject().Any() ? null : new CancelRequest();
+
+    /// <summary>Save, amend and cancel take only a body whose media type is application/json (any case, any parameters).</summary>
+    private static bool IsJson(HttpRequest request) =>
+        MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
+        && type.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Only an approved check is stored (save) or replaces the stored order (amend).</summary>
     private static bool IsSaved(CreditCheckResult result)
     {
@@ -103,10 +146,17 @@ public static class OrderEndpoints
     private static IResult NotFound() =>
         CreditCheckEndpoints.Error(404, "ORDER_NOT_FOUND", "No saved order with that number.");
 
+    private static IResult OrderCancelled() =>
+        CreditCheckEndpoints.Error(409, "ORDER_CANCELLED", "That order is cancelled.");
+
+    private static IResult UnsupportedMediaType() =>
+        CreditCheckEndpoints.Error(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json.");
+
     private static IResult StorageError() =>
         CreditCheckEndpoints.Error(500, "STORAGE_ERROR", "The order store could not be read or written.");
 
-    private static async Task<IResult> Guard(Func<Task<IResult>> handler)
+    /// <summary>Answers 500 STORAGE_ERROR when the order store cannot be read or written.</summary>
+    internal static async Task<IResult> Guard(Func<Task<IResult>> handler)
     {
         try
         {

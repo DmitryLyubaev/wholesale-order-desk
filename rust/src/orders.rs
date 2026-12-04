@@ -1,11 +1,16 @@
-//! Saved orders in a SQLite file (or in memory for tests). Save and amend each run in one
-//! immediate transaction; the next order number is computed inside the save transaction.
+//! Saved orders in a SQLite file (or in memory for tests). Save, amend and cancel each run in one
+//! immediate transaction: save and amend read the open orders, check and write inside it, and the
+//! next order number is computed inside it. Plain reads run in one deferred transaction, so they see
+//! a single state of the file.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
+
+use crate::rules::OpenOrders;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +25,16 @@ pub struct StoredOrder {
     pub order_id: i64,
     pub customer_id: String,
     pub order_total_cents: i64,
+    pub cancelled: bool,
     pub lines: Vec<StoredLine>,
+}
+
+/// What a cancel found: the order now cancelled (as stored), no such order, or one already cancelled.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CancelOutcome {
+    Cancelled(StoredOrder),
+    NotFound,
+    AlreadyCancelled,
 }
 
 pub struct OrderStore {
@@ -28,7 +42,8 @@ pub struct OrderStore {
 }
 
 impl OrderStore {
-    /// Opens (creating if needed) the database file and its tables.
+    /// Opens (creating if needed) the database file and its tables. A release 7 file gains the
+    /// `cancelled_orders` table and keeps its orders, which are all open.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::init(Connection::open(path)?)
     }
@@ -46,6 +61,10 @@ impl OrderStore {
             "CREATE TABLE IF NOT EXISTS order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))",
             [],
         )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id))",
+            [],
+        )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -54,49 +73,50 @@ impl OrderStore {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Runs `work` inside one `BEGIN IMMEDIATE` transaction and commits when it returns `Ok`, so a
+    /// second writer waits and then sees the first one's changes. On `Err` nothing is written.
+    pub fn in_write_transaction<T>(
+        &self,
+        work: impl FnOnce(&OrderTransaction<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        self.in_transaction(TransactionBehavior::Immediate, work)
+    }
+
+    fn in_transaction<T>(
+        &self,
+        behavior: TransactionBehavior,
+        work: impl FnOnce(&OrderTransaction<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(behavior)?;
+        let value = work(&OrderTransaction { conn: &tx })?;
+        tx.commit()?;
+        Ok(value)
+    }
+
     pub fn save(
         &self,
         customer_id: &str,
         order_total_cents: i64,
         lines: &[StoredLine],
     ) -> rusqlite::Result<i64> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let order_id: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders",
-            [],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES (?1, ?2, ?3)",
-            params![order_id, customer_id, order_total_cents],
-        )?;
-        insert_lines(&tx, order_id, lines)?;
-        tx.commit()?;
-        Ok(order_id)
+        self.in_write_transaction(|tx| tx.save(customer_id, order_total_cents, lines))
     }
 
     pub fn load(&self, order_id: i64) -> rusqlite::Result<Option<StoredOrder>> {
-        let conn = self.lock();
-        let head: Option<(String, i64)> = conn
-            .query_row(
-                "SELECT customer_id, order_total_cents FROM orders WHERE order_id = ?1",
-                params![order_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((customer_id, order_total_cents)) = head else {
-            return Ok(None);
-        };
-        let mut statement = conn.prepare(
-            "SELECT product_id, quantity FROM order_lines WHERE order_id = ?1 ORDER BY line_no",
-        )?;
-        let lines = statement
-            .query_map(params![order_id], |row| {
-                Ok(StoredLine { product_id: row.get(0)?, quantity: row.get(1)? })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Some(StoredOrder { order_id, customer_id, order_total_cents, lines }))
+        self.in_transaction(TransactionBehavior::Deferred, |tx| tx.load(order_id))
+    }
+
+    /// The open orders a check of `customer_id` counts, read in one snapshot; a plain check leaves
+    /// none out.
+    pub fn open_orders(
+        &self,
+        customer_id: &str,
+        exclude_order_id: Option<i64>,
+    ) -> rusqlite::Result<OpenOrders> {
+        self.in_transaction(TransactionBehavior::Deferred, |tx| {
+            tx.open_orders(customer_id, exclude_order_id)
+        })
     }
 
     pub fn replace(
@@ -105,43 +125,137 @@ impl OrderStore {
         order_total_cents: i64,
         lines: &[StoredLine],
     ) -> rusqlite::Result<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM order_lines WHERE order_id = ?1", params![order_id])?;
-        insert_lines(&tx, order_id, lines)?;
-        tx.execute(
-            "UPDATE orders SET order_total_cents = ?1 WHERE order_id = ?2",
-            params![order_total_cents, order_id],
-        )?;
-        tx.commit()
+        self.in_write_transaction(|tx| tx.replace(order_id, order_total_cents, lines))
+    }
+
+    /// Cancels a stored, open order in one transaction: present, not yet cancelled, then recorded.
+    pub fn cancel(&self, order_id: i64) -> rusqlite::Result<CancelOutcome> {
+        self.in_write_transaction(|tx| {
+            let Some(order) = tx.load(order_id)? else {
+                return Ok(CancelOutcome::NotFound);
+            };
+            if order.cancelled {
+                return Ok(CancelOutcome::AlreadyCancelled);
+            }
+            tx.conn.execute(
+                "INSERT INTO cancelled_orders (order_id) VALUES (?1)",
+                params![order_id],
+            )?;
+            Ok(CancelOutcome::Cancelled(StoredOrder { cancelled: true, ..order }))
+        })
     }
 
     pub fn reset(&self) -> rusqlite::Result<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM order_lines", [])?;
-        tx.execute("DELETE FROM orders", [])?;
-        tx.commit()
+        self.in_write_transaction(|tx| {
+            tx.conn.execute("DELETE FROM cancelled_orders", [])?;
+            tx.conn.execute("DELETE FROM order_lines", [])?;
+            tx.conn.execute("DELETE FROM orders", [])?;
+            Ok(())
+        })
     }
 }
 
-fn insert_lines(
-    tx: &rusqlite::Transaction<'_>,
-    order_id: i64,
-    lines: &[StoredLine],
-) -> rusqlite::Result<()> {
-    let mut statement = tx.prepare(
-        "INSERT INTO order_lines (order_id, line_no, product_id, quantity) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for (index, line) in lines.iter().enumerate() {
-        statement.execute(params![
-            order_id,
-            index as i64 + 1,
-            line.product_id,
-            line.quantity
-        ])?;
+/// The store's operations inside one open transaction (see [`OrderStore::in_write_transaction`]).
+pub struct OrderTransaction<'a> {
+    conn: &'a Connection,
+}
+
+impl OrderTransaction<'_> {
+    pub fn load(&self, order_id: i64) -> rusqlite::Result<Option<StoredOrder>> {
+        let head: Option<(String, i64, bool)> = self
+            .conn
+            .query_row(
+                "SELECT o.customer_id, o.order_total_cents, c.order_id IS NOT NULL FROM orders o LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.order_id = ?1",
+                params![order_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((customer_id, order_total_cents, cancelled)) = head else {
+            return Ok(None);
+        };
+        let mut statement = self.conn.prepare(
+            "SELECT product_id, quantity FROM order_lines WHERE order_id = ?1 ORDER BY line_no",
+        )?;
+        let lines = statement
+            .query_map(params![order_id], |row| {
+                Ok(StoredLine { product_id: row.get(0)?, quantity: row.get(1)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(StoredOrder { order_id, customer_id, order_total_cents, cancelled, lines }))
     }
-    Ok(())
+
+    /// The customer's open order totals, and every customer's open quantities per product, leaving
+    /// out the order being amended.
+    pub fn open_orders(
+        &self,
+        customer_id: &str,
+        exclude_order_id: Option<i64>,
+    ) -> rusqlite::Result<OpenOrders> {
+        // Order numbers are above 0, so 0 leaves nothing out.
+        let excluded = exclude_order_id.unwrap_or(0);
+        let credit_cents: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(order_total_cents), 0) FROM orders WHERE customer_id = ?1 AND order_id <> ?2 AND order_id NOT IN (SELECT order_id FROM cancelled_orders)",
+            params![customer_id, excluded],
+            |row| row.get(0),
+        )?;
+        let mut statement = self.conn.prepare(
+            "SELECT product_id, SUM(quantity) FROM order_lines WHERE order_id <> ?1 AND order_id NOT IN (SELECT order_id FROM cancelled_orders) GROUP BY product_id",
+        )?;
+        let quantities = statement
+            .query_map(params![excluded], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<String, u32>>>()?;
+        Ok(OpenOrders { credit_cents, quantities })
+    }
+
+    /// Stores a new order under the next number (one more than the highest, cancelled or not).
+    pub fn save(
+        &self,
+        customer_id: &str,
+        order_total_cents: i64,
+        lines: &[StoredLine],
+    ) -> rusqlite::Result<i64> {
+        let order_id: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders",
+            [],
+            |row| row.get(0),
+        )?;
+        self.conn.execute(
+            "INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES (?1, ?2, ?3)",
+            params![order_id, customer_id, order_total_cents],
+        )?;
+        self.insert_lines(order_id, lines)?;
+        Ok(order_id)
+    }
+
+    pub fn replace(
+        &self,
+        order_id: i64,
+        order_total_cents: i64,
+        lines: &[StoredLine],
+    ) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM order_lines WHERE order_id = ?1", params![order_id])?;
+        self.insert_lines(order_id, lines)?;
+        self.conn.execute(
+            "UPDATE orders SET order_total_cents = ?1 WHERE order_id = ?2",
+            params![order_total_cents, order_id],
+        )?;
+        Ok(())
+    }
+
+    fn insert_lines(&self, order_id: i64, lines: &[StoredLine]) -> rusqlite::Result<()> {
+        let mut statement = self.conn.prepare(
+            "INSERT INTO order_lines (order_id, line_no, product_id, quantity) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (index, line) in lines.iter().enumerate() {
+            statement.execute(params![
+                order_id,
+                index as i64 + 1,
+                line.product_id,
+                line.quantity
+            ])?;
+        }
+        Ok(())
+    }
 }
 
 /// 1 to 9 ASCII digits with a value above 0; anything else is not an order number.
@@ -195,6 +309,7 @@ mod tests {
                 order_id: id,
                 customer_id: "C002".to_string(),
                 order_total_cents: 21000,
+                cancelled: false,
                 lines,
             }
         );
@@ -219,24 +334,274 @@ mod tests {
             order_id: 1,
             customer_id: "C002".to_string(),
             order_total_cents: 21000,
+            cancelled: false,
             lines: vec![line("P001", 20)],
         };
         assert_eq!(
             serde_json::to_string(&order).unwrap(),
-            r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]}"#
+            r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"lines":[{"productId":"P001","quantity":20}]}"#
         );
     }
 
     #[test]
-    fn file_store_keeps_orders_between_opens() {
-        let path = std::env::temp_dir().join(format!(
-            "wod-orders-test-{}-{}.db",
+    fn cancelled_order_serialises_as_the_read_body_os19() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 42000, &[line("P001", 40)]).unwrap();
+        let CancelOutcome::Cancelled(order) = store.cancel(1).unwrap() else {
+            panic!("not cancelled");
+        };
+        assert_eq!(
+            serde_json::to_string(&order).unwrap(),
+            r#"{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,"lines":[{"productId":"P001","quantity":40}]}"#
+        );
+    }
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "wod-orders-{name}-{}-{}.db",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        ))
+    }
+
+    fn remove_db(path: &Path) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("db-journal"));
+    }
+
+    fn quantities(pairs: &[(&str, u32)]) -> HashMap<String, u32> {
+        pairs.iter().map(|(p, q)| ((*p).to_string(), *q)).collect()
+    }
+
+    #[test]
+    fn open_orders_sum_the_customers_totals_and_every_customers_quantities() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)]).unwrap();
+        store.save("C004", 42000, &[line("P001", 40)]).unwrap();
+        assert_eq!(
+            store.open_orders("C002", None).unwrap(),
+            OpenOrders { credit_cents: 43595, quantities: quantities(&[("P001", 72), ("P003", 5)]) }
+        );
+        assert_eq!(store.open_orders("C004", None).unwrap().credit_cents, 42000);
+        let other = store.open_orders("C001", None).unwrap();
+        assert_eq!(other.credit_cents, 0);
+        assert_eq!(other.quantities["P001"], 72);
+    }
+
+    #[test]
+    fn open_orders_leave_out_the_excluded_order() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)]).unwrap();
+        assert_eq!(
+            store.open_orders("C002", Some(2)).unwrap(),
+            OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]) }
+        );
+    }
+
+    #[test]
+    fn an_empty_store_has_no_open_orders() {
+        let store = OrderStore::open_in_memory().unwrap();
+        assert_eq!(store.open_orders("C002", None).unwrap(), OpenOrders::default());
+    }
+
+    fn real_data() -> (Vec<crate::Customer>, Vec<crate::Product>) {
+        let path = crate::find_default_data_path(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let customers = crate::load_customers(&path).unwrap();
+        let products = crate::load_products(&path.with_file_name("products.json")).unwrap();
+        (customers, products)
+    }
+
+    /// C002 checks `quantity` of `product` as of 2026-12-01 with these open orders.
+    fn check_c002(
+        products: &[crate::Product],
+        customers: &[crate::Customer],
+        product: &str,
+        quantity: &str,
+        open: &OpenOrders,
+    ) -> crate::CreditCheckResult {
+        let customer = customers.iter().find(|c| c.id == "C002").unwrap();
+        let input = crate::OrderLineInput { product_id: product.into(), quantity: quantity.into() };
+        let priced = crate::price_order(products, &[input]).unwrap();
+        crate::check_priced_order(customer, products, priced, &crate::parse_iso_date("2026-12-01").unwrap(), false, open)
+    }
+
+    #[test]
+    fn a_cancelled_order_frees_stock_other_customers_still_hold() {
+        // Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled.
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C004", 42000, &[line("P001", 40)]).unwrap();
+        store.save("C002", 10500, &[line("P001", 10)]).unwrap();
+        assert!(matches!(store.cancel(2).unwrap(), CancelOutcome::Cancelled(_)));
+        let open = store.open_orders("C002", None).unwrap();
+        assert_eq!(open, OpenOrders { credit_cents: 0, quantities: quantities(&[("P001", 40)]) });
+
+        let (customers, products) = real_data();
+        let result = check_c002(&products, &customers, "P001", "21", &open);
+        assert_eq!(result.available_credit_cents, 300000);
+        assert_eq!(result.reason_text, "Held: not enough stock of P001 (21 ordered, 20 available, 40 on open orders).");
+    }
+
+    fn stored(id: i64, total: i64, cancelled: bool, lines: Vec<StoredLine>) -> StoredOrder {
+        StoredOrder { order_id: id, customer_id: "C002".to_string(), order_total_cents: total, cancelled, lines }
+    }
+
+    #[test]
+    fn cancel_then_cancel_again() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        assert_eq!(
+            store.cancel(1).unwrap(),
+            CancelOutcome::Cancelled(stored(1, 21000, true, vec![line("P001", 20)]))
+        );
+        assert_eq!(store.cancel(1).unwrap(), CancelOutcome::AlreadyCancelled);
+        assert_eq!(store.load(1).unwrap(), Some(stored(1, 21000, true, vec![line("P001", 20)])));
+    }
+
+    #[test]
+    fn cancelling_a_missing_order_is_not_found() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        assert_eq!(store.cancel(5).unwrap(), CancelOutcome::NotFound);
+        assert!(!store.load(1).unwrap().unwrap().cancelled);
+    }
+
+    #[test]
+    fn a_cancelled_order_loads_cancelled() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.cancel(1).unwrap();
+        assert!(store.load(1).unwrap().unwrap().cancelled);
+        assert!(!store.load(2).unwrap().unwrap().cancelled);
+    }
+
+    #[test]
+    fn numbering_continues_after_cancelling_the_newest_order_os21() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        assert_eq!(store.save("C002", 9995, &[line("P003", 5)]).unwrap(), 2);
+        store.cancel(2).unwrap();
+        assert_eq!(store.save("C002", 9995, &[line("P003", 5)]).unwrap(), 3);
+        assert!(store.load(2).unwrap().unwrap().cancelled);
+    }
+
+    #[test]
+    fn reset_clears_cancellations() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.cancel(1).unwrap();
+        store.reset().unwrap();
+        assert_eq!(store.save("C002", 21000, &[line("P001", 20)]).unwrap(), 1);
+        assert!(!store.load(1).unwrap().unwrap().cancelled);
+    }
+
+    #[test]
+    fn a_release_seven_file_is_upgraded() {
+        // Review Focus 3: a file written by release 7 has orders and order_lines only.
+        let path = temp_db("r7");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL);
+                 CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no));
+                 INSERT INTO orders VALUES (1, 'C002', 21000);
+                 INSERT INTO order_lines VALUES (1, 1, 'P001', 20);",
+            )
+            .unwrap();
+        }
+        {
+            let store = OrderStore::open(&path).unwrap();
+            assert_eq!(store.load(1).unwrap(), Some(stored(1, 21000, false, vec![line("P001", 20)])));
+            assert_eq!(
+                store.open_orders("C002", None).unwrap(),
+                OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]) }
+            );
+            assert!(matches!(store.cancel(1).unwrap(), CancelOutcome::Cancelled(_)));
+            assert_eq!(store.open_orders("C002", None).unwrap(), OpenOrders::default());
+        }
+        remove_db(&path);
+    }
+
+    #[test]
+    fn a_write_transaction_sees_its_own_writes() {
+        let store = OrderStore::open_in_memory().unwrap();
+        let (id, open) = store
+            .in_write_transaction(|tx| {
+                let id = tx.save("C002", 21000, &[line("P001", 20)])?;
+                Ok((id, tx.open_orders("C002", None)?))
+            })
+            .unwrap();
+        assert_eq!(id, 1);
+        assert_eq!(open.credit_cents, 21000);
+        assert_eq!(store.load(1).unwrap().unwrap().order_total_cents, 21000);
+    }
+
+    #[test]
+    fn a_failed_write_transaction_writes_nothing() {
+        let store = OrderStore::open_in_memory().unwrap();
+        let failed = store.in_write_transaction(|tx| {
+            tx.save("C002", 21000, &[line("P001", 20)])?;
+            Err::<(), _>(rusqlite::Error::InvalidQuery)
+        });
+        assert!(failed.is_err());
+        assert_eq!(store.load(1).unwrap(), None);
+        assert_eq!(store.save("C002", 21000, &[line("P001", 20)]).unwrap(), 1);
+    }
+
+    #[test]
+    fn concurrent_saves_only_one_is_approved() {
+        // Review Focus 2: each thread saves C002 P003 x 100 ($1,999.00) through its own store on one file.
+        // Open orders are read inside the write transaction, so the second writer waits and then sees the first.
+        let path = temp_db("concurrent");
+        let (customers, products) = real_data();
+        let stores = [OrderStore::open(&path).unwrap(), OrderStore::open(&path).unwrap()];
+        let start = std::sync::Barrier::new(2);
+        let outcomes: Vec<(Option<i64>, crate::CreditCheckResult)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = stores
+                .iter()
+                .map(|store| {
+                    let (customers, products, start) = (&customers, &products, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        store
+                            .in_write_transaction(|tx| {
+                                let open = tx.open_orders("C002", None)?;
+                                let result = check_c002(products, customers, "P003", "100", &open);
+                                let id = if result.decision == "approve" {
+                                    Some(tx.save("C002", result.order_total_cents, &[line("P003", 100)])?)
+                                } else {
+                                    None
+                                };
+                                Ok((id, result))
+                            })
+                            .unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let approved: Vec<_> = outcomes.iter().filter(|(id, _)| id.is_some()).collect();
+        let held: Vec<_> = outcomes.iter().filter(|(id, _)| id.is_none()).collect();
+        assert_eq!((approved.len(), held.len()), (1, 1));
+        assert_eq!(approved[0].0, Some(1));
+        assert_eq!(approved[0].1.reason_text, "Approved: order is within available credit of $3,000.00.");
+        assert_eq!(
+            held[0].1.reason_text,
+            "Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) by $998.00."
+        );
+        assert_eq!(stores[0].load(2).unwrap(), None);
+        drop(stores);
+        remove_db(&path);
+    }
+
+    #[test]
+    fn file_store_keeps_orders_between_opens() {
+        let path = temp_db("test");
         {
             let store = OrderStore::open(&path).unwrap();
             assert_eq!(store.save("C001", 100, &[line("P001", 1)]).unwrap(), 1);

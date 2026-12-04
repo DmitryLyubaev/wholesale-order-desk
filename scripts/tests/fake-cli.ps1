@@ -9,10 +9,14 @@
 #   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --save <customerId> --line <productId> <quantity> [--line ...]
 #   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --amend <orderId> --line <productId> <quantity> [--line ...]
 #   --data <path> --products <path> --db <path> --order <orderId>
-# --save, --amend and --order answer the order scenarios (FAKE_SCENARIOS_PATH, default spec/order-scenarios.json).
+#   --data <path> --products <path> --db <path> --cancel <orderId>
+#   either plain check form above with --db <path> after --products (a scenario check step)
+# --save, --amend, --order, --cancel and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
+# default spec/order-scenarios.json); a plain check without --db answers the cases.
 # The --db file holds the history of this database's calls (action, order id and request as passed) as JSON; a call
 # is answered with the expected result of step k of the first scenario whose steps 1..k equal that history plus this
-# call (200 and 201 exit 0, 400 exits 2, 404 exits 3). No such scenario step: exit 1, 'fake-cli: no matching scenario step'.
+# call (200 and 201 exit 0, 400 exits 2, 404 exits 3, 409 exits 4). No such scenario step: exit 1,
+# 'fake-cli: no matching scenario step'.
 # Scenario mutations, each naming one step as OS-NN.S:
 #   FAKE_STEP_DECISION sets result.decision to "hold"; FAKE_STEP_ERROR answers ORDER_NOT_FOUND with exit 3
 #   instead of the body; FAKE_STEP_QTY adds 1 to lines[0].quantity.
@@ -33,13 +37,15 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
     elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
     elseif ($a -ceq '--db') { $i++; $DbPath = [string]$args[$i] }
-    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order') { $ScenarioAction = if ($a -ceq '--order') { 'read' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i] }
+    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel') { $ScenarioAction = if ($a -ceq '--order') { 'read' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i] }
     elseif ($a -ceq '--allow-partial') { $AllowPartial = $true }
     elseif ($a -ceq '--line') { $FakeLines += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
     elseif ($a -ceq '--original-line') { $FakeOriginal += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
     else { $positional += $a }
 }
 if (-not $Products) { [Console]::Error.WriteLine('fake-cli: --products is required'); exit 1 }
+# A plain check given --db is a scenario check step.
+if (-not $ScenarioAction -and $DbPath) { $ScenarioAction = 'check' }
 
 function Write-FakeOutput([string]$json, [int]$exit) {
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($json)
@@ -54,31 +60,39 @@ if ($ScenarioAction) {
     if (-not $DbPath) { [Console]::Error.WriteLine('fake-cli: --db is required'); exit 1 }
     $scenariosPath = if ($env:FAKE_SCENARIOS_PATH) { $env:FAKE_SCENARIOS_PATH } else { Join-Path $PSScriptRoot '../../spec/order-scenarios.json' }
     $scenarios = @((Get-Content -LiteralPath $scenariosPath -Raw -Encoding UTF8 | ConvertFrom-Json).scenarios)
-    # A call as one comparable text: action, order id, customer, as-of ('-' when omitted), partial flag, lines.
-    function Get-CallSignature($action, $orderId, $customerId, $asOf, $partial, $lines) {
+    # A call as one comparable text: action, order id, customer, as-of ('-' when omitted), partial flag, lines,
+    # typed order total (a check step's), original lines.
+    function Get-CallSignature($action, $orderId, $customerId, $asOf, $partial, $lines, $orderTotal, $original) {
         $asOfText = if ($null -eq $asOf) { '-' } else { [string]$asOf }
         $lineText = (@($lines) | Where-Object { $null -ne $_ } | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
-        return "$action|$orderId|$customerId|$asOfText|$partial|$lineText"
+        $originalText = (@($original) | Where-Object { $null -ne $_ } | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
+        return "$action|$orderId|$customerId|$asOfText|$partial|$lineText|$orderTotal|$originalText"
     }
     function Get-StepSignature($step) {
         $r = $step.request
         # Built in a loop: an if-expression would unroll a one-line array of pairs.
         $lines = @()
-        if ($null -ne $r) { foreach ($l in @($r.lines)) { $lines += , @([string]$l.productId, [string]$l.quantity) } }
+        $original = @()
+        if ($null -ne $r) {
+            foreach ($l in @($r.lines)) { if ($null -ne $l) { $lines += , @([string]$l.productId, [string]$l.quantity) } }
+            foreach ($l in @($r.originalLines)) { if ($null -ne $l) { $original += , @([string]$l.productId, [string]$l.quantity) } }
+        }
         $orderId = if ($null -ne $step.orderId) { [string]$step.orderId } else { '' }
         $customer = if ($null -ne $r -and $null -ne $r.customerId) { [string]$r.customerId } else { '' }
         $asOf = if ($null -ne $r) { $r.asOfDate } else { $null }
-        return Get-CallSignature $step.action $orderId $customer $asOf ($null -ne $r -and $r.allowPartial -eq $true) $lines
+        $total = if ($null -ne $r -and $null -ne $r.orderTotal) { [string]$r.orderTotal } else { '' }
+        return Get-CallSignature $step.action $orderId $customer $asOf ($null -ne $r -and $r.allowPartial -eq $true) $lines $total $original
     }
     $history = @()
     if (Test-Path -LiteralPath $DbPath) {
         $raw = Get-Content -LiteralPath $DbPath -Raw -Encoding UTF8
         if ($raw -and $raw.Trim()) { $history = @($raw | ConvertFrom-Json) }
     }
-    $callOrder = if ($ScenarioAction -ceq 'save') { '' } else { $ScenarioArg }
-    $callCustomer = if ($ScenarioAction -ceq 'save') { $ScenarioArg } else { '' }
-    $callAsOf = if ($ScenarioAction -ceq 'read') { $null } else { $AsOf }
-    $callSignature = Get-CallSignature $ScenarioAction $callOrder $callCustomer $callAsOf $AllowPartial $FakeLines
+    $callOrder = if ($ScenarioAction -ceq 'save' -or $ScenarioAction -ceq 'check') { '' } else { $ScenarioArg }
+    $callCustomer = if ($ScenarioAction -ceq 'save') { $ScenarioArg } elseif ($ScenarioAction -ceq 'check') { [string]$positional[0] } else { '' }
+    $callAsOf = if ($ScenarioAction -ceq 'read' -or $ScenarioAction -ceq 'cancel') { $null } else { $AsOf }
+    $callTotal = if ($ScenarioAction -ceq 'check' -and $positional.Count -gt 1) { [string]$positional[1] } else { '' }
+    $callSignature = Get-CallSignature $ScenarioAction $callOrder $callCustomer $callAsOf $AllowPartial $FakeLines $callTotal $FakeOriginal
     $matchedStep = $null
     $matchedId = $null
     foreach ($scenario in $scenarios) {
@@ -98,7 +112,7 @@ if ($ScenarioAction) {
     if (-not $matchedStep) { [Console]::Error.WriteLine('fake-cli: no matching scenario step'); exit 1 }
     ConvertTo-Json -InputObject @($history + $callSignature) -Compress | Set-Content -LiteralPath $DbPath -Encoding UTF8 -NoNewline
     $expect = $matchedStep.expect
-    $exit = switch ([int]$expect.status) { 400 { 2 } 404 { 3 } default { 0 } }
+    $exit = switch ([int]$expect.status) { 400 { 2 } 404 { 3 } 409 { 4 } default { 0 } }
     if ($env:FAKE_STEP_ERROR -and $env:FAKE_STEP_ERROR -ceq $matchedId) {
         Write-FakeOutput (ConvertTo-Json -InputObject ([ordered]@{ error = [ordered]@{ code = 'ORDER_NOT_FOUND'; message = 'fake' } }) -Compress) 3
     }

@@ -15,7 +15,7 @@ function ResultToJson(const R: TCreditCheckResult): string;
 function ErrorToJson(const Code, Message: string): string;
 /// {"orderId", "saved", "result"}; orderId is null for a held save (IsSave and not Saved).
 function OutcomeToJson(const O: TOrderOutcome; IsSave: Boolean): string;
-/// {"orderId", "customerId", "orderTotalCents", "lines": [{"productId", "quantity"}]}
+/// {"orderId", "customerId", "orderTotalCents", "cancelled", "lines": [{"productId", "quantity"}]}
 function StoredOrderToJson(const O: TStoredOrder): string;
 
 implementation
@@ -149,6 +149,7 @@ begin
     Obj.AddPair('orderId', TJSONNumber.Create(O.OrderId));
     Obj.AddPair('customerId', O.CustomerId);
     Obj.AddPair('orderTotalCents', TJSONNumber.Create(O.OrderTotalCents));
+    Obj.AddPair('cancelled', TJSONBool.Create(O.Cancelled));
     LineArray := TJSONArray.Create;
     Obj.AddPair('lines', LineArray);
     for Line in O.Lines do

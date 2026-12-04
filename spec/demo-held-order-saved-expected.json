@@ -1,4 +1,11 @@
 {
+  "amendments": [
+    {
+      "date": "2026-12-04",
+      "release": 8,
+      "summary": "Re-derived for release 8 (open orders count): under the bug, held saves and amendments are stored and then count as open orders in later steps of the same scenario. The release 7 set of 13 fields in 6 steps is kept, OS-12.3 gains its held-for-credit result fields, and OS-14.2, OS-14.3, OS-15.2, OS-15.3, OS-19.2 and OS-19.4 are added: 41 fields in 12 steps."
+    }
+  ],
   "failures": [
     {
       "target": "csharp",
@@ -64,6 +71,146 @@
       "target": "csharp",
       "case": "OS-12.3",
       "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.decision"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.shortfallCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-12.3",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-14.2",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-14.2",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-14.2",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-14.3",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-14.3",
+      "field": "error.code"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.2",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.2",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.2",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.decision"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-15.3",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.2",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.2",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.2",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.4",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.4",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-19.4",
+      "field": "result.reasonText"
     }
   ]
 }

@@ -17,61 +17,64 @@
     </header>
 
     <form id="form" novalidate>
-      <label for="customer">Customer</label>
-      <select id="customer"></select>
+      <fieldset id="controls" class="controls">
+        <label for="customer">Customer</label>
+        <select id="customer"></select>
 
-      <p id="summary" class="summary"></p>
+        <p id="summary" class="summary"></p>
 
-      <label for="product">Product</label>
-      <select id="product"></select>
-      <p id="breaks" class="breaks"></p>
-      <div class="row row-add">
-        <div class="field">
-          <label for="qty">Qty</label>
-          <input id="qty" type="text" inputmode="numeric" autocomplete="off" placeholder="6">
+        <label for="product">Product</label>
+        <select id="product"></select>
+        <p id="breaks" class="breaks"></p>
+        <div class="row row-add">
+          <div class="field">
+            <label for="qty">Qty</label>
+            <input id="qty" type="text" inputmode="numeric" autocomplete="off" placeholder="6">
+          </div>
+          <button type="button" id="add" disabled>Add</button>
         </div>
-        <button type="button" id="add" disabled>Add</button>
-      </div>
 
-      <div class="amend-row">
-        <p id="amending" class="amending"></p>
-        <button type="button" id="amend" disabled>Start amendment</button>
-      </div>
+        <div class="amend-row">
+          <p id="amending" class="amending"></p>
+          <button type="button" id="amend" disabled>Start amendment</button>
+        </div>
 
-      <div class="lines-wrap">
-        <table id="lines" class="lines" hidden>
-          <thead>
-            <tr><th>Product</th><th>Qty</th><th>Priced as</th><th>Unit</th><th>Break</th><th>Line</th><th>Alloc</th><th>Short</th><th></th></tr>
-          </thead>
-          <tbody id="lines-body"></tbody>
-        </table>
-      </div>
+        <div class="lines-wrap">
+          <table id="lines" class="lines" hidden>
+            <thead>
+              <tr><th>Product</th><th>Qty</th><th>Priced as</th><th>Unit</th><th>Break</th><th>Line</th><th>Alloc</th><th>Short</th><th></th></tr>
+            </thead>
+            <tbody id="lines-body"></tbody>
+          </table>
+        </div>
 
-      <div class="row row-check">
-        <div class="field">
-          <label for="total">Order total</label>
-          <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
+        <div class="row row-check">
+          <div class="field">
+            <label for="total">Order total</label>
+            <input id="total" type="text" inputmode="decimal" autocomplete="off" placeholder="2500.00">
+          </div>
+          <div class="field field-date">
+            <label for="asOf">As of</label>
+            <input id="asOf" type="date">
+          </div>
+          <div class="check">
+            <input type="checkbox" id="partial" disabled>
+            <label for="partial">Ship what's in stock</label>
+          </div>
+          <button type="submit" id="check">Check</button>
         </div>
-        <div class="field field-date">
-          <label for="asOf">As of</label>
-          <input id="asOf" type="date">
+        <div class="row row-saved">
+          <div class="field field-order">
+            <label for="order-number">Order number</label>
+            <input id="order-number" type="text" inputmode="numeric" autocomplete="off" placeholder="1">
+          </div>
+          <button type="button" id="load-order" class="secondary">Load order</button>
+          <button type="button" id="cancel-order" class="secondary" disabled>Cancel order</button>
+          <button type="button" id="save" disabled>Save order</button>
         </div>
-        <div class="check">
-          <input type="checkbox" id="partial" disabled>
-          <label for="partial">Ship what's in stock</label>
-        </div>
-        <button type="submit" id="check">Check</button>
-      </div>
-      <div class="row row-saved">
-        <div class="field field-order">
-          <label for="order-number">Order number</label>
-          <input id="order-number" type="text" inputmode="numeric" autocomplete="off" placeholder="1">
-        </div>
-        <button type="button" id="load-order" class="secondary">Load order</button>
-        <button type="button" id="save" disabled>Save order</button>
-      </div>
-      <p id="saved" class="saved" role="status" hidden></p>
-      <p id="error" class="error" role="alert" hidden></p>
+        <p id="saved" class="saved" role="status" hidden></p>
+        <p id="error" class="error" role="alert" hidden></p>
+      </fieldset>
     </form>
 
     <section id="result" class="result" aria-live="polite" hidden>

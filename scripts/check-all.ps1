@@ -3,10 +3,11 @@
 One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
 for --original-line with a typed total and for --original-line before --line, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the seven failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+the eight failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
 demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port;
-demo-held-order-saved-bug.ps1 on 5195. It also checks that the Delphi CLI exits 1 for --save without --db.
+demo-held-order-saved-bug.ps1 on 5195; demo-own-order-counted-bug.ps1 on 5194. It also checks that the
+Delphi CLI exits 1 for --save without --db and for --cancel without --db.
 Both APIs run with a scratch order database (--db) and --allow-reset, so the scenarios can run;
 the repository's data folder is never written to.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
@@ -19,7 +20,8 @@ param(
     [int]$Demo2Port = 5198,
     [int]$Demo4Port = 5197,
     [int]$Demo5Port = 5196,
-    [int]$Demo7Port = 5195
+    [int]$Demo7Port = 5195,
+    [int]$Demo8Port = 5194
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -57,6 +59,7 @@ try {
     Assert-PortFree $Demo4Port
     Assert-PortFree $Demo5Port
     Assert-PortFree $Demo7Port
+    Assert-PortFree $Demo8Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi CLI rejects --allow-partial with a typed total' {
@@ -83,6 +86,13 @@ try {
     Invoke-Step 'Delphi CLI rejects --save without --db' {
         & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
             --products (Join-Path $repoRoot 'data/products.json') --save C002 --line P001 20 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
+    Invoke-Step 'Delphi CLI rejects --cancel without --db' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') --cancel 1 *> $null
         $cliExit = $LASTEXITCODE
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
@@ -146,6 +156,9 @@ try {
     }
     Invoke-Step 'Demo 7: a held order saved anyway (C#)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-held-order-saved-bug.ps1') -Port $Demo7Port
+    }
+    Invoke-Step 'Demo 8: an order counted against its own amendment (Rust)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-own-order-counted-bug.ps1') -Port $Demo8Port
     }
     $exitCode = 0
 }

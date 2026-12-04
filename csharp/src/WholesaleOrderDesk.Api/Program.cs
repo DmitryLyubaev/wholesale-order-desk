@@ -76,7 +76,7 @@ else
     app.Logger.LogWarning("Web directory '{WebDir}' not found; static files are not served.", webDir ?? "web");
 }
 
-CreditCheckEndpoints.Map(app, customers, products);
+CreditCheckEndpoints.Map(app, customers, products, store);
 OrderEndpoints.Map(app, customers, products, store, allowReset);
 app.Run();
 return 0;

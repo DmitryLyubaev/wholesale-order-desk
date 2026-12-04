@@ -18,7 +18,8 @@ uses
   OrderStore in '..\src\OrderStore.pas',
   SavedOrders in '..\src\SavedOrders.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas',
-  SavedOrderTests in 'SavedOrderTests.pas';
+  SavedOrderTests in 'SavedOrderTests.pas',
+  OpenOrderTests in 'OpenOrderTests.pas';
 
 var
   Runner: ITestRunner;

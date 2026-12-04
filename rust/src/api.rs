@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Serialize;
@@ -15,7 +15,7 @@ use tower_http::services::ServeDir;
 
 use crate::date::{IsoDate, parse_iso_date, today_utc};
 use crate::money::parse_order_total;
-use crate::orders::{OrderStore, StoredLine, parse_order_id};
+use crate::orders::{CancelOutcome, OrderStore, StoredLine, parse_order_id};
 use crate::pricing::{OrderLineInput, PricedOrder, PricingError, Product, price_order};
 use crate::rules::{
     CreditCheckResult, Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
@@ -72,6 +72,7 @@ async fn list_customers(State(state): State<AppState>) -> Response {
 const INVALID_CREDIT_CHECK: &str = "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
 const INVALID_SAVE: &str = "Body must be a JSON object with a string customerId, a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
 const INVALID_AMEND: &str = "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
+const INVALID_CANCEL: &str = "Body must be an empty JSON object.";
 
 fn invalid_request(message: &str) -> Response {
     error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", message)
@@ -79,6 +80,28 @@ fn invalid_request(message: &str) -> Response {
 
 fn order_not_found() -> Response {
     error(StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", "No saved order with that number.")
+}
+
+fn order_cancelled() -> Response {
+    error(StatusCode::CONFLICT, "ORDER_CANCELLED", "That order is cancelled.")
+}
+
+fn unsupported_media_type() -> Response {
+    error(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "Content-Type must be application/json.",
+    )
+}
+
+/// Save, amend and cancel take only a body whose media type is `application/json`, in any case and
+/// with any parameters (such as `charset`). A missing or unreadable header is not JSON.
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"))
 }
 
 /// An order number that is not valid UTF-8 after percent-decoding is rejected by axum before the
@@ -219,6 +242,10 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
         Ok(c) => c,
         Err(response) => return response,
     };
+    // Every open order counts, read without a write transaction; a plain check leaves none out.
+    let Ok(open) = state.store.open_orders(&customer.id, None) else {
+        return storage_error();
+    };
     let result = match (priced, original) {
         (Some(order), Some(original)) => check_amended_order(
             customer,
@@ -227,11 +254,12 @@ async fn create_credit_check(State(state): State<AppState>, body: Bytes) -> Resp
             original,
             &as_of,
             allow_partial,
+            &open,
         ),
         (Some(order), None) => {
-            check_priced_order(customer, &state.products, order, &as_of, allow_partial)
+            check_priced_order(customer, &state.products, order, &as_of, allow_partial, &open)
         }
-        (None, _) => check_credit(customer, cents, &as_of),
+        (None, _) => check_credit(customer, cents, &as_of, &open),
     };
     axum::Json(result).into_response()
 }
@@ -258,9 +286,12 @@ fn stored_lines(result: &CreditCheckResult) -> Vec<StoredLine> {
         .collect()
 }
 
-/// Saves an order: the credit check's own validation with the lines form required. Only an
-/// approved check is stored.
-async fn create_order(State(state): State<AppState>, body: Bytes) -> Response {
+/// Saves an order: the content type, then the credit check's own validation with the lines form
+/// required. Only an approved check is stored.
+async fn create_order(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_json(&headers) {
+        return unsupported_media_type();
+    }
     let invalid = || invalid_request(INVALID_SAVE);
     let Some(fields) = read_object(&body) else {
         return invalid();
@@ -289,31 +320,37 @@ async fn create_order(State(state): State<AppState>, body: Bytes) -> Response {
         Ok(c) => c,
         Err(response) => return response,
     };
-    let result = check_priced_order(customer, &state.products, order, &as_of, allow_partial);
-    let saved = result.decision == "approve";
-    if !saved {
-        return axum::Json(OrderOutcome { order_id: None, saved, result }).into_response();
-    }
-    match state
-        .store
-        .save(&customer.id, result.order_total_cents, &stored_lines(&result))
-    {
-        Ok(order_id) => (
-            StatusCode::CREATED,
-            axum::Json(OrderOutcome { order_id: Some(order_id), saved, result }),
-        )
-            .into_response(),
+    // Open orders are read, the check runs and an approved order is written in one write transaction.
+    let outcome = state.store.in_write_transaction(|tx| {
+        let open = tx.open_orders(&customer.id, None)?;
+        let result = check_priced_order(customer, &state.products, order, &as_of, allow_partial, &open);
+        let saved = result.decision == "approve";
+        let order_id = if saved {
+            Some(tx.save(&customer.id, result.order_total_cents, &stored_lines(&result))?)
+        } else {
+            None
+        };
+        Ok(OrderOutcome { order_id, saved, result })
+    });
+    match outcome {
+        Ok(outcome) if outcome.saved => (StatusCode::CREATED, axum::Json(outcome)).into_response(),
+        Ok(outcome) => axum::Json(outcome).into_response(),
         Err(_) => storage_error(),
     }
 }
 
-/// Amends a saved order: shape, lines priced, date, then the order. The stored customer is used and
-/// the stored lines, priced, are the original of the amended check.
+/// Amends a saved order: content type, shape, lines priced, date, then the order (not stored, then
+/// cancelled). The stored customer is used and the stored lines, priced, are the original of the
+/// amended check, which leaves the order itself out of the open orders.
 async fn amend_order(
     State(state): State<AppState>,
     order_id: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if !is_json(&headers) {
+        return unsupported_media_type();
+    }
     let invalid = || invalid_request(INVALID_AMEND);
     let Some(fields) = read_object(&body) else {
         return invalid();
@@ -341,37 +378,65 @@ async fn amend_order(
     let Some(id) = order_number(order_id) else {
         return order_not_found();
     };
-    let stored = match state.store.load(id) {
-        Ok(Some(stored)) => stored,
-        Ok(None) => return order_not_found(),
-        Err(_) => return storage_error(),
-    };
-    let customer = match find_customer(&state.customers, &stored.customer_id) {
-        Ok(c) => c,
-        Err(response) => return response,
-    };
-    let original_inputs: Vec<OrderLineInput> = stored
-        .lines
-        .iter()
-        .map(|l| OrderLineInput {
-            product_id: l.product_id.clone(),
-            quantity: l.quantity.to_string(),
-        })
-        .collect();
-    let Ok(original) = price_order(&state.products, &original_inputs) else {
-        return storage_error();
-    };
-    let result = check_amended_order(customer, &state.products, order, original, &as_of, allow_partial);
-    let saved = result.decision == "approve";
-    if saved
-        && state
-            .store
-            .replace(stored.order_id, result.order_total_cents, &stored_lines(&result))
-            .is_err()
-    {
-        return storage_error();
+    // The order is loaded, open orders read, the check run and an approved amendment written in one
+    // write transaction, so the original is the order as stored at that moment.
+    let answer = state.store.in_write_transaction(|tx| {
+        let Some(stored) = tx.load(id)? else {
+            return Ok(order_not_found());
+        };
+        if stored.cancelled {
+            return Ok(order_cancelled());
+        }
+        let customer = match find_customer(&state.customers, &stored.customer_id) {
+            Ok(c) => c,
+            Err(response) => return Ok(response),
+        };
+        let original_inputs: Vec<OrderLineInput> = stored
+            .lines
+            .iter()
+            .map(|l| OrderLineInput {
+                product_id: l.product_id.clone(),
+                quantity: l.quantity.to_string(),
+            })
+            .collect();
+        let Ok(original) = price_order(&state.products, &original_inputs) else {
+            return Ok(storage_error());
+        };
+        let open = tx.open_orders(&customer.id, Some(stored.order_id))?;
+        let result =
+            check_amended_order(customer, &state.products, order, original, &as_of, allow_partial, &open);
+        let saved = result.decision == "approve";
+        if saved {
+            tx.replace(stored.order_id, result.order_total_cents, &stored_lines(&result))?;
+        }
+        Ok(axum::Json(OrderOutcome { order_id: Some(stored.order_id), saved, result }).into_response())
+    });
+    answer.unwrap_or_else(|_| storage_error())
+}
+
+/// Cancels a saved order: content type, an empty JSON object as the body, the order number, then the
+/// order (not stored, already cancelled). Answers the read body of the now cancelled order.
+async fn cancel_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_json(&headers) {
+        return unsupported_media_type();
     }
-    axum::Json(OrderOutcome { order_id: Some(stored.order_id), saved, result }).into_response()
+    if !read_object(&body).is_some_and(|fields| fields.is_empty()) {
+        return invalid_request(INVALID_CANCEL);
+    }
+    let Some(id) = order_number(order_id) else {
+        return order_not_found();
+    };
+    match state.store.cancel(id) {
+        Ok(CancelOutcome::Cancelled(order)) => axum::Json(order).into_response(),
+        Ok(CancelOutcome::NotFound) => order_not_found(),
+        Ok(CancelOutcome::AlreadyCancelled) => order_cancelled(),
+        Err(_) => storage_error(),
+    }
 }
 
 async fn read_order(
@@ -473,6 +538,10 @@ pub fn router(
         .route(
             "/api/orders/{order_id}/amendments",
             axum::routing::post(amend_order),
+        )
+        .route(
+            "/api/orders/{order_id}/cancellation",
+            axum::routing::post(cancel_order),
         )
         .route("/api/test/reset", axum::routing::post(reset_orders))
         .with_state(AppState {

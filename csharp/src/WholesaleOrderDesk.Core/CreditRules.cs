@@ -15,24 +15,35 @@ public static class CreditRules
     public static long PendingPaymentsCents(Customer c) =>
         c.Payments.Where(p => p.Status == PaymentStatus.Pending).Sum(p => p.AmountCents);
 
-    public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf) =>
-        Evaluate(c, orderTotalCents, asOf, null, []);
+    /// <summary>A typed total: open orders count for credit only. Null <paramref name="open"/> means none.</summary>
+    public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf, OpenOrders? open = null) =>
+        Evaluate(c, orderTotalCents, asOf, null, [], false, open ?? OpenOrders.None);
 
     public static CreditCheckResult CheckPricedOrder(Customer c, IReadOnlyList<Product> catalogue,
-        PricingResult priced, DateOnly asOf, bool allowPartial = false)
+        PricingResult priced, DateOnly asOf, bool allowPartial = false, OpenOrders? open = null)
     {
-        var allocated = StockRules.Allocate(catalogue, priced.Lines);
-        return Evaluate(c, priced.OrderTotalCents, asOf, allocated, StockRules.Shortages(catalogue, allocated),
-            allowPartial);
+        open ??= OpenOrders.None;
+        // Open quantities come off the catalogue first; the allocation then runs on the net figures unchanged.
+        var net = catalogue.Select(p => p with
+        {
+            AvailableQuantity = Math.Max(0, p.AvailableQuantity - open.Quantities.GetValueOrDefault(p.Id)),
+        }).ToList();
+        var allocated = StockRules.Allocate(net, priced.Lines);
+        return Evaluate(c, priced.OrderTotalCents, asOf, allocated, StockRules.Shortages(net, allocated),
+            allowPartial, open);
     }
 
     private static CreditCheckResult Evaluate(Customer c, long orderTotalCents, DateOnly asOf,
-        IReadOnlyList<PricedLine>? lines, IReadOnlyList<StockShortage> shortages,
-        bool allowPartial = false)
+        IReadOnlyList<PricedLine>? lines, IReadOnlyList<StockShortage> shortages, bool allowPartial,
+        OpenOrders open)
     {
         var owed = BalanceOwedCents(c);
         var pending = PendingPaymentsCents(c);
-        var available = c.CreditLimitCents - owed;
+        var available = c.CreditLimitCents - owed - open.CreditCents;
+        // Every sentence that names the available credit names the open orders behind it too.
+        var availableText = open.CreditCents > 0
+            ? $"{Money.Format(available)} ({Money.Format(open.CreditCents)} on open orders)"
+            : Money.Format(available);
         var overdue = OverdueRules.Summarise(c, asOf);
 
         var reasons = new List<string>();
@@ -57,8 +68,8 @@ public static class CreditRules
         if (reasons.Count == 0)
         {
             sentences.Add(partial
-                ? $"Approved: ships {Money.Format(shipTotal!.Value)} now, within available credit of {Money.Format(available)}."
-                : $"Approved: order is within available credit of {Money.Format(available)}.");
+                ? $"Approved: ships {Money.Format(shipTotal!.Value)} now, within available credit of {availableText}."
+                : $"Approved: order is within available credit of {availableText}.");
             if (partial) sentences.Add($"{Money.Format(backOrderTotal!.Value)} on back order.");
         }
         else
@@ -69,12 +80,17 @@ public static class CreditRules
             if (exceeds)
                 sentences.Add((overdue.OverdueCents > 0 ? "It also exceeds"
                         : partial ? "Held: the shipment exceeds" : "Held: order exceeds") +
-                    $" available credit of {Money.Format(available)} by {Money.Format(shortfall)}.");
+                    $" available credit of {availableText} by {Money.Format(shortfall)}.");
             if (partial) sentences.Add($"{Money.Format(backOrderTotal!.Value)} on back order.");
             if (!partial && shortages.Count > 0)
             {
                 var items = string.Join(", ", shortages.Select(s =>
-                    $"{s.ProductId} ({s.OrderedQuantity} ordered, {s.AvailableQuantity} available)"));
+                {
+                    // The available figure is already net of open orders; say how many they hold.
+                    var onOpen = open.Quantities.GetValueOrDefault(s.ProductId);
+                    var note = onOpen > 0 ? $", {onOpen} on open orders" : "";
+                    return $"{s.ProductId} ({s.OrderedQuantity} ordered, {s.AvailableQuantity} available{note})";
+                }));
                 sentences.Add((sentences.Count > 0 ? "There is also not enough" : "Held: not enough") +
                     $" stock of {items}.");
             }
@@ -91,9 +107,10 @@ public static class CreditRules
     }
 
     public static CreditCheckResult CheckAmendedOrder(Customer c, IReadOnlyList<Product> catalogue,
-        PricingResult priced, PricingResult original, DateOnly asOf, bool allowPartial = false)
+        PricingResult priced, PricingResult original, DateOnly asOf, bool allowPartial = false,
+        OpenOrders? open = null)
     {
-        var result = CheckPricedOrder(c, catalogue, priced, asOf, allowPartial);
+        var result = CheckPricedOrder(c, catalogue, priced, asOf, allowPartial, open);
         var originalTotal = original.OrderTotalCents;
         var delta = result.OrderTotalCents - originalTotal;
         result = result with { OriginalTotalCents = originalTotal, AmendmentDeltaCents = delta };

@@ -8,11 +8,15 @@ program CreditCheckCli;
     ... --db <p> [--as-of <d>] [--allow-partial] --save <customerId> --line <productId> <quantity> [--line ...]
     ... --db <p> [--as-of <d>] [--allow-partial] --amend <orderId> --line <productId> <quantity> [--line ...]
     ... --db <p> --order <orderId>
+    ... --db <p> --cancel <orderId>
+  A plain check with --db counts that database's open orders (not cancelled) against the
+  customer's credit and the stock; without --db it counts none.
   --allow-partial goes after --as-of and only with --line orders. --original-line (an amended
   order's earlier lines, at most 100) goes after the last --line and only with --line orders.
   Writes one UTF-8 JSON document (no BOM) to stdout.
   Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
-  3 CUSTOMER_NOT_FOUND or ORDER_NOT_FOUND, 1 anything else (bad arguments, database errors). }
+  3 CUSTOMER_NOT_FOUND or ORDER_NOT_FOUND, 4 ORDER_CANCELLED (--cancel or --amend of a cancelled order),
+  1 anything else (bad arguments, database errors). }
 
 {$APPTYPE CONSOLE}
 
@@ -87,11 +91,11 @@ const
     '[--db <orders.db>] [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
     '[--original-line <productId> <quantity> ...]) | ' +
     '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId>) --line <productId> <quantity> [--line ...] | ' +
-    '... --db <orders.db> --order <orderId>';
+    '... --db <orders.db> (--order <orderId> | --cancel <orderId>)';
   MaxLines = 100;
 
 type
-  TCliMode = (cmCheck, cmSave, cmAmend, cmRead);
+  TCliMode = (cmCheck, cmSave, cmAmend, cmRead, cmCancel);
 
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText, DbPath, OrderIdText: string;
@@ -120,12 +124,15 @@ begin
     Req.DbPath := Args[I + 1];
     Inc(I, 2);
   end;
-  if (N >= I + 1) and (Args[I] = '--order') then
+  if (N >= I + 1) and ((Args[I] = '--order') or (Args[I] = '--cancel')) then
   begin
-    // --order is the last option pair: nothing before it but --db, nothing after its value.
+    // --order and --cancel are the last option pair: nothing before it but --db, nothing after its value.
     if not Req.HasDb or (N <> I + 2) then
       Exit;
-    Req.Mode := cmRead;
+    if Args[I] = '--order' then
+      Req.Mode := cmRead
+    else
+      Req.Mode := cmCancel;
     Req.OrderIdText := Args[I + 1];
     Exit(True);
   end;
@@ -160,7 +167,7 @@ begin
     if (N < I + 3) or (Args[I] <> '--line') then
       Exit;
   end
-  else if Args[I] = '--order' then
+  else if (Args[I] = '--order') or (Args[I] = '--cancel') then
     Exit
   else
   begin
@@ -235,7 +242,30 @@ var
     Result := 3;
   end;
 
+  function OrderCancelled: Integer;
+  begin
+    WriteUtf8(ErrorToJson('ORDER_CANCELLED', 'That order is cancelled.'));
+    Result := 4;
+  end;
+
 begin
+  if Req.Mode = cmCancel then
+  begin
+    if not TryParseOrderId(Req.OrderIdText, OrderId) then
+      Exit(OrderNotFound);
+    Store := TOrderStore.Create(Req.DbPath);
+    try
+      case Store.CancelOrder(OrderId, Stored) of
+        crNotFound: Exit(OrderNotFound);
+        crAlreadyCancelled: Exit(OrderCancelled);
+      end;
+    finally
+      Store.Free;
+    end;
+    WriteUtf8(StoredOrderToJson(Stored));
+    Exit(0);
+  end;
+
   if Req.Mode = cmRead then
   begin
     if not TryParseOrderId(Req.OrderIdText, OrderId) then
@@ -294,8 +324,17 @@ begin
       WriteUtf8(ErrorToJson('CUSTOMER_NOT_FOUND', 'No customer with id "' + Stored.CustomerId + '".'));
       Exit(3);
     end;
-    WriteUtf8(OutcomeToJson(AmendSavedOrder(Store, Stored, Customer, Products, Priced, AsOf,
-      Req.AllowPartial), False));
+    if Stored.Cancelled then
+      Exit(OrderCancelled);
+    try
+      WriteUtf8(OutcomeToJson(AmendSavedOrder(Store, Stored, Customer, Products, Priced, AsOf,
+        Req.AllowPartial), False));
+    except
+      on EStoredOrderCancelled do
+        Exit(OrderCancelled);
+      on EStoredOrderNotFound do
+        Exit(OrderNotFound);
+    end;
   finally
     Store.Free;
   end;
@@ -311,6 +350,8 @@ var
   Customer: TCustomer;
   TotalCents: Int64;
   Priced, OriginalPriced: TPricingResult;
+  Store: TOrderStore;
+  Open: TOpenOrders;
 begin
   if not TryParseArguments(GetArguments, Req) then
   begin
@@ -370,13 +411,23 @@ begin
     Exit(3);
   end;
 
+  Store := nil;
+  try
+    if Req.HasDb then
+      Store := TOrderStore.Create(Req.DbPath);
+    Open := OpenOrdersFor(Store, Customer.Id);
+  finally
+    Store.Free;
+  end;
+
   if Req.HasLines and (Length(Req.OriginalLines) > 0) then
     WriteUtf8(ResultToJson(CheckAmendedOrder(Customer, Products, Priced, OriginalPriced, AsOf,
-      Req.AllowPartial)))
+      Req.AllowPartial, Open)))
   else if Req.HasLines then
-    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf, Req.AllowPartial)))
+    WriteUtf8(ResultToJson(CheckPricedOrder(Customer, Products, Priced, AsOf, Req.AllowPartial,
+      Open)))
   else
-    WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf)));
+    WriteUtf8(ResultToJson(CheckCredit(Customer, TotalCents, AsOf, Open)));
   Result := 0;
 end;
 

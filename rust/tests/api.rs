@@ -567,12 +567,29 @@ impl Orders {
     }
 
     async fn assert_order(&self, id: i64, total: i64, lines: &str) {
+        self.assert_stored(id, total, false, lines).await;
+    }
+
+    async fn assert_stored(&self, id: i64, total: i64, cancelled: bool, lines: &str) {
         let (status, body) = self.read(&id.to_string()).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body,
-            format!(r#"{{"orderId":{id},"customerId":"C002","orderTotalCents":{total},"lines":{lines}}}"#)
+            format!(r#"{{"orderId":{id},"customerId":"C002","orderTotalCents":{total},"cancelled":{cancelled},"lines":{lines}}}"#)
         );
+    }
+
+    async fn cancel(&self, id: &str, body: &str) -> (StatusCode, String) {
+        self.post(&format!("/api/orders/{id}/cancellation"), body).await
+    }
+
+    /// Posts with exactly this Content-Type header, or none.
+    async fn post_as(&self, url: &str, body: &str, content_type: Option<&str>) -> (StatusCode, String) {
+        let mut req = Request::post(url);
+        if let Some(value) = content_type {
+            req = req.header(header::CONTENT_TYPE, value);
+        }
+        self.call(req.body(Body::from(body.to_owned())).unwrap()).await
     }
 
     async fn assert_not_found(&self, id: &str) {
@@ -775,4 +792,191 @@ async fn reset_is_404_and_deletes_nothing_without_allow_reset() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, "");
     assert_eq!(o.read("1").await.0, StatusCode::OK);
+}
+
+// ---- open orders and cancelling (release 8) ----
+
+const ORDER_CANCELLED: &str = "That order is cancelled.";
+const UNSUPPORTED_MEDIA_TYPE: &str = "Content-Type must be application/json.";
+const INVALID_CANCEL: &str = "Body must be an empty JSON object.";
+
+fn spec(file: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("spec").join(file);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn assert_error(answer: &(StatusCode, String), status: StatusCode, code: &str, message: Option<&str>) {
+    assert_eq!(answer.0, status, "{}", answer.1);
+    assert_eq!(error_code(&answer.1), code, "{}", answer.1);
+    if let Some(message) = message {
+        assert_eq!(error_message(&answer.1), message);
+    }
+}
+
+/// Runs every step of a scenario in spec/order-scenarios.json, comparing the status and the whole body.
+#[tokio::test]
+async fn scenarios_end_to_end() {
+    let scenarios = spec("order-scenarios.json");
+    for id in ["OS-13", "OS-14", "OS-17", "OS-18", "OS-19", "OS-20"] {
+        let o = Orders::new();
+        let scenario = scenarios["scenarios"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        for (n, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+            let order_id = step["orderId"].as_i64().map(|n| n.to_string()).unwrap_or_default();
+            let request = step["request"].to_string();
+            let (status, body) = match step["action"].as_str().unwrap() {
+                "save" => o.post("/api/orders", &request).await,
+                "amend" => o.post(&format!("/api/orders/{order_id}/amendments"), &request).await,
+                "read" => o.read(&order_id).await,
+                "cancel" => o.cancel(&order_id, "{}").await,
+                "check" => o.post("/api/credit-checks", &request).await,
+                other => panic!("unknown action {other}"),
+            };
+            let at = format!("{id}.{}", n + 1);
+            let expect = &step["expect"];
+            assert_eq!(i64::from(status.as_u16()), expect["status"].as_i64().unwrap(), "{at}: {body}");
+            if expect.get("body").is_some() {
+                let actual: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(actual, expect["body"], "{at}");
+            } else {
+                assert_eq!(error_code(&body), expect["errorCode"].as_str().unwrap(), "{at}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn credit_check_counts_open_orders_for_lines_and_original_lines() {
+    let o = Orders::new();
+    o.save(&lines("P001", 40)).await;
+    let held = "Held: not enough stock of P001 (21 ordered, 20 available, 40 on open orders).";
+    let p001_21 = lines("P001", 21);
+    let p001_20 = lines("P001", 20);
+    for body in [
+        format!(r#"{{"customerId":"C002","lines":{p001_21},"asOfDate":"2026-12-01"}}"#),
+        format!(r#"{{"customerId":"C002","lines":{p001_21},"originalLines":{p001_20},"asOfDate":"2026-12-01"}}"#),
+    ] {
+        let (status, text) = o.post("/api/credit-checks", &body).await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["availableCreditCents"], 258000, "{body}");
+        assert!(v["reasonText"].as_str().unwrap().starts_with(held), "{text}");
+    }
+    let (_, text) = o
+        .post("/api/credit-checks", r#"{"customerId":"C002","orderTotal":"2580.01","asOfDate":"2026-12-01"}"#)
+        .await;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["reasonText"], "Held: order exceeds available credit of $2,580.00 ($420.00 on open orders) by $0.01.");
+}
+
+#[tokio::test]
+async fn a_cancel_answers_the_read_body() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (status, body) = o.cancel("1", "{}").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with(r#"{"orderId":1,"customerId":"C002","orderTotalCents":"#), "{body}");
+    assert_error(&o.cancel("1", "{}").await, StatusCode::CONFLICT, "ORDER_CANCELLED", Some(ORDER_CANCELLED));
+    assert_error(&o.amend("1", &lines("P001", 15)).await, StatusCode::CONFLICT, "ORDER_CANCELLED", Some(ORDER_CANCELLED));
+    o.assert_stored(1, 21000, true, r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn a_cancel_body_must_be_an_empty_object() {
+    for body in [r#"{"x":1}"#, "[]", "", "null", "not json"] {
+        let o = Orders::new();
+        o.save(&lines("P001", 20)).await;
+        assert_error(&o.cancel("1", body).await, StatusCode::BAD_REQUEST, "INVALID_REQUEST", Some(INVALID_CANCEL));
+        // The shape comes before the order number.
+        assert_error(&o.cancel("9", body).await, StatusCode::BAD_REQUEST, "INVALID_REQUEST", Some(INVALID_CANCEL));
+        o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_of_a_bad_or_missing_number_is_404() {
+    for id in ["abc", "0", "9", "%FF"] {
+        let o = Orders::new();
+        o.save(&lines("P001", 20)).await;
+        assert_error(&o.cancel(id, "{}").await, StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", None);
+        o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+    }
+}
+
+/// The url and a valid body of a write route, for order `id`.
+fn write_route(route: &str, id: &str) -> (String, String) {
+    match route {
+        "save" => (
+            "/api/orders".to_string(),
+            format!(r#"{{"customerId":"C002","lines":{},"asOfDate":"2026-12-01"}}"#, lines("P001", 10)),
+        ),
+        "amend" => (
+            format!("/api/orders/{id}/amendments"),
+            format!(r#"{{"lines":{},"asOfDate":"2026-12-01"}}"#, lines("P001", 10)),
+        ),
+        _ => (format!("/api/orders/{id}/cancellation"), "{}".to_string()),
+    }
+}
+
+#[tokio::test]
+async fn other_content_types_are_415_and_change_nothing() {
+    for route in ["save", "amend", "cancel"] {
+        for content_type in [
+            None,
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+            Some("multipart/form-data"),
+            Some("application/jsonx"),
+        ] {
+            let o = Orders::new();
+            o.save(&lines("P001", 20)).await;
+            let (url, body) = write_route(route, "1");
+            let answer = o.post_as(&url, &body, content_type).await;
+            assert_eq!(answer.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{route} {content_type:?}");
+            assert_error(&answer, StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", Some(UNSUPPORTED_MEDIA_TYPE));
+            o.assert_order(1, 21000, r#"[{"productId":"P001","quantity":20}]"#).await;
+            o.assert_not_found("2").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn unsupported_media_type_comes_before_the_order_number() {
+    let o = Orders::new();
+    for route in ["amend", "cancel"] {
+        for id in ["abc", "9"] {
+            let (url, body) = write_route(route, id);
+            let answer = o.post_as(&url, &body, Some("text/plain")).await;
+            assert_error(&answer, StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", None);
+            let answer = o.post_as(&url, "not json", None).await;
+            assert_error(&answer, StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn json_content_types_are_accepted() {
+    for (route, status) in [("save", StatusCode::CREATED), ("amend", StatusCode::OK), ("cancel", StatusCode::OK)] {
+        for content_type in ["application/json", "Application/JSON", "application/json; charset=utf-8"] {
+            let o = Orders::new();
+            o.save(&lines("P001", 20)).await;
+            let (url, body) = write_route(route, "1");
+            let (answer, text) = o.post_as(&url, &body, Some(content_type)).await;
+            assert_eq!(answer, status, "{route} {content_type}: {text}");
+            let (read, stored) = o.read(if route == "save" { "2" } else { "1" }).await;
+            assert_eq!(read, StatusCode::OK);
+            let expected = if route == "cancel" { r#""cancelled":true"# } else { r#""quantity":10"# };
+            assert!(stored.contains(expected), "{route} {content_type}: {stored}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn credit_checks_and_reset_need_no_content_type() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (status, _) = o
+        .post_as("/api/credit-checks", r#"{"customerId":"C002","orderTotal":"10.00"}"#, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(o.reset().await.0, StatusCode::NO_CONTENT);
 }

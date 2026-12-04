@@ -1,4 +1,6 @@
+using Microsoft.Data.Sqlite;
 using WholesaleOrderDesk.Api;
+using WholesaleOrderDesk.Core;
 
 namespace WholesaleOrderDesk.Tests;
 
@@ -60,6 +62,7 @@ public sealed class OrderStoreTests : IDisposable
         Assert.Equal(id, order.OrderId);
         Assert.Equal("C002", order.CustomerId);
         Assert.Equal(30995, order.OrderTotalCents);
+        Assert.False(order.Cancelled);
         Assert.Equal(lines, order.Lines);
     }
 
@@ -80,6 +83,215 @@ public sealed class OrderStoreTests : IDisposable
         _store.Save("C002", 21000, One);
         _store.EnsureCreated();
         Assert.NotNull(_store.Load(1));
+    }
+
+    [Fact]
+    public void OpenOrdersSumCustomerTotalsAndEveryCustomersQuantities()
+    {
+        _store.Save("C002", 21000, One);
+        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)]);
+        _store.Save("C004", 42000, [new("P001", 40)]);
+        var open = _store.ReadOpenOrders("C002", null);
+        Assert.Equal(43595, open.CreditCents);
+        Assert.Equal(new Dictionary<string, int> { ["P001"] = 72, ["P003"] = 5 }, open.Quantities);
+        Assert.Equal(42000, _store.ReadOpenOrders("C004", null).CreditCents);
+        var other = _store.ReadOpenOrders("C001", null);
+        Assert.Equal(0, other.CreditCents);
+        Assert.Equal(72, other.Quantities["P001"]);
+    }
+
+    [Fact]
+    public void OpenOrdersLeaveOutTheExcludedOrder()
+    {
+        _store.Save("C002", 21000, One);
+        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)]);
+        var open = _store.ReadOpenOrders("C002", 2);
+        Assert.Equal(21000, open.CreditCents);
+        Assert.Equal(new Dictionary<string, int> { ["P001"] = 20 }, open.Quantities);
+    }
+
+    [Fact]
+    public void EmptyStoreHasNoOpenOrders()
+    {
+        var open = _store.ReadOpenOrders("C002", null);
+        Assert.Equal(0, open.CreditCents);
+        Assert.Empty(open.Quantities);
+    }
+
+    [Fact]
+    public void CancelledOrderFreesStockOtherCustomersStillHold()
+    {
+        // Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled.
+        _store.Save("C004", 42000, [new("P001", 40)]);
+        _store.Save("C002", 10500, [new("P001", 10)]);
+        Assert.Equal(CancelResult.Cancelled, _store.Cancel(2, out _));
+        var open = _store.ReadOpenOrders("C002", null);
+        Assert.Equal(0, open.CreditCents);
+        Assert.Equal(new Dictionary<string, int> { ["P001"] = 40 }, open.Quantities);
+
+        var result = CreditRules.CheckPricedOrder(Fixtures.Customer("C002"), Fixtures.Products,
+            Fixtures.Priced(("P001", "21")), Fixtures.Dec1, false, open);
+        Assert.Equal(300000, result.AvailableCreditCents);
+        Assert.Equal("Held: not enough stock of P001 (21 ordered, 20 available, 40 on open orders).", result.ReasonText);
+    }
+
+    [Fact]
+    public void CancelThenCancelAgain()
+    {
+        _store.Save("C002", 21000, One);
+        Assert.Equal(CancelResult.Cancelled, _store.Cancel(1, out var order));
+        AssertStored(order, 1, 21000, cancelled: true, One);
+        Assert.Equal(CancelResult.AlreadyCancelled, _store.Cancel(1, out order));
+        AssertStored(order, 1, 21000, cancelled: true, One);
+    }
+
+    [Fact]
+    public void CancellingMissingOrderIsNotFound()
+    {
+        _store.Save("C002", 21000, One);
+        Assert.Equal(CancelResult.NotFound, _store.Cancel(5, out var order));
+        Assert.Null(order);
+        Assert.False(_store.Load(1)!.Cancelled);
+    }
+
+    [Fact]
+    public void CancelledOrderLoadsCancelled()
+    {
+        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One);
+        _store.Cancel(1, out _);
+        AssertStored(_store.Load(1), 1, 21000, cancelled: true, One);
+        Assert.False(_store.Load(2)!.Cancelled);
+    }
+
+    [Fact]
+    public void NumberingContinuesAfterCancellingNewestOs21()
+    {
+        _store.Save("C002", 21000, One);
+        Assert.Equal(2, _store.Save("C002", 9995, [new("P003", 5)]));
+        _store.Cancel(2, out _);
+        Assert.Equal(3, _store.Save("C002", 9995, [new("P003", 5)]));
+        Assert.True(_store.Load(2)!.Cancelled);
+    }
+
+    [Fact]
+    public void ResetClearsCancellations()
+    {
+        _store.Save("C002", 21000, One);
+        _store.Cancel(1, out _);
+        _store.Reset();
+        Assert.Equal(1, _store.Save("C002", 21000, One));
+        Assert.False(_store.Load(1)!.Cancelled);
+    }
+
+    [Fact]
+    public void ReleaseSevenFileIsUpgraded()
+    {
+        // Review Focus 3: a file written by release 7 has orders and order_lines only.
+        var path = Path.Combine(Path.GetTempPath(), $"wod-store-r7-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText =
+                    "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL);" +
+                    "CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no));" +
+                    "INSERT INTO orders VALUES (1, 'C002', 21000);" +
+                    "INSERT INTO order_lines VALUES (1, 1, 'P001', 20);";
+                command.ExecuteNonQuery();
+            }
+            var store = new OrderStore(path);
+            store.EnsureCreated();
+            AssertStored(store.Load(1), 1, 21000, cancelled: false, One);
+            var open = store.ReadOpenOrders("C002", null);
+            Assert.Equal(21000, open.CreditCents);
+            Assert.Equal(20, open.Quantities["P001"]);
+            Assert.Equal(CancelResult.Cancelled, store.Cancel(1, out _));
+            Assert.Equal(0, store.ReadOpenOrders("C002", null).CreditCents);
+        }
+        finally
+        {
+            foreach (var file in new[] { path, path + "-journal" })
+                if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void WriteTransactionSeesItsOwnWrites()
+    {
+        var (id, open) = _store.InWriteTransaction(tx => (tx.Save("C002", 21000, One), tx.ReadOpenOrders("C002", null)));
+        Assert.Equal(1, id);
+        Assert.Equal(21000, open.CreditCents);
+        Assert.Equal(21000, _store.Load(1)!.OrderTotalCents);
+    }
+
+    [Fact]
+    public void FailedWriteTransactionWritesNothingAndReleasesTheFile()
+    {
+        Assert.Throws<InvalidOperationException>(() => _store.InWriteTransaction<long>(tx =>
+        {
+            tx.Save("C002", 21000, One);
+            throw new InvalidOperationException("stop");
+        }));
+        Assert.Null(_store.Load(1));
+        Assert.Equal(1, new OrderStore(_path).Save("C002", 21000, One));
+    }
+
+    [Fact]
+    public void ConcurrentChecksOnlyOneSaveApproved()
+    {
+        // Review Focus 2: each thread saves C002 P003 x 100 ($1,999.00) through its own store. The open orders
+        // are read inside the write transaction, so the second writer waits and then sees the first one's order.
+        var customer = Fixtures.Customer("C002");
+        var priced = Fixtures.Priced(("P003", "100"));
+        using var start = new Barrier(2);
+        var outcomes = new (long? OrderId, CreditCheckResult Result)[2];
+        var errors = new Exception?[2];
+        var threads = Enumerable.Range(0, 2).Select(i => new Thread(() =>
+        {
+            try
+            {
+                var store = new OrderStore(_path);
+                start.SignalAndWait();
+                outcomes[i] = store.InWriteTransaction(tx =>
+                {
+                    var result = CreditRules.CheckPricedOrder(customer, Fixtures.Products, priced, Fixtures.Dec1, false,
+                        tx.ReadOpenOrders(customer.Id, null));
+                    long? id = result.Decision == "approve"
+                        ? tx.Save(customer.Id, result.OrderTotalCents, [new("P003", 100)])
+                        : null;
+                    return (id, result);
+                });
+            }
+            catch (Exception e)
+            {
+                errors[i] = e;
+            }
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+
+        Assert.All(errors, Assert.Null);
+        var approved = Assert.Single(outcomes, o => o.OrderId is not null);
+        var held = Assert.Single(outcomes, o => o.OrderId is null);
+        Assert.Equal(1, approved.OrderId);
+        Assert.Equal("Approved: order is within available credit of $3,000.00.", approved.Result.ReasonText);
+        Assert.Equal("Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) by $998.00.",
+            held.Result.ReasonText);
+        Assert.Null(_store.Load(2));
+    }
+
+    private static void AssertStored(StoredOrder? order, long id, long total, bool cancelled,
+        IReadOnlyList<StoredLine> lines)
+    {
+        Assert.NotNull(order);
+        Assert.Equal(id, order.OrderId);
+        Assert.Equal("C002", order.CustomerId);
+        Assert.Equal(total, order.OrderTotalCents);
+        Assert.Equal(cancelled, order.Cancelled);
+        Assert.Equal(lines, order.Lines);
     }
 
     [Theory]

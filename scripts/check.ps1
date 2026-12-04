@@ -2,9 +2,13 @@
 <#
 Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) and then the shared order
 scenarios (-ScenariosPath, default spec/order-scenarios.json; '' runs none) against Delphi, C# and Rust.
-A scenario starts from an empty database and runs its save / amend / read steps in order. Delphi gets a new
-temporary --db file per scenario, deleted afterwards; the APIs are reset first with POST /api/test/reset, which
-needs the API to be started with --allow-reset. Failures are reported per step as OS-NN.S.
+A scenario starts from an empty database and runs its save / amend / read / check / cancel steps in order. A check
+step is a plain credit check (the cases' request path, or on Delphi the cases' arguments plus the scenario's --db);
+a cancel step is POST /api/orders/{id}/cancellation with body {} (on Delphi, --cancel <id>). Delphi gets a new
+temporary --db file per scenario, deleted afterwards; the APIs are reset with POST /api/test/reset before the cases
+(so the cases always run against an empty database) and before each scenario, which needs the API to be started with
+--allow-reset. Delphi exits map to statuses: 0 is 200 (201 for a save whose body says saved), 2 is 400, 3 is 404 and
+4 is 409. Failures are reported per step as OS-NN.S.
 Each target ends with the summary line '<target>: <p>/<n> cases, <q>/<m> scenarios'.
 Exit code is 0 only if every selected target passes every case and every scenario.
 #>
@@ -61,9 +65,10 @@ function Start-CliProcess([string]$cli, [string[]]$cliArgs) {
     return @{ ExitCode = $proc.ExitCode; Text = $stdout; Stderr = ([string]$errTask.Result).Trim() }
 }
 
-# Returns @{ Status = <int or text>; Json = <parsed body or $null> }
-function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request) {
+# Returns @{ Status = <int or text>; Json = <parsed body or $null> }. A check step passes its scenario's --db file.
+function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request, [string]$db = '') {
     $cliArgs = @('--data', $data, '--products', $products)
+    if ($db) { $cliArgs += @('--db', $db) }
     # An empty asOfDate is forwarded as an empty --as-of value; an omitted one adds no option.
     if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
     # allowPartial true adds --allow-partial (after --as-of, before the customer id); false adds nothing.
@@ -82,17 +87,21 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
         $cliArgs += @([string]$request.customerId, [string]$request.orderTotal)
     }
     $run = Start-CliProcess $cli $cliArgs
-    $status = switch ($run.ExitCode) { 0 { 200 } 2 { 400 } 3 { 404 } default { "exit $($run.ExitCode)" } }
+    $status = switch ($run.ExitCode) { 0 { 200 } 2 { 400 } 3 { 404 } 4 { 409 } default { "exit $($run.ExitCode)" } }
     return @{ Status = $status; Text = $run.Text; Stderr = $run.Stderr }
 }
 
-# One scenario step on the command line, against the scenario's own database file.
-# Exit 0 is 201 for a save whose body says saved, else 200; exit 2 is 400; exit 3 is 404.
+# One scenario step on the command line, against the scenario's own database file. A check step is a plain check
+# with the cases' arguments plus --db.
+# Exit 0 is 201 for a save whose body says saved, else 200; exit 2 is 400; exit 3 is 404; exit 4 is 409.
 function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]$db, $step) {
+    if ($step.action -ceq 'check') { return Invoke-CliCase $cli $data $products $step.request $db }
     $cliArgs = @('--data', $data, '--products', $products, '--db', $db)
     $request = Get-Prop $step 'request'
     if ($step.action -ceq 'read') {
         $cliArgs += @('--order', [string]$step.orderId)
+    } elseif ($step.action -ceq 'cancel') {
+        $cliArgs += @('--cancel', [string]$step.orderId)
     } else {
         if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
         if ((Get-Prop $request 'allowPartial') -eq $true) { $cliArgs += '--allow-partial' }
@@ -110,6 +119,7 @@ function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]
         }
         2 { 400 }
         3 { 404 }
+        4 { 409 }
         default { "exit $($run.ExitCode)" }
     }
     return @{ Status = $status; Text = $run.Text; Stderr = $run.Stderr }
@@ -141,11 +151,17 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
     return @{ Status = [int]$resp.StatusCode; Text = $text }
 }
 
-# One scenario step against an API: save, amend or read. Bodies are built as Invoke-ApiCase builds them.
+# One scenario step against an API: save, amend, read, check or cancel. Bodies are built as Invoke-ApiCase builds
+# them; a check step is a plain credit check through Invoke-ApiCase, and a cancel step posts {} as application/json.
 function Invoke-ApiStep([string]$baseUrl, $step) {
+    if ($step.action -ceq 'check') { return Invoke-ApiCase $baseUrl $step.request }
     $root = $baseUrl.TrimEnd('/')
     if ($step.action -ceq 'read') {
         $resp = Invoke-WebRequest -Uri "$root/api/orders/$($step.orderId)" -Method Get -SkipHttpErrorCheck
+    } elseif ($step.action -ceq 'cancel') {
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes('{}')
+        $resp = Invoke-WebRequest -Uri "$root/api/orders/$($step.orderId)/cancellation" -Method Post -Body $bytes `
+            -ContentType 'application/json' -SkipHttpErrorCheck
     } else {
         $request = $step.request
         $body = [ordered]@{}
@@ -308,6 +324,17 @@ function Test-Target([string]$target) {
             $script:anyFailure = $true
             $failures.Add([ordered]@{ target = $target; case = $null; field = 'unreachable' })
             Write-Host "FAIL $target unreachable at $url"
+            return
+        }
+    }
+
+    if ($target -ne 'delphi') {
+        # The cases always run against an empty database: stored open orders would change their answers.
+        $resetStatus = Invoke-ApiReset $url
+        if ($resetStatus -ne 204) {
+            $script:anyFailure = $true
+            $failures.Add([ordered]@{ target = $target; case = $null; field = 'reset' })
+            Write-Host "FAIL $target reset: reset answered $resetStatus; start the API with --allow-reset"
             return
         }
     }
