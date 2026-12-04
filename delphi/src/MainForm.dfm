@@ -274,8 +274,8 @@ object frmMain: TfrmMain
     Caption = 'Order number'
   end
   object lblSaved: TLabel
-    Left = 290
-    Top = 366
+    Left = 100
+    Top = 414
     Width = 3
     Height = 15
   end
@@ -294,6 +294,16 @@ object frmMain: TfrmMain
     Caption = 'Load order'
     TabOrder = 13
     OnClick = btnLoadOrderClick
+  end
+  object btnCancelOrder: TButton
+    Left = 286
+    Top = 362
+    Width = 100
+    Height = 25
+    Caption = 'Cancel order'
+    Enabled = False
+    TabOrder = 14
+    OnClick = btnCancelOrderClick
   end
   object btnSave: TButton
     Left = 504
