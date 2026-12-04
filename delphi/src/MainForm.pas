@@ -13,7 +13,8 @@ uses
   Vcl.StdCtrls,
   CreditRules,
   PricingRules,
-  OrderStore;
+  OrderStore,
+  SavedOrders;
 
 type
   TfrmMain = class(TForm)
@@ -73,6 +74,9 @@ type
     procedure ClearResult;
     procedure UpdateAmendButton;
     procedure UpdateSaveButton;
+    function TryRunSave(Preview: Boolean; out Priced: TPricingResult;
+      out Outcome: TOrderOutcome): Boolean;
+    procedure PreviewLoadedOrder;
     function TryPriceLines(out Priced: TPricingResult): Boolean;
     procedure ShowResult(const R: TCreditCheckResult);
     procedure CancelAmendment;
@@ -98,8 +102,7 @@ uses
   Vcl.Graphics,
   IsoDates,
   CustomerData,
-  ProductData,
-  SavedOrders;
+  ProductData;
 
 const
   InvalidTotalMessage = 'Enter an amount greater than zero, like 2500.00 (up to two decimals).';
@@ -210,9 +213,9 @@ begin
     ((FLoadedOrderId > 0) or not FAmending);
   btnLoadOrder.Enabled := FStore <> nil;
   btnCancelOrder.Enabled := FLoadedOrderId > 0;
-  { Save amendment is the check for a loaded order: a plain check would count the order
-    itself as open. }
-  btnCheck.Enabled := FLoadedOrderId = 0;
+  { Check previews a loaded order: the amendment is judged without being saved, so a plain
+    check (which would count the order itself as open) is never run for it. }
+  btnCheck.Enabled := (FLoadedOrderId = 0) or btnSave.Enabled;
 end;
 
 procedure TfrmMain.CancelAmendment;
@@ -482,7 +485,10 @@ var
   Open: TOpenOrders;
 begin
   if FLoadedOrderId > 0 then
+  begin
+    PreviewLoadedOrder;
     Exit;
+  end;
   ClearResult;
   if cbCustomer.ItemIndex < 0 then
     Exit;
@@ -539,17 +545,14 @@ begin
   ShowResult(R);
 end;
 
-procedure TfrmMain.btnSaveClick(Sender: TObject);
+function TfrmMain.TryRunSave(Preview: Boolean; out Priced: TPricingResult;
+  out Outcome: TOrderOutcome): Boolean;
 var
-  Priced: TPricingResult;
-  Outcome: TOrderOutcome;
   Stored: TStoredOrder;
   Customer: TCustomer;
   AsOf: TIsoDate;
-  SavedLines: TArray<TOrderLineInput>;
-  I: Integer;
 begin
-  ClearResult;
+  Result := False;
   if (FStore = nil) or (cbCustomer.ItemIndex < 0) or (lvLines.Items.Count = 0) then
     Exit;
   if not TryPriceLines(Priced) then
@@ -559,11 +562,15 @@ begin
   try
     if FLoadedOrderId > 0 then
     begin
-      { AmendSavedOrder re-loads the order in its own transaction; only the number is used. }
+      { The amendment calls re-load the order in their own transaction; only the number is used. }
       Stored := Default(TStoredOrder);
       Stored.OrderId := FLoadedOrderId;
-      Outcome := AmendSavedOrder(FStore, Stored, Customer, FProducts, Priced, AsOf,
-        chkShipPartial.Checked);
+      if Preview then
+        Outcome := PreviewAmendment(FStore, Stored, Customer, FProducts, Priced, AsOf,
+          chkShipPartial.Checked)
+      else
+        Outcome := AmendSavedOrder(FStore, Stored, Customer, FProducts, Priced, AsOf,
+          chkShipPartial.Checked);
     end
     else
       Outcome := SaveCheckedOrder(FStore, Customer, FProducts, Priced, AsOf,
@@ -587,6 +594,34 @@ begin
       Exit;
     end;
   end;
+  Result := True;
+end;
+
+procedure TfrmMain.PreviewLoadedOrder;
+var
+  Priced: TPricingResult;
+  Outcome: TOrderOutcome;
+begin
+  ClearResult;
+  if not TryRunSave(True, Priced, Outcome) then
+    Exit;
+  edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
+  FTotalIsComputed := True;
+  ShowResult(Outcome.Result);
+  { Nothing was written and the order stays loaded. }
+  lblSaved.Caption := 'Preview of order ' + IntToStr(FLoadedOrderId) + ': nothing was saved.';
+end;
+
+procedure TfrmMain.btnSaveClick(Sender: TObject);
+var
+  Priced: TPricingResult;
+  Outcome: TOrderOutcome;
+  SavedLines: TArray<TOrderLineInput>;
+  I: Integer;
+begin
+  ClearResult;
+  if not TryRunSave(False, Priced, Outcome) then
+    Exit;
   edOrderTotal.Text := PlainTotal(Priced.OrderTotalCents);
   FTotalIsComputed := True;
   ShowResult(Outcome.Result);
