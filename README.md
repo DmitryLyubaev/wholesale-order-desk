@@ -419,8 +419,8 @@ total and first lines; picking one loads it as typing its number and pressing Lo
   other answer, is unchanged. C# and Rust read the list in one read (deferred) transaction;
   Delphi reads it in one SELECT, as its open-orders read does.
 - **Delphi command line.** `--orders <customerId>` with `--db` prints the same array and exits 0
-  (also for `[]`); an unknown customer exits 3. `--orders` without `--db`, after `--save`, or
-  with `--save` before it exits 1 (the parser reads by position, so `--orders` needed its own rule
+  (also for `[]`); an unknown customer exits 3. `--orders` without `--db`, with `--save` after
+  it, or with `--save` before it exits 1 (the parser reads by position, so `--orders` needed its own rule
   or `--orders C002` would have been read as a plain check and exited 2), and `check-all.ps1`
   asserts all three.
 - **Screens.** A "Saved orders" drop-down under the customer on the Delphi form and the browser
@@ -706,8 +706,8 @@ host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 593 s) o
 `--orders` steps and demo 10 was uncommitted at the time, as was this measured-results edit):
 
 - the checker's self-test passed
-- the Delphi CLI steps (the nine of release 9, and `--orders` without `--db`, `--orders` after
-  `--save <customerId>`, and `--save` before `--orders`, each with a scratch `--db`) passed, each
+- the Delphi CLI steps (the nine of release 9, and `--orders` without `--db`, `--save` after
+  `--orders`, and `--save` before `--orders`, the last two with a scratch `--db`) passed, each
   asserting exit code 1 (twelve steps)
 - delphi: 102/102 cases, 30/30 scenarios
 - csharp: 102/102 cases, 30/30 scenarios
