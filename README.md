@@ -1,9 +1,9 @@
 # Wholesale Order Desk
 
 A personal portfolio project: one small business application, built first in Delphi and then
-ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, twelve
-order scenarios, on which all three show identical answers. Every later feature is added to the
-same three applications.
+ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, a set of
+order scenarios (22 as of release 8), on which all three show identical answers. Every later
+feature is added to the same three applications.
 
 ## Release 1: customer credit check
 
@@ -209,7 +209,8 @@ The rules, cases and API contract are in
 The clerk can now save an approved order, read it back by its number and amend it later. It is the
 first release that writes anything: each application keeps its orders in its own SQLite file. A
 saved order is a record only. It does not count against anyone's credit or stock, because that
-would change the meaning of every existing check; it is left for a later release.
+would change the meaning of every existing check; it is left for a later release. Release 8 makes
+open orders count; see below.
 
 - **Save.** `POST /api/orders` takes the lines form of a credit check (`customerId`, `lines`,
   optional `asOfDate` and `allowPartial`; a typed total or `originalLines` is `400
@@ -252,6 +253,77 @@ would change the meaning of every existing check; it is left for a later release
 
 The rules, scenarios and API contract are in
 [docs/superpowers/specs/2026-12-04-saved-orders-design.md](docs/superpowers/specs/2026-12-04-saved-orders-design.md).
+
+## Release 8: open orders count, and orders can be cancelled
+
+Release 7's saved orders were records only: C002, with $3,000.00 of credit, could save $3,000.00
+of orders again and again, and two orders could each take all 60 cartons of P001. Now saved orders
+count. A customer's open orders use up that customer's available credit, and everyone's open
+orders hold back the stock they ordered, in every check: a plain credit check, a save and an
+amendment. So that orders do not pile up for ever, the clerk can also cancel a saved order.
+
+- **Open orders.** An open order is a saved order that is not cancelled. `availableCreditCents`
+  is the credit limit, minus the balance owed, minus the saved totals of the customer's own open
+  orders (it can be negative, as before). The stock available for a product is the catalogue
+  figure minus that product's quantities on every customer's open orders, never below 0; release
+  4's allocation then runs on those figures unchanged. A saved total includes any back order, and
+  back-ordered quantities wait for stock too (OS-22). A typed total counts open orders for credit
+  only.
+- **An amendment does not count against itself.** The order being amended is left out of the
+  open orders, so amending order 1 from 55 to 58 cartons of P001 is checked against all 60
+  available, not 5 (OS-17). This is exactly what demo 8 removes.
+- **Texts.** With no open orders every text is exactly as before. Otherwise "available credit of
+  X" gains " (Y on open orders)", as in `Held: order exceeds available credit of $2,790.00
+  ($210.00 on open orders) by $10.00.`, and a shortage gains the open quantity, as in `Held: not
+  enough stock of P001 (21 ordered, 20 available, 40 on open orders).`, where 20 is the figure
+  after open orders. The body keeps its 20 fields, so the 102 cases do not change.
+  `GET /api/products` and both screens' product lists keep the catalogue figure.
+- **Cancel.** `POST /api/orders/{orderId}/cancellation` with body `{}`. A body that is not an
+  empty JSON object is `400 INVALID_REQUEST`, a number that is not valid or not stored is `404
+  ORDER_NOT_FOUND`, and an order already cancelled is `409 ORDER_CANCELLED`. Otherwise the answer
+  is `200` with the read body, which now carries `cancelled` after `orderTotalCents`. A cancelled
+  order keeps its number and lines, still reads back with `200`, stops counting, and cannot be
+  amended (`409 ORDER_CANCELLED`) or cancelled again. Numbers are never reused, so cancelling the
+  newest order does not free its number (OS-21). Cancellations go in a new `cancelled_orders`
+  table, created when a file is opened, so release 7 files keep working.
+- **One transaction.** Save, amend and cancel each run in one write transaction, and save and
+  amend read the open orders inside it, so two saves cannot each pass the check and together
+  exceed the credit or stock. A plain check reads them without a write transaction; since it now
+  reads the order store, a database failure on `POST /api/credit-checks` answers `500
+  STORAGE_ERROR`.
+- **Content type.** Save, amend and cancel require `Content-Type: application/json` (parameters
+  such as `charset` allowed) and otherwise answer `415 UNSUPPORTED_MEDIA_TYPE` and change
+  nothing. This stops a page in another browser tab from changing orders on localhost with a
+  simple form post. `POST /api/credit-checks` stores nothing and is unchanged.
+- **Delphi command line.** `--cancel <orderId>` requires `--db` (exit 1 without it) and prints the
+  read body; exit 3 is `ORDER_NOT_FOUND`, and the new exit 4 is `ORDER_CANCELLED`, also for
+  `--amend` of a cancelled order. A plain check with `--db` counts that file's open orders;
+  without `--db` it counts none, so the 102 cases run as before.
+- **Screens.** Both screens gain "Cancel order", available while a saved order is loaded. It shows
+  `Order {n} cancelled.`, ends the amendment and leaves the customer and lines on the screen.
+  After Save order, and after a saved amendment, the order stays loaded (`Amending order {n} ({N}
+  lines)`), so a second click amends it instead of saving a duplicate. Loading a cancelled order
+  fills in its customer and lines without starting an amendment and shows `Order {n} is
+  cancelled.`; an amend or cancel answered `ORDER_CANCELLED` shows the same text and ends the
+  amendment.
+- **Decided during the build** (amending the design's screens). While a saved order is loaded,
+  Check is disabled on both screens: Save amendment is the check for a loaded order (it shows the
+  result and saves only when approved). A plain check counts the loaded order as open while the
+  amendment leaves it out, so the two could disagree, and the API has no way to leave an order
+  out of a plain check. On the browser page, every input and button is locked while a save,
+  amend, cancel or load request is in flight, as the Delphi form blocks during its call, so the
+  answer always applies.
+- **Scenarios.** `spec/order-scenarios.json` now holds 22 scenarios. In a dated amendment (4
+  December 2026, recorded in the file's `amendments` entry) every read body in OS-01 to OS-12
+  gained `"cancelled": false`, and OS-03.2, OS-12.2 and OS-12.3, which run with order 1 ($210.00)
+  open, now show $2,790.00 of available credit and the open-orders note (OS-12.2's shortfall
+  grows from $10,800.00 to $11,010.00). OS-13 to OS-22 are new, with two new step kinds, a plain
+  `check` and a `cancel`. The checker now resets each API before the cases as well as before each
+  scenario, maps Delphi exit 4 to `409`, and prints, for example, `csharp: 102/102 cases, 22/22
+  scenarios`. The 102 cases and the 20-field body are unchanged.
+
+The rules, scenarios and API contract are in
+[docs/superpowers/specs/2026-12-04-open-orders-design.md](docs/superpowers/specs/2026-12-04-open-orders-design.md).
 
 ## Screenshots
 
@@ -310,6 +382,17 @@ For release 7, a saved order on each screen:
 
 ![Browser page showing a saved order](docs/screenshots/web-saved-order.jpg)
 
+For release 8, the OS-14 situation on each screen: C002 has order 1 (P003 × 100, $1,999.00)
+open, so a new order of P003 × 60 ($1,199.40) is held, with $1,001.00 of credit left (`Held:
+order exceeds available credit of $1,001.00 ($1,999.00 on open orders) by $198.40.` and `Not
+saved: the order is held.`):
+
+![Delphi desktop app showing an order held because of $1,999.00 on open orders](docs/screenshots/delphi-open-orders.png)
+
+The browser page with the same order, on the C# backend:
+
+![Browser page (C# backend) showing the same order held because of $1,999.00 on open orders](docs/screenshots/web-open-orders.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -324,6 +407,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-whole-order-credit-bug.ps1
 ./scripts/demo-quantities-only-reduction-bug.ps1
 ./scripts/demo-held-order-saved-bug.ps1
+./scripts/demo-own-order-counted-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -334,11 +418,11 @@ an API started with `--allow-reset` and a scratch database, for example
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
-scenarios, and stops the APIs again (also on failure), then runs all seven failure demonstrations. The APIs run
+scenarios, and stops the APIs again (also on failure), then runs all eight failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
-for `--save` without `--db`. It refuses to start
-if port 5101, 5102 or 5195 to 5199 is already in use, so stop any API you started manually first.
+for `--save` or `--cancel` without `--db`. It refuses to start
+if port 5101, 5102 or 5194 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -422,13 +506,76 @@ shared cases detect that one mistake; none shows they detect every possible one.
   `result` never differs. 6 scenario steps are expected to fail (OS-02.1, OS-02.2, OS-07.2,
   OS-07.3, OS-12.2, OS-12.3), 13 fields in all, and all 102 cases still pass. The headline step is
   OS-02.1 (C002, P005 × 1, held for credit): it should answer `200` with `saved` false and no
-  order number, but answers `201` with order 1.
+  order number, but answers `201` with order 1. *Amendment, 4 December 2026 (release 8):* a held
+  save or amendment stored under the bug now counts as an open order, so later steps of the same
+  scenario change too. The expected set is now 12 steps, 41 fields in all: OS-12.3 gains its
+  held-for-credit result fields, and OS-14.2, OS-14.3, OS-15.2, OS-15.3, OS-19.2 and OS-19.4 are
+  added. OS-12.3's text under the bug carries a negative available credit, but the expected set
+  lists failing fields, not values, and that `reasonText` fails whatever the formatting, so the
+  demo does not by itself pin how a negative amount is written.
+- **Demo 8, `./scripts/demo-own-order-counted-bug.ps1` (Rust, port 5194):** the line that leaves
+  the amended order out of the open orders (`let excluded = exclude_order_id.unwrap_or(0);`)
+  becomes `let excluded = exclude_order_id.map_or(0, |_| 0);`, so every amendment counts its own
+  earlier version as open. 9 scenario steps are expected to fail (OS-05.2, OS-06.2, OS-07.2,
+  OS-08.2, OS-08.3, OS-17.2, OS-17.3, OS-18.2, OS-18.3), 28 fields in all, and all 102 cases still
+  pass. The headline step is OS-17.2 (C002, order 1 of P001 × 55 amended to 58): it should be
+  approved and saved, but the 55 cartons of order 1 hold back stock from its own amendment, so it
+  is held (`58 ordered, 5 available, 55 on open orders`) and not saved. OS-18.2 is held for credit
+  the same way, and OS-05 to OS-08's amendments show less available credit.
 
 ## Measured results
 
-Release 7, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 410 s) on commit
-b5345e4 (the branch head before this README commit, with nothing uncommitted):
+Release 8, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 461 s) on commit 60e9f71
+(the branch head before this README commit; the script change that adds the `--cancel` CLI step
+and demo 8 was uncommitted at the time):
+
+- the checker's self-test passed
+- the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
+  total, `--original-line` before `--line`, `--save` without `--db`, and `--cancel` without
+  `--db`) passed, each asserting exit code 1
+- delphi: 102/102 cases, 22/22 scenarios
+- csharp: 102/102 cases, 22/22 scenarios
+- rust: 102/102 cases, 22/22 scenarios
+- unit tests: DUnitX 230 passed, xUnit 387 passed, cargo 100 + 58 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 cases, 22/22 scenarios` and
+  `Demo passed: exactly the expected 2 cases failed`.
+- `demo-held-order-saved-bug.ps1` printed `csharp: 102/102 cases, 16/22 scenarios` and
+  `Demo passed: exactly the expected 12 steps failed`. For OS-12.3, where the held P004 order of
+  OS-12.2 was stored as order 2 and counts, it reported among others:
+  - `result.availableCreditCents: expected 279000, actual -1101000`
+  - `result.decision: expected "approve", actual "hold"`
+  - `result.reasonText` actual: `Held: order exceeds available credit of -$11,010.00 ($14,010.00
+    on open orders) by $11,109.95.`
+- `demo-own-order-counted-bug.ps1` printed `rust: 102/102 cases, 16/22 scenarios` and
+  `Demo passed: exactly the expected 9 steps failed`. For OS-17.2 (order 1 of P001 × 55 amended
+  to 58) it reported:
+  - `saved: expected true, actual false`
+  - `result.decision: expected "approve", actual "hold"`
+  - `result.reasonText` actual: `Held: not enough stock of P001 (58 ordered, 5 available, 55 on
+    open orders). The amendment adds $27.00.`
+  - `result.lines[0].allocatedQuantity: expected 58, actual 5`
+  - `result.lines[0].shortQuantity: expected 0, actual 53`
+  - `result.availableCreditCents`, `result.reasonCode` and `result.holdReasons`, which also differ
+    (eight failing fields in all), and OS-17.3 then read the order back unchanged (55, $495.00)
+- Nothing was left listening on ports 5101, 5102 or 5194 to 5199 afterwards, and no `*.db` file
+  appeared in `data/`.
+
+Hosted CI for release 8 has not been run yet: the branch has not been pushed.
+
+Release 7 (history), local, same machine, 4 December 2026, one `check-all.ps1` run (exit code 0,
+410 s) on commit b5345e4 (the branch head before that README commit, with nothing uncommitted).
+These are historical numbers, when the scenarios file held 12 scenarios:
 
 - the checker's self-test passed
 - the Delphi CLI steps (`--allow-partial` with a typed total, `--original-line` with a typed
@@ -461,7 +608,10 @@ b5345e4 (the branch head before this README commit, with nothing uncommitted):
 - Nothing was left listening on ports 5101, 5102 or 5195 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
-There is no hosted CI result for release 7 in this section yet.
+Hosted CI, release 7: GitHub Actions run 47234207282 on the pull request (commit 9977988) and run
+47255496098 on its merge to main (commit cab6367), 4 December 2026, both passed both jobs on
+ubuntu-latest; the merge run printed `csharp: 102/102 cases, 12/12 scenarios` and `rust: 102/102
+cases, 12/12 scenarios`.
 
 Release 6 (history), local, same machine, 3 December 2026, one `check-all.ps1` run (exit code 0) on commit f48738d (the
 branch head before this README commit; the script change that adds the CLI step and demo 6 was
@@ -498,7 +648,9 @@ A later `check-all.ps1` run on the final-review fix commit (exit code 0, with al
 steps) gave the same results: 102/102 for each language, the same unit-test counts and the same
 six demo outputs.
 
-There is no hosted CI result for release 6 in this section yet.
+Hosted CI, release 6: GitHub Actions run 47192256655 on the pull request (commit 6dfa288) and run
+47192854151 on its merge to main (commit 7a7e64b), 3 December 2026, both passed both jobs on
+ubuntu-latest; the merge run printed `csharp: 102/102 passed` and `rust: 102/102 passed`.
 
 Release 5 (history), local, same machine, 3 December 2026, one `check-all.ps1` run (exit code 0)
 on commit a472cc5 (the branch head before that README commit; the final-review fixes were
@@ -621,25 +773,33 @@ On the Delphi form, removing the last line unticking and disabling the checkbox 
 The Delphi CLI's exit 1 for `--allow-partial` with a typed total is asserted by check-all. The browser page was checked by hand
 against both backends: CC-79 ticked, untick, CC-80, removing the last line, and 375px width.
 
-Not proven for release 6: Delphi and all six demos were run on this machine only (CI runs C#
+Not proven for release 6 (history): Delphi and all six demos were run on this machine only (CI runs C#
 and Rust). The two screens were checked by hand only for the amendments in the release 6
 screenshots (the Delphi form with an addition, the browser page on the C# backend with the
 CC-92 cut); the other amendment cases reach the screens only through the API checks. On the
 Delphi form, removing a line during an amendment is not driven by script, so the Delphi screenshot shows
 an addition rather than a cut. The Delphi CLI's exit 1 for `--original-line` with a typed total is
 asserted by check-all. `originalLines` is trusted as supplied: nothing checks that it was ever an
-accepted order. Hosted CI has not been run for release 6.
+accepted order. Hosted CI ran on the release 6 pull request and its merge, and both jobs passed
+(see above).
 
-Not proven for release 7: Delphi and all seven demos were run on this machine only (CI runs C#
-and Rust). On this machine Rust links Windows' own SQLite (3.43.2) and Delphi its static SQLite
-3.9.2, while CI's Rust build uses the bundled SQLite, so the Linux build has not been run. Nor
-has the Rust build on the MSVC toolchain, which also compiles the bundled SQLite.
-The two screens were checked by hand only for the saved orders in the release 7 screenshots;
-the other scenarios reach the screens only through the API checks. Hosted CI has not been run
-for release 7.
+Not proven for release 7 (history): Delphi and all seven demos were run on this machine only (CI
+runs C# and Rust). On this machine Rust links Windows' own SQLite (3.43.2) and Delphi its static
+SQLite 3.9.2, while CI's Rust build on Linux compiles the bundled SQLite; that build has run only
+in CI. The Rust build on the MSVC toolchain, which also compiles the bundled SQLite, has not been
+run. The two screens were checked by hand only for the saved orders in the release 7 screenshots;
+the other scenarios reach the screens only through the API checks. Hosted CI ran on the release
+7 pull request and its merge, and both jobs passed (see above).
+
+Not proven for release 8: Delphi and all eight demos were run on this machine only (CI runs C#
+and Rust), and hosted CI has not yet run on this release. The Delphi form, and the browser page
+in a headless browser against both backends, were driven by script through saving, amending,
+cancelling and loading orders; the screenshots show the OS-14 hold, and the other scenarios reach
+the screens only through the API checks. That two saves cannot together exceed the credit is shown by unit
+tests that run two saves at once on one database file (Delphi, C# and Rust), not by the shared
+scenarios, which run one step at a time.
 
 ## Later releases
 
-Not part of releases 1 to 7, to be added to the existing apps: open orders count against credit
-and stock. Also out of scope for now: editing customers, invoices or payments, authentication
-and deployment.
+Not part of releases 1 to 8, and out of scope for now: editing customers, invoices or payments,
+authentication and deployment.
