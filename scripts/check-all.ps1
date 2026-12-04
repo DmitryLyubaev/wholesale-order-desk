@@ -3,13 +3,13 @@
 One-command local check: builds Delphi, checks that the Delphi CLI exits 1 for --allow-partial with a typed total
 for --original-line with a typed total and for --original-line before --line, runs the unit tests of all three stacks, starts the C# and
 Rust APIs, runs the shared cases against Delphi, C# and Rust, stops the APIs it started, then runs
-the nine failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
+the ten failure demonstrations: demo-pending-bug.ps1 on port 5199; demo-newest-first-bug.ps1 on 5198;
 demo-break-off-by-one-bug.ps1 on Delphi, no port; demo-full-stock-per-line-bug.ps1 on 5197;
 demo-whole-order-credit-bug.ps1 on 5196; demo-quantities-only-reduction-bug.ps1 on Delphi, no port;
 demo-held-order-saved-bug.ps1 on 5195; demo-own-order-counted-bug.ps1 on 5194;
-demo-preview-saves-bug.ps1 on Delphi, no port. It also checks that the Delphi CLI exits 1 for --save
+demo-preview-saves-bug.ps1 on Delphi, no port; demo-listed-by-number-bug.ps1 on 5193. It also checks that the Delphi CLI exits 1 for --save
 without --db, for --cancel without --db, for --preview without --amend, for --save with --preview, for --amend with --preview in the order
-position and for --preview as the order total.
+position and for --preview as the order total, and for --orders without --db, with --save before it and after it.
 Both APIs run with a scratch order database (--db) and --allow-reset, so the scenarios can run;
 the repository's data folder is never written to.
 Exits non-zero if any step fails. Needs RAD Studio 10.2, the .NET 10 SDK and a Rust toolchain.
@@ -23,7 +23,8 @@ param(
     [int]$Demo4Port = 5197,
     [int]$Demo5Port = 5196,
     [int]$Demo7Port = 5195,
-    [int]$Demo8Port = 5194
+    [int]$Demo8Port = 5194,
+    [int]$Demo10Port = 5193
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -62,6 +63,7 @@ try {
     Assert-PortFree $Demo5Port
     Assert-PortFree $Demo7Port
     Assert-PortFree $Demo8Port
+    Assert-PortFree $Demo10Port
     Invoke-Step 'Checker self-test' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-check.ps1') }
     Invoke-Step 'Build Delphi' { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build-delphi.ps1') }
     Invoke-Step 'Delphi CLI rejects --allow-partial with a typed total' {
@@ -139,6 +141,35 @@ try {
         $global:LASTEXITCODE = 0
         if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
     }
+    Invoke-Step 'Delphi CLI rejects --orders without --db' {
+        & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+            --products (Join-Path $repoRoot 'data/products.json') --orders C002 *> $null
+        $cliExit = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+    }
+    Invoke-Step 'Delphi CLI rejects --orders with --save after it' {
+        $ordersDb = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-orders-{0}.db" -f [guid]::NewGuid().ToString('N'))
+        try {
+            & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+                --products (Join-Path $repoRoot 'data/products.json') --db $ordersDb --orders C002 --save C002 --line P001 1 *> $null
+            $cliExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+        }
+        finally { Remove-Item -LiteralPath $ordersDb -Force -ErrorAction SilentlyContinue }
+    }
+    Invoke-Step 'Delphi CLI rejects --orders with --save before it' {
+        $ordersDb = Join-Path ([IO.Path]::GetTempPath()) ("wod-checkall-orders-{0}.db" -f [guid]::NewGuid().ToString('N'))
+        try {
+            & (Join-Path $repoRoot 'delphi/bin/CreditCheckCli.exe') --data (Join-Path $repoRoot 'data/customers.json') `
+                --products (Join-Path $repoRoot 'data/products.json') --db $ordersDb --save --orders C002 --line P001 1 *> $null
+            $cliExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($cliExit -ne 1) { throw "expected exit code 1, got $cliExit" }
+        }
+        finally { Remove-Item -LiteralPath $ordersDb -Force -ErrorAction SilentlyContinue }
+    }
     Invoke-Step 'Delphi unit tests' { & (Join-Path $repoRoot 'delphi/bin/CreditRulesTests.exe') }
     Invoke-Step 'C# unit tests' { & dotnet test csharp --nologo }
     Invoke-Step 'Rust unit tests' { & cargo test --manifest-path rust/Cargo.toml --locked }
@@ -204,6 +235,9 @@ try {
     }
     Invoke-Step 'Demo 9: a preview saves the amendment (Delphi)' {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-preview-saves-bug.ps1')
+    }
+    Invoke-Step 'Demo 10: orders listed by number, not by date (C#)' {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'demo-listed-by-number-bug.ps1') -Port $Demo10Port
     }
     $exitCode = 0
 }
