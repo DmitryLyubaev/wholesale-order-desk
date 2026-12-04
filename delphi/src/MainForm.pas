@@ -69,6 +69,7 @@ type
     procedure cbSavedOrdersChange(Sender: TObject);
     procedure cbSavedOrdersCloseUp(Sender: TObject);
     procedure cbSavedOrdersKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure cbSavedOrdersKeyPress(Sender: TObject; var Key: Char);
     procedure cbSavedOrdersMouseWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer;
       MousePos: TPoint; var Handled: Boolean);
   private
@@ -266,19 +267,29 @@ begin
   PickSavedOrder;
 end;
 
-{ On the closed control the arrow, Home, End and Page keys open the list instead of changing
-  the selection. Alt+Down and F4 already open it and are left alone. }
+{ On the closed control the arrow (including Left and Right), Home, End and Page keys open the
+  list instead of changing the selection. Alt+Down and F4 already open it and are left alone. }
 procedure TfrmMain.cbSavedOrdersKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
   if cbSavedOrders.DroppedDown or (ssAlt in Shift) then
     Exit;
   case Key of
-    VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT:
+    VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT:
       begin
         cbSavedOrders.DroppedDown := True;
         Key := 0;
       end;
   end;
+end;
+
+{ On the closed control a typed character would jump to the item that starts with it, which is a
+  selection change and so a pick. It is swallowed and does not open the list. Enter, Tab and
+  Esc are below ' ' and pass. Inside the open list OnChange is ignored while DroppedDown, so
+  type-ahead there only moves the highlight; the pick still happens at OnCloseUp. }
+procedure TfrmMain.cbSavedOrdersKeyPress(Sender: TObject; var Key: Char);
+begin
+  if (not cbSavedOrders.DroppedDown) and (Key >= ' ') then
+    Key := #0;
 end;
 
 procedure TfrmMain.cbSavedOrdersMouseWheel(Sender: TObject; Shift: TShiftState;

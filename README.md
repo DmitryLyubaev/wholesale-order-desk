@@ -1100,15 +1100,17 @@ be done by Dmitry. A pick loads an order only when it is deliberate: a click on 
 in the open list, or, on the form, the driver's selection change on the closed control. Keyboard
 and mouse-wheel use of the drop-down cannot be driven by the scripted messages the Delphi form
 check is allowed to send, so it is left for Dmitry's hand check: on the closed control the
-arrow, Home, End and Page keys should open the list instead of moving the selection, the wheel
-should do nothing, moving inside the open list should load nothing, and Enter or a click should
-load exactly one order. On the page, a headless Edge check (Chrome DevTools Protocol key events)
-showed that ArrowUp, ArrowDown, Home, End, PageUp and PageDown on the focused closed select leave
-it on its prompt and make no `/api/orders/` request (a plain select given the same ArrowDown
-moves and fires `change`), that a programmatic pick (value set, `change` dispatched) loads, and
+arrow keys (Left and Right too), Home, End and Page keys should open the list instead of moving
+the selection, a typed letter or digit should do nothing, the wheel should do nothing, moving
+or typing inside the open list should load nothing, and Enter or a click should load exactly
+one order. On the page, a headless Edge check (Chrome DevTools Protocol key events)
+showed that ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp and PageDown, the
+characters 2 and a, and Space on the focused closed select leave it on its prompt and make no
+`/api/orders/` request (a plain select given ArrowRight, 2 or a moves and fires `change`; given
+Space it does not change, it opens its list, so Space is left alone on the page), that a programmatic pick (value set, `change` dispatched) loads, and
 that the page stays locked until the latest of two overlapping list requests has answered. It did
 not show the native popup itself (a headless browser does not draw it), so the keys inside the
-open list, and typing a letter or digit on the closed control, are also left for the hand check.
+open list are also left for the hand check.
 The screenshots show one state each, with the drop-down closed (the Delphi one staged by the
 driver, as its caption says); the scenarios OS-28 to OS-30 reach the screens only
 through the API checks. That an amendment keeps its order's date, and that an older file's orders

@@ -152,6 +152,7 @@ object frmMain: TfrmMain
     OnChange = cbSavedOrdersChange
     OnCloseUp = cbSavedOrdersCloseUp
     OnKeyDown = cbSavedOrdersKeyDown
+    OnKeyPress = cbSavedOrdersKeyPress
   end
   object cbProduct: TComboBox
     Left = 100

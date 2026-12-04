@@ -865,11 +865,14 @@
     cancelAmendment(); renderSummary(); clearResult(); refreshSavedOrders();
   });
   // On the closed drop-down the arrow, Home, End and Page keys open the list instead of moving
-  // the selection, because a move would be a pick and would load the order. Alt+Down and F4
-  // are left alone. Only a click or Enter in the open list (or a script) fires "change".
+  // the selection, because a move would be a pick and would load the order. A typed character
+  // (type-ahead) would also move it, so it is swallowed without opening the list; Space is left
+  // alone because it opens the list rather than changing the value. Alt+Down and F4 are left
+  // alone. Only a click or Enter in the open list (or a script) fires "change".
   els.savedOrders.addEventListener("keydown", function (e) {
     if (e.altKey) return;
-    if (["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].indexOf(e.key) === -1) return;
+    if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey) { e.preventDefault(); return; }
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].indexOf(e.key) === -1) return;
     e.preventDefault();
     try {
       if (typeof els.savedOrders.showPicker === "function") els.savedOrders.showPicker();
