@@ -705,9 +705,9 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 10, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 593 s) on commit 8ee9082
-(the branch head before this README commit; the `check-all.ps1` change that adds the three
-`--orders` steps and demo 10 was uncommitted at the time, as was this measured-results edit):
+host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 571 s) on commit 0515c31
+(the fix commit that makes the drop-down load only on a deliberate pick; only this
+measured-results edit was uncommitted at the time):
 
 - the checker's self-test passed
 - the Delphi CLI steps (the nine of release 9, and `--orders` without `--db`, `--save` after
@@ -716,7 +716,7 @@ host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 593 s) o
 - delphi: 102/102 cases, 30/30 scenarios
 - csharp: 102/102 cases, 30/30 scenarios
 - rust: 102/102 cases, 30/30 scenarios
-- unit tests: DUnitX 251 passed, xUnit 439 passed, cargo 108 + 70 passed (two test targets)
+- unit tests: DUnitX 253 passed, xUnit 439 passed, cargo 108 + 70 passed (two test targets)
 - `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 30/30 scenarios` and
   `Demo passed: exactly the expected 13 cases failed`.
 - `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 30/30 scenarios` and
