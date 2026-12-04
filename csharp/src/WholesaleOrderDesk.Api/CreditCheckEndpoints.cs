@@ -11,7 +11,8 @@ public static class CreditCheckEndpoints
         "Body must be a JSON object with a string customerId, exactly one of a string orderTotal or a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate, an optional boolean allowPartial (with lines only), and an optional originalLines array of the same shape as lines (with lines only).";
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products)
+    public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products,
+        OrderStore store)
     {
         var summaries = customers.Select(c => new CustomerSummary(
             c.Id, c.Name, c.CreditLimitCents,
@@ -20,7 +21,7 @@ public static class CreditCheckEndpoints
         app.MapGet("/api/customers", () => Results.Json(summaries, Json));
         app.MapGet("/api/products", () => Results.Json(products, Json));
 
-        app.MapPost("/api/credit-checks", async (HttpRequest request) =>
+        app.MapPost("/api/credit-checks", (HttpRequest request) => OrderEndpoints.Guard(async () =>
         {
             // Parsed by hand: model binding would answer with the framework's own 400/415.
             if (await TryReadRequest(request) is not { } body)
@@ -51,12 +52,15 @@ public static class CreditCheckEndpoints
             if (FindCustomer(customers, body.CustomerId, out var customer) is { } customerError)
                 return customerError;
 
+            // Every open order counts, read without a write transaction; a plain check leaves none out.
+            var open = store.ReadOpenOrders(customer.Id, null);
             return Results.Json(priced is null
-                ? CreditRules.Check(customer, cents, asOf)
+                ? CreditRules.Check(customer, cents, asOf, open)
                 : original is null
-                    ? CreditRules.CheckPricedOrder(customer, products, priced, asOf, body.AllowPartial)
-                    : CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial), Json);
-        });
+                    ? CreditRules.CheckPricedOrder(customer, products, priced, asOf, body.AllowPartial, open)
+                    : CreditRules.CheckAmendedOrder(customer, products, priced, original, asOf, body.AllowPartial, open),
+                Json);
+        }));
     }
 
     /// <summary>Reads the body as a JSON object and hands it to <paramref name="read"/>; null for any malformed body.</summary>
