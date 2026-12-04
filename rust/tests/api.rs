@@ -917,6 +917,65 @@ fn write_route(route: &str, id: &str) -> (String, String) {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn concurrent_saves_through_the_endpoint_approve_only_one() {
+    // Review Focus 2 through the real handler: eight saves of C002 P003 x 100 ($1,999.00) at once,
+    // each through its own app and store on one file (as separate processes would). Only reading
+    // open orders inside the write transaction keeps all but one held. Three rounds, each on a fresh
+    // file, so a regression that reads outside the transaction is caught however the threads fall.
+    for round in 0..3 {
+        concurrent_save_round(round).await;
+    }
+}
+
+async fn concurrent_save_round(round: u32) {
+    let path = std::env::temp_dir()
+        .join(format!("wod-rust-api-concurrent-{}-{round}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let apps: Vec<Router> =
+        (0..8).map(|_| router_with(Arc::new(OrderStore::open(&path).unwrap()), false)).collect();
+    let start = Arc::new(tokio::sync::Barrier::new(8));
+    let tasks: Vec<_> = (0..8)
+        .map(|i| {
+            let (app, start) = (apps[i].clone(), start.clone());
+            tokio::spawn(async move {
+                let req = Request::post("/api/orders")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"customerId":"C002","lines":{},"asOfDate":"2026-12-01"}}"#,
+                        lines("P003", 100)
+                    )))
+                    .unwrap();
+                start.wait().await;
+                let resp = app.oneshot(req).await.unwrap();
+                let status = resp.status();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (status, String::from_utf8(bytes.to_vec()).unwrap())
+            })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for task in tasks {
+        answers.push(task.await.unwrap());
+    }
+    let saved: Vec<_> = answers.iter().filter(|(status, _)| *status == StatusCode::CREATED).collect();
+    let held: Vec<_> = answers.iter().filter(|(status, _)| *status == StatusCode::OK).collect();
+    assert_eq!((saved.len(), held.len()), (1, 7), "{answers:?}");
+    assert!(saved[0].1.starts_with(r#"{"orderId":1,"saved":true,"#), "{}", saved[0].1);
+    for (_, text) in &held {
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v["saved"], false, "{text}");
+        assert_eq!(
+            v["result"]["reasonText"],
+            "Held: order exceeds available credit of $1,001.00 ($1,999.00 on open orders) by $998.00."
+        );
+    }
+    let read = Request::get("/api/orders/2").body(Body::empty()).unwrap();
+    assert_eq!(apps[0].clone().oneshot(read).await.unwrap().status(), StatusCode::NOT_FOUND);
+    drop(apps);
+    let _ = std::fs::remove_file(&path);
+}
+
 #[tokio::test]
 async fn other_content_types_are_415_and_change_nothing() {
     for route in ["save", "amend", "cancel"] {
@@ -926,6 +985,7 @@ async fn other_content_types_are_415_and_change_nothing() {
             Some("application/x-www-form-urlencoded"),
             Some("multipart/form-data"),
             Some("application/jsonx"),
+            Some("application/json, text/plain"),
         ] {
             let o = Orders::new();
             o.save(&lines("P001", 20)).await;
@@ -956,7 +1016,15 @@ async fn unsupported_media_type_comes_before_the_order_number() {
 #[tokio::test]
 async fn json_content_types_are_accepted() {
     for (route, status) in [("save", StatusCode::CREATED), ("amend", StatusCode::OK), ("cancel", StatusCode::OK)] {
-        for content_type in ["application/json", "Application/JSON", "application/json; charset=utf-8"] {
+        // The media type is the text before the first ';', trimmed, in any case; parameters are not read.
+        for content_type in [
+            "application/json",
+            "Application/JSON",
+            "application/json; charset=utf-8",
+            "application/json;",
+            "application/json ; charset=utf-8",
+            "application/json; =x",
+        ] {
             let o = Orders::new();
             o.save(&lines("P001", 20)).await;
             let (url, body) = write_route(route, "1");
