@@ -2,9 +2,10 @@
 <#
 Runs the frozen credit check cases (-CasesPath, default spec/credit-check-cases.json) and then the shared order
 scenarios (-ScenariosPath, default spec/order-scenarios.json; '' runs none) against Delphi, C# and Rust.
-A scenario starts from an empty database and runs its save / amend / read / check / cancel steps in order. A check
-step is a plain credit check (the cases' request path, or on Delphi the cases' arguments plus the scenario's --db);
-a cancel step is POST /api/orders/{id}/cancellation with body {} (on Delphi, --cancel <id>). Delphi gets a new
+A scenario starts from an empty database and runs its save / amend / read / check / cancel / preview steps in order.
+A check step is a plain credit check (the cases' request path, or on Delphi the cases' arguments plus the scenario's
+--db); a cancel step is POST /api/orders/{id}/cancellation with body {} (on Delphi, --cancel <id>); a preview step is
+POST /api/orders/{id}/amendment-checks with an amendment's body (on Delphi, --amend <id> --preview). Delphi gets a new
 temporary --db file per scenario, deleted afterwards; the APIs are reset with POST /api/test/reset before the cases
 (so the cases always run against an empty database) and before each scenario, which needs the API to be started with
 --allow-reset. Delphi exits map to statuses: 0 is 200 (201 for a save whose body says saved), 2 is 400, 3 is 404 and
@@ -92,8 +93,9 @@ function Invoke-CliCase([string]$cli, [string]$data, [string]$products, $request
 }
 
 # One scenario step on the command line, against the scenario's own database file. A check step is a plain check
-# with the cases' arguments plus --db.
-# Exit 0 is 201 for a save whose body says saved, else 200; exit 2 is 400; exit 3 is 404; exit 4 is 409.
+# with the cases' arguments plus --db; a preview step is an amendment's arguments with --preview after --amend <id>.
+# Exit 0 is 201 for a save whose body says saved, else 200 (a preview's always); exit 2 is 400; exit 3 is 404; exit 4
+# is 409.
 function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]$db, $step) {
     if ($step.action -ceq 'check') { return Invoke-CliCase $cli $data $products $step.request $db }
     $cliArgs = @('--data', $data, '--products', $products, '--db', $db)
@@ -106,6 +108,7 @@ function Invoke-CliStep([string]$cli, [string]$data, [string]$products, [string]
         if ($null -ne (Get-Prop $request 'asOfDate')) { $cliArgs += @('--as-of', [string](Get-Prop $request 'asOfDate')) }
         if ((Get-Prop $request 'allowPartial') -eq $true) { $cliArgs += '--allow-partial' }
         if ($step.action -ceq 'save') { $cliArgs += @('--save', [string]$request.customerId) } else { $cliArgs += @('--amend', [string]$step.orderId) }
+        if ($step.action -ceq 'preview') { $cliArgs += '--preview' }
         foreach ($l in @($request.lines)) { $cliArgs += @('--line', [string]$l.productId, [string]$l.quantity) }
     }
     $run = Start-CliProcess $cli $cliArgs
@@ -151,8 +154,9 @@ function Invoke-ApiCase([string]$baseUrl, $request) {
     return @{ Status = [int]$resp.StatusCode; Text = $text }
 }
 
-# One scenario step against an API: save, amend, read, check or cancel. Bodies are built as Invoke-ApiCase builds
-# them; a check step is a plain credit check through Invoke-ApiCase, and a cancel step posts {} as application/json.
+# One scenario step against an API: save, amend, read, check, cancel or preview. Bodies are built as Invoke-ApiCase
+# builds them; a check step is a plain credit check through Invoke-ApiCase, a cancel step posts {} as
+# application/json, and a preview step posts an amendment's body to the order's amendment-checks.
 function Invoke-ApiStep([string]$baseUrl, $step) {
     if ($step.action -ceq 'check') { return Invoke-ApiCase $baseUrl $step.request }
     $root = $baseUrl.TrimEnd('/')
@@ -170,7 +174,9 @@ function Invoke-ApiStep([string]$baseUrl, $step) {
         if ($null -ne (Get-Prop $request 'allowPartial')) { $body['allowPartial'] = [bool](Get-Prop $request 'allowPartial') }
         if ($null -ne (Get-Prop $request 'asOfDate')) { $body['asOfDate'] = [string](Get-Prop $request 'asOfDate') }
         $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json -InputObject $body -Compress -Depth 5))
-        $uri = if ($step.action -ceq 'save') { "$root/api/orders" } else { "$root/api/orders/$($step.orderId)/amendments" }
+        $uri = if ($step.action -ceq 'save') { "$root/api/orders" }
+            elseif ($step.action -ceq 'preview') { "$root/api/orders/$($step.orderId)/amendment-checks" }
+            else { "$root/api/orders/$($step.orderId)/amendments" }
         $resp = Invoke-WebRequest -Uri $uri -Method Post -Body $bytes -ContentType 'application/json' -SkipHttpErrorCheck
     }
     $ms = $resp.RawContentStream

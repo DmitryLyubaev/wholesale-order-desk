@@ -8,9 +8,11 @@
 # equal the passed pairs, in order, and a case without originalLines matches only when none were passed.
 #   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --save <customerId> --line <productId> <quantity> [--line ...]
 #   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --amend <orderId> --line <productId> <quantity> [--line ...]
+#   --data <path> --products <path> --db <path> [--as-of <date>] [--allow-partial] --amend <orderId> --preview --line <productId> <quantity> [--line ...]
 #   --data <path> --products <path> --db <path> --order <orderId>
 #   --data <path> --products <path> --db <path> --cancel <orderId>
 #   either plain check form above with --db <path> after --products (a scenario check step)
+# --preview straight after --amend <orderId> makes the call a preview step.
 # --save, --amend, --order, --cancel and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
 # default spec/order-scenarios.json); a plain check without --db answers the cases.
 # The --db file holds the history of this database's calls (action, order id and request as passed) as JSON; a call
@@ -19,7 +21,7 @@
 # 'fake-cli: no matching scenario step'.
 # Scenario mutations, each naming one step as OS-NN.S:
 #   FAKE_STEP_DECISION sets result.decision to "hold"; FAKE_STEP_ERROR answers ORDER_NOT_FOUND with exit 3
-#   instead of the body; FAKE_STEP_QTY adds 1 to lines[0].quantity.
+#   instead of the body; FAKE_STEP_QTY adds 1 to lines[0].quantity; FAKE_PREVIEW_SAVED sets a preview's saved to true.
 # Positional $args on purpose: a param block would treat --data as an abbreviated parameter name.
 # An omitted --as-of ($null) is not the same as an empty one ('').
 $AsOf = $null
@@ -37,7 +39,10 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
     elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
     elseif ($a -ceq '--db') { $i++; $DbPath = [string]$args[$i] }
-    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel') { $ScenarioAction = if ($a -ceq '--order') { 'read' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i] }
+    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel') {
+        $ScenarioAction = if ($a -ceq '--order') { 'read' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i]
+        if ($a -ceq '--amend' -and [string]$args[$i + 1] -ceq '--preview') { $ScenarioAction = 'preview'; $i++ }
+    }
     elseif ($a -ceq '--allow-partial') { $AllowPartial = $true }
     elseif ($a -ceq '--line') { $FakeLines += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
     elseif ($a -ceq '--original-line') { $FakeOriginal += ,@([string]$args[$i + 1], [string]$args[$i + 2]); $i += 2 }
@@ -120,6 +125,7 @@ if ($ScenarioAction) {
         $body = $expect.body
         if ($env:FAKE_STEP_DECISION -and $env:FAKE_STEP_DECISION -ceq $matchedId) { $body.result.decision = 'hold' }
         if ($env:FAKE_STEP_QTY -and $env:FAKE_STEP_QTY -ceq $matchedId) { $body.lines[0].quantity += 1 }
+        if ($env:FAKE_PREVIEW_SAVED -and $env:FAKE_PREVIEW_SAVED -ceq $matchedId -and $ScenarioAction -ceq 'preview') { $body.saved = $true }
         Write-FakeOutput (ConvertTo-Json -InputObject $body -Compress -Depth 8) $exit
     }
     Write-FakeOutput (ConvertTo-Json -InputObject ([ordered]@{ error = [ordered]@{ code = $expect.errorCode; message = 'fake' } }) -Compress) $exit

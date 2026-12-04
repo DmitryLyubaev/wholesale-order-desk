@@ -1,4 +1,11 @@
 {
+  "amendments": [
+    {
+      "date": "2026-12-04",
+      "release": 9,
+      "summary": "Re-derived for release 9 (preview an amendment): previews share the amendment's leaving-out of its own order, so under the bug the new scenarios' previews, and OS-23's amendment, count their own order too. The release 8 set of 28 fields in 9 steps is kept, and OS-23.2, OS-23.4, OS-23.5, OS-24.2, OS-25.3, OS-27.2 are added (30 fields in 6 steps): 58 fields in 15 steps."
+    }
+  ],
   "failures": [
     {
       "target": "rust",
@@ -139,6 +146,156 @@
       "target": "rust",
       "case": "OS-18.3",
       "field": "lines[0].quantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.decision"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.2",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "saved"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.decision"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.4",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.5",
+      "field": "orderTotalCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-23.5",
+      "field": "lines[0].quantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-24.2",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-24.2",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-24.2",
+      "field": "result.shortfallCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-25.3",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-25.3",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-25.3",
+      "field": "result.shortfallCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.decision"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-27.2",
+      "field": "result.lines[0].shortQuantity"
     }
   ]
 }
