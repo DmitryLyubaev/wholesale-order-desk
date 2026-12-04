@@ -74,12 +74,28 @@
     return outcome.saved ? "Saved as order " + outcome.orderId + "." : "Not saved: the order is held.";
   }
 
+  // Message line for a cancelled order: just cancelled by this page, or already cancelled
+  // (loaded, or answered ORDER_CANCELLED by an amend or a cancel).
+  function cancelledMessage(orderId, already) {
+    return "Order " + orderId + (already ? " is cancelled." : " cancelled.");
+  }
+
   // Message line for an order number that is not stored, as the Delphi form shows it: a valid
   // number (1 to 9 ASCII digits, above 0) by its value ("001" -> "No order 1."), anything
   // else as typed.
   function notFoundMessage(text) {
     var valid = /^[0-9]{1,9}$/.test(text) && Number(text) > 0;
     return "No order " + (valid ? String(Number(text)) : text) + ".";
+  }
+
+  // Message line when an amend or a cancel finds the loaded order cancelled (409
+  // ORDER_CANCELLED) or no longer stored (404 ORDER_NOT_FOUND, only after a reset); either
+  // ends the amendment. Null for any other answer.
+  function orderGoneMessage(orderId, status, err) {
+    var code = err && err.code;
+    if (status === 409 && code === "ORDER_CANCELLED") return cancelledMessage(orderId, true);
+    if (status === 404 && code === "ORDER_NOT_FOUND") return notFoundMessage(String(orderId));
+    return null;
   }
 
   var INVALID_QUANTITY_TEXT =
@@ -103,7 +119,8 @@
     module.exports = {
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
-      notFoundMessage: notFoundMessage, localDateString: localDateString, errorText: errorText
+      cancelledMessage: cancelledMessage, notFoundMessage: notFoundMessage,
+      orderGoneMessage: orderGoneMessage, localDateString: localDateString, errorText: errorText
     };
     return;
   }
@@ -149,6 +166,7 @@
     save: document.getElementById("save"),
     orderNumber: document.getElementById("order-number"),
     loadOrder: document.getElementById("load-order"),
+    cancelOrder: document.getElementById("cancel-order"),
     saved: document.getElementById("saved"),
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
@@ -198,15 +216,19 @@
   }
 
   // Save needs lines, and either a loaded order or no amendment at all
-  // (a manual amendment from the Amend button cannot be saved).
-  function updateSaveButton() {
+  // (a manual amendment from the Amend button cannot be saved). Cancel order needs a loaded
+  // order. Check is off while a saved order is loaded: Save amendment is its check, because a
+  // plain check would count the loaded order itself as open.
+  function updateButtons() {
+    els.check.disabled = busy || customers.length === 0 || loadedOrderId > 0;
     els.save.textContent = loadedOrderId > 0 ? "Save amendment" : "Save order";
     els.save.disabled = busy || lines.length === 0 || (!!originalLines && loadedOrderId === 0);
+    els.cancelOrder.disabled = busy || loadedOrderId === 0;
   }
 
   function updateAmendButton() {
     els.amend.disabled = !originalLines && lines.length === 0;
-    updateSaveButton();
+    updateButtons();
   }
 
   function cancelAmendment() {
@@ -214,6 +236,17 @@
     loadedOrderId = 0;
     els.amending.textContent = "";
     els.amend.textContent = "Start amendment";
+    updateAmendButton();
+  }
+
+  // Loads a saved order (after Load order, Save order or a saved amendment) for amendment:
+  // its stored lines ([{ productId, quantity }]) are the original.
+  function loadOrderForAmendment(orderId, stored) {
+    originalLines = stored.map(function (l) { return { productId: l.productId, quantity: String(l.quantity) }; });
+    loadedOrderId = orderId;
+    els.amending.textContent = "Amending order " + orderId + " (" + stored.length +
+      (stored.length === 1 ? " line)" : " lines)");
+    els.amend.textContent = "Cancel amendment";
     updateAmendButton();
   }
 
@@ -352,11 +385,6 @@
 
   var busy = false;
 
-  function updateCheck() {
-    els.check.disabled = busy || customers.length === 0;
-    updateSaveButton();
-  }
-
   function loadCustomers() {
     var token = ++loadToken;
     var used = backend;
@@ -366,7 +394,7 @@
     customersError = "";
     els.customer.textContent = "";
     els.summary.textContent = "";
-    updateCheck();
+    updateButtons();
     loadProducts();
 
     fetch(BACKENDS[used].base + "/api/customers")
@@ -390,7 +418,7 @@
         if (previous) els.customer.value = previous;
         if (!els.customer.value && list.length) els.customer.value = list[0].id;
         renderSummary();
-        updateCheck();
+        updateButtons();
       }, function () {
         if (token !== loadToken) return;
         customersFailed(notReachable(used));
@@ -434,7 +462,7 @@
     clearResult();
     sentChange = changeToken;
     busy = true;
-    updateCheck();
+    updateButtons();
 
     var payload = {};
     if (!isAmendment) payload.customerId = customerId;
@@ -455,20 +483,71 @@
       })
       .then(function (res) {
         busy = false;
-        updateCheck();
+        updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         var b = res.body;
+        var gone = isAmendment ? orderGoneMessage(orderId, res.status, b && b.error) : null;
         if ((res.status === 200 || res.status === 201) && b && typeof b.saved === "boolean" && b.result) {
           showResult(b.result, used);
           if (isAmendment) b.orderId = orderId;
-          if (isAmendment && b.saved) cancelAmendment();
+          // A saved order or amendment stays loaded, with the saved lines as the new original.
+          if (b.saved) loadOrderForAmendment(b.orderId, b.result.lines);
           showSaved(savedMessage(b, isAmendment));
+        } else if (gone) {
+          showSaved(gone);
+          cancelAmendment();
         } else {
           showError(errorText(res.status, b && b.error));
         }
       }, function () {
         busy = false;
-        updateCheck();
+        updateButtons();
+        if (token !== loadToken || sentChange !== changeToken) return;
+        showError(notReachable(used));
+      });
+  }
+
+  // Cancels the loaded order. Success, or an answer that the order is already cancelled or
+  // gone, ends the amendment; the customer and lines stay.
+  function runCancel() {
+    var token = loadToken;
+    var used = backend;
+    var orderId = loadedOrderId;
+    var sentChange;
+    if (busy || orderId === 0) return;
+    clearResult();
+    sentChange = changeToken;
+    busy = true;
+    updateButtons();
+
+    fetch(BACKENDS[used].base + "/api/orders/" + orderId + "/cancellation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        busy = false;
+        updateButtons();
+        if (token !== loadToken || sentChange !== changeToken) return;
+        var b = res.body;
+        var gone = orderGoneMessage(orderId, res.status, b && b.error);
+        if (res.status === 200 && b && b.cancelled === true) {
+          showSaved(cancelledMessage(orderId, false));
+          cancelAmendment();
+        } else if (gone) {
+          showSaved(gone);
+          cancelAmendment();
+        } else {
+          showError(errorText(res.status, b && b.error));
+        }
+      }, function () {
+        busy = false;
+        updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
       });
@@ -524,12 +603,15 @@
           lines = b.lines.map(function (l) {
             return { productId: l.productId, name: productName(l.productId), quantity: String(l.quantity) };
           });
-          originalLines = b.lines.map(function (l) { return { productId: l.productId, quantity: String(l.quantity) }; });
-          loadedOrderId = b.orderId;
-          els.amending.textContent = "Amending order " + b.orderId + " (" + b.lines.length +
-            (b.lines.length === 1 ? " line)" : " lines)");
-          els.amend.textContent = "Cancel amendment";
           renderLines();
+          // A cancelled order fills the screen but starts no amendment: Save order then saves
+          // its lines as a new order.
+          if (b.cancelled === true) {
+            cancelAmendment();
+            showSaved(cancelledMessage(b.orderId, true));
+          } else {
+            loadOrderForAmendment(b.orderId, b.lines);
+          }
         } else if (res.status === 404) {
           showSaved(notFoundMessage(text));
         } else {
@@ -547,11 +629,11 @@
     var customerId = els.customer.value;
     var asOfDate = els.asOf.value;
     var sentChange;
-    if (busy || !customerId) return;
+    if (busy || !customerId || loadedOrderId > 0) return; // Save amendment checks a loaded order
     clearResult();
     sentChange = changeToken;
     busy = true;
-    updateCheck();
+    updateButtons();
 
     var payload = { customerId: customerId, asOfDate: asOfDate };
     if (lines.length > 0) {
@@ -574,7 +656,7 @@
       })
       .then(function (res) {
         busy = false;
-        updateCheck();
+        updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         var err = res.body && res.body.error;
         if (res.status === 200 && res.body && res.body.decision) {
@@ -584,7 +666,7 @@
         }
       }, function () {
         busy = false;
-        updateCheck();
+        updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
       });
@@ -619,6 +701,7 @@
   els.amend.addEventListener("click", toggleAmendment);
   els.save.addEventListener("click", runSave);
   els.loadOrder.addEventListener("click", runLoad);
+  els.cancelOrder.addEventListener("click", runCancel);
   els.orderNumber.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); runLoad(); }
   });
