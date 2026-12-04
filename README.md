@@ -575,7 +575,9 @@ and demo 8 was uncommitted at the time):
 - Nothing was left listening on ports 5101, 5102 or 5194 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
-Hosted CI for release 8 has not been run yet: the branch has not been pushed.
+Hosted CI, release 8: GitHub Actions runs 47284907571 (push) and 47284938634 (pull request) on
+commit d9dd0eb, 4 December 2026, both passed both jobs on ubuntu-latest; the pull request run
+printed `csharp: 102/102 cases, 22/22 scenarios` and `rust: 102/102 cases, 22/22 scenarios`.
 
 Release 7 (history), local, same machine, 4 December 2026, one `check-all.ps1` run (exit code 0,
 410 s) on commit b5345e4 (the branch head before that README commit, with nothing uncommitted).
@@ -796,7 +798,7 @@ the other scenarios reach the screens only through the API checks. Hosted CI ran
 7 pull request and its merge, and both jobs passed (see above).
 
 Not proven for release 8: Delphi and all eight demos were run on this machine only (CI runs C#
-and Rust), and hosted CI has not yet run on this release. The Delphi form, and the browser page
+and Rust); hosted CI ran on the release 8 pull request only, not yet on its merge (see above). The Delphi form, and the browser page
 in a headless browser against both backends, were driven by script through saving, amending,
 cancelling and loading orders; the screenshots show the OS-14 hold, and the other scenarios reach
 the screens only through the API checks. That two saves cannot together exceed the credit is shown by unit
