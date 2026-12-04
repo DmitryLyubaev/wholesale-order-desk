@@ -288,12 +288,12 @@ amendment. So that orders do not pile up for ever, the clerk can also cancel a s
   table, created when a file is opened, so release 7 files keep working.
 - **One transaction.** Save, amend and cancel each run in one write transaction, and save and
   amend read the open orders inside it, so two saves cannot each pass the check and together
-  exceed the credit or stock. A plain check reads them without a write transaction; since it now
-  reads the order store, a database failure on `POST /api/credit-checks` answers `500
+  exceed the credit or stock. A plain check reads them without a write transaction, in one
+  snapshot (one statement in Delphi); since it now reads the order store, a database failure on `POST /api/credit-checks` answers `500
   STORAGE_ERROR`.
-- **Content type.** Save, amend and cancel require `Content-Type: application/json` (parameters
-  such as `charset` allowed) and otherwise answer `415 UNSUPPORTED_MEDIA_TYPE` and change
-  nothing. This stops a page in another browser tab from changing orders on localhost with a
+- **Content type.** Save, amend and cancel require `Content-Type: application/json`: the text
+  before the first `;`, trimmed, in any case; parameters such as `charset` are not read. Otherwise
+  they answer `415 UNSUPPORTED_MEDIA_TYPE` and change nothing. This stops a page in another browser tab from changing orders on localhost with a
   simple form post. `POST /api/credit-checks` stores nothing and is unchanged.
 - **Delphi command line.** `--cancel <orderId>` requires `--db` (exit 1 without it) and prints the
   read body; exit 3 is `ORDER_NOT_FOUND`, and the new exit 4 is `ORDER_CANCELLED`, also for
@@ -580,6 +580,16 @@ commit d9dd0eb and run 47290273115 on its merge to main (commit 64da680), 4 Dece
 passed both jobs on ubuntu-latest; the merge run printed `csharp: 102/102 cases, 22/22 scenarios`
 and `rust: 102/102 cases, 22/22 scenarios`.
 
+Release 8 follow-up, local, same machine, 4 December 2026, one `check-all.ps1` run (exit code 0,
+468 s) on commit 0b40c67 (with this README change uncommitted), after the endpoint concurrency
+tests, the C# media-type rule and Delphi's one-statement open-orders read:
+
+- the checker's self-test and the Delphi CLI steps passed
+- delphi, csharp and rust: each 102/102 cases, 22/22 scenarios
+- unit tests: DUnitX 233 passed, xUnit 400 passed, cargo 100 + 59 passed
+- all eight demos printed `Demo passed` with exactly their expected cases or steps failing (13, 5,
+  6, 4, 3 and 2 cases; 12 and 9 steps)
+
 Release 7 (history), local, same machine, 4 December 2026, one `check-all.ps1` run (exit code 0,
 410 s) on commit b5345e4 (the branch head before that README commit, with nothing uncommitted).
 These are historical numbers, when the scenarios file held 12 scenarios:
@@ -799,12 +809,15 @@ the other scenarios reach the screens only through the API checks. Hosted CI ran
 7 pull request and its merge, and both jobs passed (see above).
 
 Not proven for release 8: Delphi and all eight demos were run on this machine only (CI runs C#
-and Rust); hosted CI ran on the release 8 pull request and its merge, and both jobs passed (see above). The Delphi form, and the browser page
-in a headless browser against both backends, were driven by script through saving, amending,
-cancelling and loading orders; the screenshots show the OS-14 hold, and the other scenarios reach
-the screens only through the API checks. That two saves cannot together exceed the credit is shown by unit
-tests that run two saves at once on one database file (Delphi, C# and Rust), not by the shared
-scenarios, which run one step at a time.
+and Rust); hosted CI ran on the release 8 pull request and its merge, and both jobs passed (see
+above). The Delphi form, and the browser page in a headless browser against both backends, were
+driven by script through saving, amending, cancelling and loading orders; the screenshots show
+the OS-14 hold, and the other scenarios reach the screens only through the API checks. That two
+saves cannot together exceed the credit is shown by unit tests that run saves at once on one
+database file, not by the shared scenarios, which run one step at a time: two through the store
+in Delphi, C# and Rust, and eight through the save endpoint in C# and Rust (in Rust each with its
+own store, as separate processes would be). Reading the open orders outside the write
+transaction fails the endpoint tests; Delphi's test already goes through its save path.
 
 ## Later releases
 
