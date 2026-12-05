@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using WholesaleOrderDesk.Core;
 
@@ -5,14 +7,20 @@ namespace WholesaleOrderDesk.Api;
 
 public sealed record StoredLine(string ProductId, int Quantity);
 
+/// <summary>
+/// A stored order as the read body shows it. <paramref name="DispatchDate"/> is YYYY-MM-DD once dispatched, else null;
+/// <paramref name="OrderDate"/> (null for an order from an older file) is kept out of the body.
+/// </summary>
 public sealed record StoredOrder(long OrderId, string CustomerId, long OrderTotalCents, bool Cancelled,
-    IReadOnlyList<StoredLine> Lines);
+    string? DispatchDate, IReadOnlyList<StoredLine> Lines, [property: JsonIgnore] string? OrderDate = null);
 
 /// <summary>One row of a customer's order list; <paramref name="OrderDate"/> is null for an order from an older file.</summary>
-public sealed record ListedOrder(long OrderId, string? OrderDate, bool Cancelled, long OrderTotalCents,
-    IReadOnlyList<StoredLine> Lines);
+public sealed record ListedOrder(long OrderId, string? OrderDate, bool Cancelled, string? DispatchDate,
+    long OrderTotalCents, IReadOnlyList<StoredLine> Lines);
 
-public enum CancelResult { Cancelled, NotFound, AlreadyCancelled }
+public enum CancelResult { Cancelled, NotFound, AlreadyCancelled, Dispatched }
+
+public enum DispatchResult { Dispatched, NotFound, Cancelled, AlreadyDispatched, BeforeOrderDate, NotEnoughStock }
 
 /// <summary>
 /// Saved orders in a SQLite file. Every operation opens its own connection (pooling off, so the file is
@@ -37,6 +45,8 @@ public sealed class OrderStore(string path)
             "CREATE TABLE IF NOT EXISTS order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))");
         Run(connection, null,
             "CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id))");
+        Run(connection, null,
+            "CREATE TABLE IF NOT EXISTS dispatched_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id), dispatch_date TEXT NOT NULL)");
         // A file from before the order date has no order_date. The check is repeated inside the write transaction
         // (which holds the write lock), so two programs opening one older file add the column once.
         if (HasOrderDateColumn(connection, null)) return;
@@ -154,7 +164,11 @@ public sealed class OrderStore(string path)
 public sealed class OrderTransaction
 {
     private const string OpenOrderIds =
-        "order_id <> $exclude AND order_id NOT IN (SELECT order_id FROM cancelled_orders)";
+        "order_id <> $exclude AND order_id NOT IN (SELECT order_id FROM cancelled_orders)" +
+        " AND order_id NOT IN (SELECT order_id FROM dispatched_orders)";
+
+    /// <summary>Payment terms: a dispatched order is due this many days after its dispatch date.</summary>
+    private const int DispatchTermsDays = 30;
 
     private readonly SqliteConnection _connection;
     private readonly SqliteTransaction _tx;
@@ -170,15 +184,19 @@ public sealed class OrderTransaction
         string customerId;
         long total;
         bool cancelled;
+        string? orderDate, dispatchDate;
         using (var head = Command(
-            "SELECT o.customer_id, o.order_total_cents, c.order_id IS NOT NULL FROM orders o " +
-            "LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.order_id = $id", ("$id", orderId)))
+            "SELECT o.customer_id, o.order_total_cents, c.order_id IS NOT NULL, o.order_date, d.dispatch_date FROM orders o " +
+            "LEFT JOIN cancelled_orders c ON c.order_id = o.order_id " +
+            "LEFT JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.order_id = $id", ("$id", orderId)))
         using (var reader = head.ExecuteReader())
         {
             if (!reader.Read()) return null;
             customerId = reader.GetString(0);
             total = reader.GetInt64(1);
             cancelled = reader.GetInt64(2) != 0;
+            orderDate = reader.IsDBNull(3) ? null : reader.GetString(3);
+            dispatchDate = reader.IsDBNull(4) ? null : reader.GetString(4);
         }
         var lines = new List<StoredLine>();
         using (var body = Command(
@@ -187,12 +205,14 @@ public sealed class OrderTransaction
         {
             while (reader.Read()) lines.Add(new StoredLine(reader.GetString(0), checked((int)reader.GetInt64(1))));
         }
-        return new StoredOrder(orderId, customerId, total, cancelled, lines);
+        return new StoredOrder(orderId, customerId, total, cancelled, dispatchDate, lines, orderDate);
     }
 
     /// <summary>
     /// The customer's open order totals, and every customer's open quantities per product, leaving out
-    /// <paramref name="excludeOrderId"/> (order ids are above 0, so null excludes nothing).
+    /// <paramref name="excludeOrderId"/> (order ids are above 0, so null excludes nothing); and the customer's
+    /// dispatched orders as invoices and every customer's dispatched quantities, which the exclusion never touches
+    /// (a dispatched order is never the one being amended).
     /// </summary>
     public OpenOrders ReadOpenOrders(string customerId, long? excludeOrderId)
     {
@@ -209,7 +229,39 @@ public sealed class OrderTransaction
         {
             while (reader.Read()) quantities[reader.GetString(0)] = checked((int)reader.GetInt64(1));
         }
-        return new OpenOrders(credit, quantities);
+        var invoices = new List<Invoice>();
+        using (var dispatched = Command(
+            "SELECT o.order_id, o.order_total_cents, d.dispatch_date FROM orders o " +
+            "JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.customer_id = $customer ORDER BY o.order_id",
+            ("$customer", customerId)))
+        using (var reader = dispatched.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                var id = reader.GetInt64(0);
+                if (!AsOfDate.TryParse(reader.GetString(2), out var dispatchDate))
+                    throw new InvalidCastException($"Order {id} has an invalid dispatch date.");
+                invoices.Add(new Invoice($"ORD-{id.ToString(CultureInfo.InvariantCulture)}", reader.GetInt64(1),
+                    InvoiceStatus.Open, dispatchDate.AddDays(DispatchTermsDays)));
+            }
+        }
+        return new OpenOrders(credit, quantities)
+        {
+            DispatchedInvoices = invoices,
+            DispatchedQuantities = ReadDispatchedQuantities(),
+        };
+    }
+
+    /// <summary>Every customer's dispatched quantity per product.</summary>
+    private Dictionary<string, int> ReadDispatchedQuantities()
+    {
+        var quantities = new Dictionary<string, int>();
+        using var gone = Command(
+            "SELECT l.product_id, SUM(l.quantity) FROM order_lines l " +
+            "JOIN dispatched_orders d ON d.order_id = l.order_id GROUP BY l.product_id");
+        using var reader = gone.ExecuteReader();
+        while (reader.Read()) quantities[reader.GetString(0)] = checked((int)reader.GetInt64(1));
+        return quantities;
     }
 
     /// <summary>
@@ -221,19 +273,20 @@ public sealed class OrderTransaction
         var orders = new List<ListedOrder>();
         var lines = new List<StoredLine>();
         using var query = Command(
-            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity " +
+            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity, d.dispatch_date " +
             "FROM orders o LEFT JOIN order_lines l ON l.order_id = o.order_id " +
-            "LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.customer_id = $customer" +
+            "LEFT JOIN cancelled_orders c ON c.order_id = o.order_id " +
+            "LEFT JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.customer_id = $customer" +
             " ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no",
             ("$customer", customerId));
         using var reader = query.ExecuteReader();
         long? current = null;
-        string? date = null;
+        string? date = null, dispatchDate = null;
         long total = 0;
         var cancelled = false;
         void Finish()
         {
-            if (current is { } id) orders.Add(new ListedOrder(id, date, cancelled, total, lines.ToList()));
+            if (current is { } id) orders.Add(new ListedOrder(id, date, cancelled, dispatchDate, total, lines.ToList()));
             lines.Clear();
         }
         while (reader.Read())
@@ -246,6 +299,7 @@ public sealed class OrderTransaction
                 date = reader.IsDBNull(1) ? null : reader.GetString(1);
                 total = reader.GetInt64(2);
                 cancelled = reader.GetInt64(3) != 0;
+                dispatchDate = reader.IsDBNull(6) ? null : reader.GetString(6);
             }
             if (!reader.IsDBNull(4)) lines.Add(new StoredLine(reader.GetString(4), checked((int)reader.GetInt64(5))));
         }
@@ -277,13 +331,63 @@ public sealed class OrderTransaction
         order = Load(orderId);
         if (order is null) return CancelResult.NotFound;
         if (order.Cancelled) return CancelResult.AlreadyCancelled;
+        if (order.DispatchDate is not null) return CancelResult.Dispatched;
         Run("INSERT INTO cancelled_orders (order_id) VALUES ($id)", ("$id", orderId));
         order = order with { Cancelled = true };
         return CancelResult.Cancelled;
     }
 
+    /// <summary>
+    /// Dispatches a stored, open order on <paramref name="dispatchDate"/> when the warehouse covers it, in the order of
+    /// the release 11 rules; <paramref name="order"/> is the order as now stored (null for <see cref="DispatchResult.NotFound"/>)
+    /// and <paramref name="message"/> the refusal's error message. Nothing is written for a refusal.
+    /// </summary>
+    public DispatchResult Dispatch(long orderId, DateOnly dispatchDate, IReadOnlyList<Product> products,
+        out StoredOrder? order, out string message)
+    {
+        message = "";
+        order = Load(orderId);
+        if (order is null)
+        {
+            message = "No saved order with that number.";
+            return DispatchResult.NotFound;
+        }
+        if (order.Cancelled)
+        {
+            message = "That order is cancelled.";
+            return DispatchResult.Cancelled;
+        }
+        if (order.DispatchDate is not null)
+        {
+            message = "That order is dispatched.";
+            return DispatchResult.AlreadyDispatched;
+        }
+        var text = dispatchDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        // Both dates are YYYY-MM-DD with a four-digit year, so text order is date order.
+        if (order.OrderDate is not null && string.CompareOrdinal(text, order.OrderDate) < 0)
+        {
+            message = "The dispatch date is before the order date.";
+            return DispatchResult.BeforeOrderDate;
+        }
+        // On hand is the catalogue less what has been dispatched, never below 0; a product no longer in the catalogue has none.
+        var dispatched = ReadDispatchedQuantities();
+        foreach (var productId in order.Lines.Select(l => l.ProductId).Distinct().Order(StringComparer.Ordinal))
+        {
+            var ordered = order.Lines.Where(l => l.ProductId == productId).Sum(l => l.Quantity);
+            var onHand = Math.Max(0,
+                (products.FirstOrDefault(p => p.Id == productId)?.AvailableQuantity ?? 0) - dispatched.GetValueOrDefault(productId));
+            if (ordered <= onHand) continue;
+            message = $"Not enough stock to dispatch order {orderId}: {productId} ({ordered} ordered, {onHand} on hand).";
+            return DispatchResult.NotEnoughStock;
+        }
+        Run("INSERT INTO dispatched_orders (order_id, dispatch_date) VALUES ($id, $date)", ("$id", orderId), ("$date", text));
+        order = order with { DispatchDate = text };
+        return DispatchResult.Dispatched;
+    }
+
     internal void DeleteAll()
     {
+        Run("DELETE FROM dispatched_orders");
         Run("DELETE FROM cancelled_orders");
         Run("DELETE FROM order_lines");
         Run("DELETE FROM orders");

@@ -84,11 +84,11 @@ public class OrderApiTests : IClassFixture<OrderFactory>
 
     private Task<HttpResponseMessage> Read(string id) => _client.GetAsync($"/api/orders/{id}");
 
-    private async Task AssertOrder(long id, long total, string expectedLines, bool cancelled = false)
+    private async Task AssertOrder(long id, long total, string expectedLines, bool cancelled = false, string? dispatchDate = null)
     {
         var resp = await Read(id.ToString());
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-        Assert.Equal($$"""{"orderId":{{id}},"customerId":"C002","orderTotalCents":{{total}},"cancelled":{{(cancelled ? "true" : "false")}},"lines":{{expectedLines}}}""",
+        Assert.Equal($$"""{"orderId":{{id}},"customerId":"C002","orderTotalCents":{{total}},"cancelled":{{(cancelled ? "true" : "false")}},"dispatchDate":{{(dispatchDate is null ? "null" : $"\"{dispatchDate}\"")}},"lines":{{expectedLines}}}""",
             await resp.Content.ReadAsStringAsync());
     }
 
@@ -281,8 +281,8 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         var resp = await _client.GetAsync("/api/customers/C002/orders");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         Assert.Equal(
-            """[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},""" +
-            """{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]""",
+            """[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"dispatchDate":null,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},""" +
+            """{"orderId":9,"orderDate":null,"cancelled":false,"dispatchDate":null,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]""",
             await resp.Content.ReadAsStringAsync());
     }
 
@@ -440,6 +440,15 @@ public class OrderApiTests : IClassFixture<OrderFactory>
     [InlineData("OS-20")]
     [InlineData("OS-28")]
     [InlineData("OS-29")]
+    [InlineData("OS-31")]
+    [InlineData("OS-32")]
+    [InlineData("OS-33")]
+    [InlineData("OS-34")]
+    [InlineData("OS-35")]
+    [InlineData("OS-36")]
+    [InlineData("OS-37")]
+    [InlineData("OS-38")]
+    [InlineData("OS-39")]
     public async Task ScenarioEndToEnd(string scenarioId)
     {
         var repo = Path.GetDirectoryName(Path.GetDirectoryName(Fixtures.DataPath))!;
@@ -458,6 +467,8 @@ public class OrderApiTests : IClassFixture<OrderFactory>
                 "amend" => await _client.Post($"/api/orders/{orderId}/amendments", request),
                 "read" => await Read(orderId),
                 "cancel" => await Cancel(orderId),
+                "dispatch" => await Dispatch(orderId, step.TryGetProperty("asOfDate", out var asOf) ? $$"""{"asOfDate":"{{asOf.GetString()}}"}""" : "{}"),
+                "preview" => await _client.Post($"/api/orders/{orderId}/amendment-checks", request),
                 "check" => await _client.Post("/api/credit-checks", request),
                 "list" => await _client.GetAsync($"/api/customers/{step.GetProperty("customerId").GetString()}/orders"),
                 var action => throw new InvalidOperationException($"unknown action {action}"),
@@ -554,6 +565,215 @@ public class OrderApiTests : IClassFixture<OrderFactory>
         await Save(Lines("P001", 20));
         await AssertError(await Cancel(id), HttpStatusCode.NotFound, "ORDER_NOT_FOUND");
         await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""");
+    }
+
+    // ---- release 11: dispatch
+
+    private const string Dispatched = "That order is dispatched.";
+
+    private Task<HttpResponseMessage> Dispatch(string id, string body = "{}") =>
+        _client.Post($"/api/orders/{id}/dispatch", body);
+
+    private Task<HttpResponseMessage> DispatchOn(string id, string date) =>
+        Dispatch(id, $$"""{"asOfDate":"{{date}}"}""");
+
+    private async Task<long> CustomerOwed(string customerId)
+    {
+        var resp = await _client.GetAsync("/api/customers");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        return doc.RootElement.EnumerateArray().Single(c => c.GetProperty("id").GetString() == customerId)
+            .GetProperty("balanceOwedCents").GetInt64();
+    }
+
+    [Fact]
+    public async Task DispatchAnswersTheReadBody()
+    {
+        await Save(Lines("P001", 20));
+        var resp = await DispatchOn("1", "2026-12-01");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(
+            """{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"dispatchDate":"2026-12-01","lines":[{"productId":"P001","quantity":20}]}""",
+            await resp.Content.ReadAsStringAsync());
+        await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""", dispatchDate: "2026-12-01");
+    }
+
+    [Fact]
+    public async Task DispatchWithoutADateUsesTheSameDefaultAsASave()
+    {
+        // Saved long ago, so any default date is on or after the order date.
+        await _client.Post("/api/orders", $$"""{"customerId":"C002","lines":{{Lines("P001", 20)}},"asOfDate":"2020-01-01"}""");
+        var resp = await Dispatch("1");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Contains($"\"dispatchDate\":\"{AsOfDate.TodayUtc():yyyy-MM-dd}\"", await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task DispatchValidationOrder()
+    {
+        // 415 comes first, whatever the body or the order number.
+        await AssertError(await PostAs("/api/orders/7/dispatch", "{}", "text/plain"), HttpStatusCode.UnsupportedMediaType,
+            "UNSUPPORTED_MEDIA_TYPE", UnsupportedMediaType);
+        await AssertError(await PostAs("/api/orders/7/dispatch", "not json", null), HttpStatusCode.UnsupportedMediaType,
+            "UNSUPPORTED_MEDIA_TYPE");
+        // Then the shape, before the date and the order number.
+        foreach (var body in new[] { "[]", """{"x":1}""", """{"asOfDate":5}""", """{"asOfDate":"2026-12-01","x":1}""", "", "null", "not json" })
+            await AssertError(await Dispatch("7", body), HttpStatusCode.BadRequest, "INVALID_REQUEST",
+                "Body must be a JSON object with an optional string asOfDate.");
+        // Then the date, before the order number.
+        await AssertError(await DispatchOn("7", "2026-02-30"), HttpStatusCode.BadRequest, "INVALID_AS_OF_DATE");
+        // Then the order.
+        await AssertError(await Dispatch("7"), HttpStatusCode.NotFound, "ORDER_NOT_FOUND", "No saved order with that number.");
+        await AssertError(await Dispatch("abc"), HttpStatusCode.NotFound, "ORDER_NOT_FOUND");
+
+        // Then the state, the date order and the stock, in that order.
+        await Save(Lines("P001", 20));                                                           // order 1
+        await _client.Post("/api/orders", $$"""{"customerId":"C002","lines":{{Lines("P001", 61)}},"asOfDate":"2026-12-01","allowPartial":true}"""); // order 2
+        await Save(Lines("P003", 5));                                                            // order 3
+        Assert.Equal(HttpStatusCode.OK, (await Cancel("3")).StatusCode);
+
+        await AssertError(await DispatchOn("3", "2026-12-01"), HttpStatusCode.Conflict, "ORDER_CANCELLED", Cancelled);
+        await AssertError(await DispatchOn("2", "2026-11-30"), HttpStatusCode.Conflict, "DISPATCH_BEFORE_ORDER_DATE",
+            "The dispatch date is before the order date.");
+        await AssertError(await DispatchOn("2", "2026-12-01"), HttpStatusCode.Conflict, "NOT_ENOUGH_STOCK",
+            "Not enough stock to dispatch order 2: P001 (61 ordered, 60 on hand).");
+        await AssertOrder(2, 54900, """[{"productId":"P001","quantity":61}]""");
+
+        Assert.Equal(HttpStatusCode.OK, (await DispatchOn("1", "2026-12-01")).StatusCode);
+        await AssertError(await DispatchOn("1", "2026-12-01"), HttpStatusCode.Conflict, "ORDER_DISPATCHED", Dispatched);
+    }
+
+    [Fact]
+    public async Task DispatchedOrderCannotBeAmendedPreviewedCancelledOrDispatched()
+    {
+        await Save(Lines("P001", 20));
+        Assert.Equal(HttpStatusCode.OK, (await DispatchOn("1", "2026-12-01")).StatusCode);
+        await AssertError(await Amend("1", Lines("P001", 25)), HttpStatusCode.Conflict, "ORDER_DISPATCHED", Dispatched);
+        await AssertError(await Preview("1", Lines("P001", 25)), HttpStatusCode.Conflict, "ORDER_DISPATCHED", Dispatched);
+        await AssertError(await Cancel("1"), HttpStatusCode.Conflict, "ORDER_DISPATCHED", Dispatched);
+        await AssertError(await Dispatch("1"), HttpStatusCode.Conflict, "ORDER_DISPATCHED", Dispatched);
+        await AssertOrder(1, 21000, """[{"productId":"P001","quantity":20}]""", dispatchDate: "2026-12-01");
+    }
+
+    [Fact]
+    public async Task CancelledOrderStillAnswersCancelledToADispatchedCheck()
+    {
+        // ORDER_CANCELLED is answered for a cancelled order by every route; a dispatched one never is cancelled.
+        await Save(Lines("P001", 20));
+        await Cancel("1");
+        await AssertError(await Amend("1", Lines("P001", 15)), HttpStatusCode.Conflict, "ORDER_CANCELLED", Cancelled);
+        await AssertError(await Dispatch("1"), HttpStatusCode.Conflict, "ORDER_CANCELLED", Cancelled);
+    }
+
+    [Fact]
+    public async Task ListShowsTheDispatchDate()
+    {
+        await Save(Lines("P001", 20));
+        await DispatchOn("1", "2026-12-02");
+        var resp = await _client.GetAsync("/api/customers/C002/orders");
+        Assert.Equal(
+            """[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"dispatchDate":"2026-12-02","orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]}]""",
+            await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task TwoDispatchesCannotOvershipStock()
+    {
+        // 40 and 30 of P001 are each within the 60 in the catalogue but not together. Each request has its own
+        // connection, so only reading the dispatched quantities inside the write transaction refuses the second.
+        Assert.Equal(HttpStatusCode.Created, (await Save(Lines("P001", 40))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await AmendPartialSave(Lines("P001", 30))).StatusCode);
+        var first = _factory.CreateClient();
+        var second = _factory.CreateClient();
+        using var start = new Barrier(2);
+        var responses = await Task.WhenAll(
+            Task.Run(() => { start.SignalAndWait(); return first.Post("/api/orders/1/dispatch", """{"asOfDate":"2026-12-01"}"""); }),
+            Task.Run(() => { start.SignalAndWait(); return second.Post("/api/orders/2/dispatch", """{"asOfDate":"2026-12-01"}"""); }));
+
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
+        var refused = Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+        var body = await refused.Content.ReadAsStringAsync();
+        Assert.Equal("NOT_ENOUGH_STOCK", OrderHttp.ErrorCode(body));
+        // Whichever went second is told what the first left: 30 of the 60 are gone, or 40.
+        Assert.True(body.Contains("order 2: P001 (30 ordered, 20 on hand)") || body.Contains("order 1: P001 (40 ordered, 30 on hand)"), body);
+    }
+
+    private Task<HttpResponseMessage> AmendPartialSave(string lines) =>
+        _client.Post("/api/orders", $$"""{"customerId":"C002","lines":{{lines}},"asOfDate":"2026-12-01","allowPartial":true}""");
+
+    [Fact]
+    public async Task CustomersOwedIncludesDispatchedOrders()
+    {
+        Assert.Equal(0, await CustomerOwed("C002"));
+        await Save(Lines("P001", 20));
+        Assert.Equal(0, await CustomerOwed("C002"));          // open orders are not owed
+        await DispatchOn("1", "2026-12-01");
+        Assert.Equal(21000, await CustomerOwed("C002"));
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.Post("/api/test/reset")).StatusCode);
+        Assert.Equal(0, await CustomerOwed("C002"));
+    }
+
+    [Fact]
+    public async Task CustomersAnswersTheSameFieldsAndOnlyOwedMoves()
+    {
+        var before = await (await _client.GetAsync("/api/customers")).Content.ReadAsStringAsync();
+        await Save(Lines("P001", 20));
+        await DispatchOn("1", "2026-12-01");
+        var after = await (await _client.GetAsync("/api/customers")).Content.ReadAsStringAsync();
+        using var a = JsonDocument.Parse(before);
+        using var b = JsonDocument.Parse(after);
+        Assert.Equal(a.RootElement.GetArrayLength(), b.RootElement.GetArrayLength());
+        for (var i = 0; i < a.RootElement.GetArrayLength(); i++)
+        {
+            var x = a.RootElement[i];
+            var y = b.RootElement[i];
+            Assert.Equal(["id", "name", "creditLimitCents", "balanceOwedCents", "pendingPaymentsCents"],
+                y.EnumerateObject().Select(p => p.Name));
+            foreach (var name in new[] { "id", "name", "creditLimitCents", "pendingPaymentsCents" })
+                Assert.Equal(x.GetProperty(name).GetRawText(), y.GetProperty(name).GetRawText());
+            if (y.GetProperty("id").GetString() != "C002")
+                Assert.Equal(x.GetProperty("balanceOwedCents").GetInt64(), y.GetProperty("balanceOwedCents").GetInt64());
+        }
+    }
+
+    [Fact]
+    public async Task CustomersTakesNoWriteLock()
+    {
+        await Save(Lines("P001", 20));
+        using var blocker = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_factory.DbPath};Pooling=False");
+        blocker.Open();
+        try
+        {
+            using (var begin = blocker.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE";
+                begin.ExecuteNonQuery();
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var resp = await _client.GetAsync("/api/customers");
+            watch.Stop();
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"customers took {watch.Elapsed}");
+        }
+        finally
+        {
+            using var rollback = blocker.CreateCommand();
+            rollback.CommandText = "ROLLBACK";
+            rollback.ExecuteNonQuery();
+        }
+    }
+
+    [Fact]
+    public async Task CreditCheckCountsADispatchedOrderOnceAsAnInvoiceOs31()
+    {
+        await Save(Lines("P001", 20));
+        await DispatchOn("1", "2026-12-01");
+        var resp = await _client.Post("/api/credit-checks", """{"customerId":"C002","orderTotal":"2800.00","asOfDate":"2026-12-01"}""");
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Equal(21000, doc.RootElement.GetProperty("balanceOwedCents").GetInt64());
+        Assert.Equal(279000, doc.RootElement.GetProperty("availableCreditCents").GetInt64());
+        Assert.Equal("Held: order exceeds available credit of $2,790.00 by $10.00.",
+            doc.RootElement.GetProperty("reasonText").GetString());
     }
 
     [Fact]

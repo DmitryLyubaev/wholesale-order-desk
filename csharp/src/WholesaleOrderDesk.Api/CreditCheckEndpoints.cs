@@ -14,11 +14,16 @@ public static class CreditCheckEndpoints
     public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products,
         OrderStore store)
     {
-        var summaries = customers.Select(c => new CustomerSummary(
-            c.Id, c.Name, c.CreditLimitCents,
-            CreditRules.BalanceOwedCents(c), CreditRules.PendingPaymentsCents(c))).ToList();
-
-        app.MapGet("/api/customers", () => Results.Json(summaries, Json));
+        // Owed includes each customer's dispatched orders, so it is worked out per request, in one read transaction
+        // (a single state of the file, no write lock), through the same balance code the checks use.
+        app.MapGet("/api/customers", () => OrderEndpoints.Guard(() =>
+        {
+            var summaries = store.InReadTransaction(tx => customers.Select(c => new CustomerSummary(
+                c.Id, c.Name, c.CreditLimitCents,
+                CreditRules.BalanceOwedCents(CreditRules.WithDispatchedInvoices(c, tx.ReadOpenOrders(c.Id, null))),
+                CreditRules.PendingPaymentsCents(c))).ToList());
+            return Task.FromResult(Results.Json(summaries, Json));
+        }));
         app.MapGet("/api/products", () => Results.Json(products, Json));
 
         // The customer's saved orders: a read transaction, so it takes no write lock.

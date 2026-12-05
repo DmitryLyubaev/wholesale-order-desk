@@ -15,6 +15,13 @@ public static class CreditRules
     public static long PendingPaymentsCents(Customer c) =>
         c.Payments.Where(p => p.Status == PaymentStatus.Pending).Sum(p => p.AmountCents);
 
+    /// <summary>
+    /// The customer with the dispatched orders in <paramref name="open"/> after the data file's invoices: what the
+    /// release 1 and 2 rules run on in every check that counts <paramref name="open"/>.
+    /// </summary>
+    public static Customer WithDispatchedInvoices(Customer c, OpenOrders open) =>
+        open.DispatchedInvoices.Count == 0 ? c : c with { Invoices = [.. c.Invoices, .. open.DispatchedInvoices] };
+
     /// <summary>A typed total: open orders count for credit only. Null <paramref name="open"/> means none.</summary>
     public static CreditCheckResult Check(Customer c, long orderTotalCents, DateOnly asOf, OpenOrders? open = null) =>
         Evaluate(c, orderTotalCents, asOf, null, [], false, open ?? OpenOrders.None);
@@ -23,20 +30,23 @@ public static class CreditRules
         PricingResult priced, DateOnly asOf, bool allowPartial = false, OpenOrders? open = null)
     {
         open ??= OpenOrders.None;
-        // Open quantities come off the catalogue first; the allocation then runs on the net figures unchanged.
+        // Dispatched and open quantities come off the catalogue first; the allocation then runs on the net figures unchanged.
         var net = catalogue.Select(p => p with
         {
-            AvailableQuantity = Math.Max(0, p.AvailableQuantity - open.Quantities.GetValueOrDefault(p.Id)),
+            AvailableQuantity = Math.Max(0,
+                p.AvailableQuantity - open.DispatchedQuantities.GetValueOrDefault(p.Id) - open.Quantities.GetValueOrDefault(p.Id)),
         }).ToList();
         var allocated = StockRules.Allocate(net, priced.Lines);
         return Evaluate(c, priced.OrderTotalCents, asOf, allocated, StockRules.Shortages(net, allocated),
             allowPartial, open);
     }
 
-    private static CreditCheckResult Evaluate(Customer c, long orderTotalCents, DateOnly asOf,
+    // Every check (typed, priced, amended) ends here, so the dispatched invoices are added here, once.
+    private static CreditCheckResult Evaluate(Customer dataCustomer, long orderTotalCents, DateOnly asOf,
         IReadOnlyList<PricedLine>? lines, IReadOnlyList<StockShortage> shortages, bool allowPartial,
         OpenOrders open)
     {
+        var c = WithDispatchedInvoices(dataCustomer, open);
         var owed = BalanceOwedCents(c);
         var pending = PendingPaymentsCents(c);
         var available = c.CreditLimitCents - owed - open.CreditCents;
