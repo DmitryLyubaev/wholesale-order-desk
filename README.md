@@ -532,10 +532,10 @@ An order is now saved, amended, cancelled or dispatched.
   amendment and shows `Order {n} is dispatched.`; Save order then saves those lines as a new
   order. The Saved orders list's state word is now `open`, `cancelled` or `dispatched`. The
   customer summary's Owed includes dispatched orders: the page takes it from `GET
-  /api/customers` and fetches that again after a dispatch and after a reset (the page has no
-  reset control, so a refetch after a reset applies only to the API and the Delphi form); the
+  /api/customers` and fetches that again after a dispatch (and when the backend is switched); the
   Delphi form works it out from the data file plus its own database through the same units as
-  the checks, and recomputes it after a dispatch and a reset. Neither screen computes anything
+  the checks, and recomputes it after a dispatch. Neither screen has a reset control (reset is
+  the test-only API route used with `--allow-reset`). Neither screen computes anything
   about a dispatch.
 - **Scenarios.** `spec/order-scenarios.json` now holds 39 scenarios, with a new step kind,
   `dispatch` (the route above; on Delphi `--dispatch <orderId>` with the scenario's `--db` and
