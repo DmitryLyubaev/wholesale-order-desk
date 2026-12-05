@@ -145,6 +145,26 @@ type
     procedure PreviewWithAllowPartialMatchesTheAmendment;
     [Test]
     procedure PreviewOfCancelledOrMissingOrderRaisesAndReleasesTheStore;
+    [Test]
+    procedure DispatchMovesTheOrderFromOpenToInvoice;
+    [Test]
+    procedure DispatchRefusals;
+    [Test]
+    procedure NotEnoughStockNamesTheFirstShortProductById;
+    [Test]
+    procedure OpenOrdersDoNotBlockADispatch;
+    [Test]
+    procedure DispatchedOrderIsFinal;
+    [Test]
+    procedure OlderFileGainsTheDispatchTable;
+    [Test]
+    procedure UndatedOrderDispatchesOnAnyDate;
+    [Test]
+    procedure SecondStoreSeesTheFirstDispatch;
+    [Test]
+    procedure CustomerWithDispatchesOwes;
+    [Test]
+    procedure ResetClearsDispatches;
   end;
 
   [TestFixture]
@@ -173,6 +193,8 @@ type
     procedure CancelledStoredOrderJsonOs19;
     [Test]
     procedure UndatedListedOrderJsonWritesNullDate;
+    [Test]
+    procedure DispatchedOrderJsonWritesTheDispatchDate;
   end;
 
 implementation
@@ -401,6 +423,48 @@ procedure DeleteDb(const Path: string);
 begin
   if TFile.Exists(Path) then
     TFile.Delete(Path);
+end;
+
+/// The dispatched quantity of a product; 0 when it is not listed.
+function DispatchedQuantityOf(const Open: TOpenOrders; const ProductId: string): Integer;
+var
+  Q: TOpenQuantity;
+begin
+  Result := 0;
+  for Q in Open.DispatchedQuantities do
+    if Q.ProductId = ProductId then
+      Inc(Result, Q.Quantity);
+end;
+
+function Day(const Text: string): TIsoDate;
+begin
+  Assert.IsTrue(TryParseIsoDate(Text, Result));
+end;
+
+/// A release 10 file: orders (with order_date), order_lines and cancelled_orders, no
+/// dispatched_orders; order 1 (C002, P001 x 20, $210.00) has no date.
+procedure CreateReleaseTenFile(const Path: string);
+var
+  Conn: TFDConnection;
+begin
+  Conn := TFDConnection.Create(nil);
+  try
+    Conn.DriverName := 'SQLite';
+    Conn.Params.Values['Database'] := Path;
+    Conn.LoginPrompt := False;
+    Conn.Open;
+    Conn.ExecSQL('CREATE TABLE orders (order_id INTEGER PRIMARY KEY, ' +
+      'customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL, order_date TEXT)');
+    Conn.ExecSQL('CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES ' +
+      'orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, ' +
+      'quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no))');
+    Conn.ExecSQL('CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
+      'orders(order_id))');
+    Conn.ExecSQL('INSERT INTO orders VALUES (1, ''C002'', 21000, NULL)');
+    Conn.ExecSQL('INSERT INTO order_lines VALUES (1, 1, ''P001'', 20)');
+  finally
+    Conn.Free;
+  end;
 end;
 
 { TOrderStoreTests }
@@ -1356,6 +1420,272 @@ begin
   Assert.AreEqual(0, Integer(Length(Open.Quantities)));
 end;
 
+procedure TSavedOrderLayerTests.DispatchMovesTheOrderFromOpenToInvoice;
+var
+  S: TStoredOrder;
+  Msg: string;
+  Open: TOpenOrders;
+begin
+  Assert.IsTrue(SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf,
+    False).Saved);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  Assert.AreEqual('', Msg);
+  Assert.AreEqual(Int64(1), S.OrderId);
+  Assert.AreEqual('2026-12-01', S.DispatchDate);
+  Assert.IsFalse(S.Cancelled);
+  Open := FStore.OpenOrders('C002', 0);
+  Assert.AreEqual(Int64(0), Open.CreditCents);
+  Assert.AreEqual(0, OpenQuantityOf(Open, 'P001'));
+  Assert.AreEqual(1, Integer(Length(Open.DispatchedInvoices)));
+  Assert.AreEqual('ORD-1', Open.DispatchedInvoices[0].Id);
+  Assert.AreEqual(Int64(21000), Open.DispatchedInvoices[0].AmountCents);
+  Assert.IsTrue(Open.DispatchedInvoices[0].Status = isOpen);
+  Assert.AreEqual('2026-12-31', IsoDateText(Open.DispatchedInvoices[0].DueDate));
+  Assert.AreEqual(20, DispatchedQuantityOf(Open, 'P001'));
+  { Another customer's check owes nothing for it but sees its stock gone. }
+  Open := FStore.OpenOrders('C004', 0);
+  Assert.AreEqual(0, Integer(Length(Open.DispatchedInvoices)));
+  Assert.AreEqual(20, DispatchedQuantityOf(Open, 'P001'));
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('2026-12-01', S.DispatchDate);
+  Assert.AreEqual('2026-12-01', S.OrderDate);
+  Assert.AreEqual(20, S.Lines[0].Quantity);
+end;
+
+procedure TSavedOrderLayerTests.DispatchRefusals;
+var
+  S, C: TStoredOrder;
+  Msg: string;
+
+  procedure AssertNothingDispatched;
+  var
+    Open: TOpenOrders;
+  begin
+    Open := FStore.OpenOrders('C002', 0);
+    Assert.AreEqual(0, Integer(Length(Open.DispatchedInvoices)));
+    Assert.AreEqual(0, Integer(Length(Open.DispatchedQuantities)));
+  end;
+
+begin
+  Assert.IsTrue(DispatchSavedOrder(FStore, 7, FProducts, FAsOf, S, Msg) = drNotFound);
+  Assert.AreEqual('No saved order with that number.', Msg);
+  Assert.IsTrue(SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf,
+    False).Saved);
+  Assert.IsTrue(SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P003', '5'), FAsOf,
+    False).Saved);
+  Assert.IsTrue(FStore.CancelOrder(2, C) = crCancelled);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 2, FProducts, FAsOf, S, Msg) = drCancelled);
+  Assert.AreEqual('That order is cancelled.', Msg);
+  Assert.IsTrue(S.Cancelled);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, Day('2026-11-30'), S, Msg) =
+    drBeforeOrderDate);
+  Assert.AreEqual('The dispatch date is before the order date.', Msg);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('', S.DispatchDate);
+  AssertNothingDispatched;
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, Day('2026-12-05'), S, Msg) =
+    drAlreadyDispatched);
+  Assert.AreEqual('That order is dispatched.', Msg);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('2026-12-01', S.DispatchDate);
+
+  { OS-36: 61 ordered with 60 in the warehouse. }
+  FStore.Reset;
+  Assert.IsTrue(SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '61'), FAsOf,
+    True).Saved);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drNotEnoughStock);
+  Assert.AreEqual('Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).', Msg);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('', S.DispatchDate);
+  AssertNothingDispatched;
+
+  { Review Focus 4: one product split across two lines is summed. }
+  FStore.Reset;
+  FStore.SaveOrder('C002', 54900, [MakeLine('P001', 30), MakeLine('P001', 31)], '2026-12-01');
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drNotEnoughStock);
+  Assert.AreEqual('Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).', Msg);
+  AssertNothingDispatched;
+end;
+
+procedure TSavedOrderLayerTests.NotEnoughStockNamesTheFirstShortProductById;
+var
+  Catalogue: TArray<TProduct>;
+  S: TStoredOrder;
+  Msg: string;
+  I: Integer;
+begin
+  { P003 is the first line but P001 comes first in product id order; both are short here. }
+  Catalogue := Copy(FProducts);
+  for I := 0 to High(Catalogue) do
+    if Catalogue[I].Id = 'P003' then
+      Catalogue[I].AvailableQuantity := 4;
+  FStore.SaveOrder('C002', 64895, [MakeLine('P003', 5), MakeLine('P001', 61)], '2026-12-01');
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, Catalogue, FAsOf, S, Msg) = drNotEnoughStock);
+  Assert.AreEqual('Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).', Msg);
+end;
+
+procedure TSavedOrderLayerTests.OpenOrdersDoNotBlockADispatch;
+var
+  O: TOrderOutcome;
+  S: TStoredOrder;
+  Msg: string;
+begin
+  { OS-37: order 2 holds 40 of P001 open and 1 on back order; order 1 still ships. }
+  O := SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.AreEqual(Int64(1), O.OrderId);
+  O := SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '41'), FAsOf, True);
+  Assert.AreEqual(Int64(2), O.OrderId);
+  Assert.AreEqual(Int64(43050), O.Result.OrderTotalCents);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 2, FProducts, FAsOf, S, Msg) = drNotEnoughStock);
+  Assert.AreEqual('Not enough stock to dispatch order 2: P001 (41 ordered, 40 on hand).', Msg);
+end;
+
+procedure TSavedOrderLayerTests.DispatchedOrderIsFinal;
+var
+  S, D, C: TStoredOrder;
+  Msg: string;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, D, Msg) = drDispatched);
+  Assert.WillRaise(
+    procedure
+    begin
+      AmendSavedOrder(FStore, S, FCustomer, FProducts, Priced('P001', '25'), FAsOf, False);
+    end, EStoredOrderDispatched);
+  Assert.WillRaise(
+    procedure
+    begin
+      PreviewAmendment(FStore, S, FCustomer, FProducts, Priced('P001', '25'), FAsOf, False);
+    end, EStoredOrderDispatched);
+  Assert.IsTrue(FStore.CancelOrder(1, C) = crDispatched);
+  Assert.IsFalse(C.Cancelled);
+  Assert.AreEqual('2026-12-01', C.DispatchDate);
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.IsFalse(S.Cancelled);
+  Assert.AreEqual('2026-12-01', S.DispatchDate);
+  Assert.AreEqual(Int64(21000), S.OrderTotalCents);
+  Assert.AreEqual(20, S.Lines[0].Quantity);
+  { The store is free again: each refusal ended its transaction. }
+  Assert.AreEqual(Int64(2), FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01'));
+end;
+
+procedure TSavedOrderLayerTests.OlderFileGainsTheDispatchTable;
+var
+  Path: string;
+  First, Second: TOrderStore;
+  Open: TOpenOrders;
+begin
+  { Review Focus 2: a release 10 file has no dispatched_orders; two programs open it. }
+  Path := TempDbPath;
+  try
+    CreateReleaseTenFile(Path);
+    First := TOrderStore.Create(Path);
+    try
+      Second := TOrderStore.Create(Path);
+      try
+        Open := Second.OpenOrders('C002', 0);
+        Assert.AreEqual(Int64(21000), Open.CreditCents);
+        Assert.AreEqual(0, Integer(Length(Open.DispatchedInvoices)));
+      finally
+        Second.Free;
+      end;
+      Open := First.OpenOrders('C002', 0);
+      Assert.AreEqual(20, OpenQuantityOf(Open, 'P001'));
+      Assert.AreEqual(0, Integer(Length(Open.DispatchedQuantities)));
+    finally
+      First.Free;
+    end;
+  finally
+    DeleteDb(Path);
+  end;
+end;
+
+procedure TSavedOrderLayerTests.UndatedOrderDispatchesOnAnyDate;
+var
+  Path: string;
+  Store: TOrderStore;
+  S: TStoredOrder;
+  Msg: string;
+  L: TArray<TListedOrder>;
+begin
+  Path := TempDbPath;
+  try
+    CreateReleaseTenFile(Path);
+    Store := TOrderStore.Create(Path);
+    try
+      Assert.IsTrue(DispatchSavedOrder(Store, 1, FProducts, Day('2020-01-01'), S, Msg) =
+        drDispatched);
+      Assert.AreEqual('', S.OrderDate);
+      Assert.AreEqual('2020-01-01', S.DispatchDate);
+      Assert.IsTrue(Store.TryLoadOrder(1, S));
+      Assert.AreEqual('', S.OrderDate);
+      Assert.AreEqual('2020-01-01', S.DispatchDate);
+      L := Store.ListOrders('C002');
+      Assert.AreEqual(1, Integer(Length(L)));
+      Assert.AreEqual('', L[0].OrderDate);
+      Assert.AreEqual('2020-01-01', L[0].DispatchDate);
+      Assert.AreEqual('2020-01-31',
+        IsoDateText(Store.OpenOrders('C002', 0).DispatchedInvoices[0].DueDate));
+    finally
+      Store.Free;
+    end;
+  finally
+    DeleteDb(Path);
+  end;
+end;
+
+procedure TSavedOrderLayerTests.SecondStoreSeesTheFirstDispatch;
+var
+  Other: TOrderStore;
+  S: TStoredOrder;
+  Msg: string;
+begin
+  { Review Focus 1: two windows on one file; 40 then 30 of P001 with 60 in the warehouse. }
+  FStore.SaveOrder('C002', 42000, OneLine('P001', 40), '2026-12-01');
+  FStore.SaveOrder('C002', 31500, OneLine('P001', 30), '2026-12-01');
+  Other := TOrderStore.Create(FPath);
+  try
+    Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+    Assert.IsTrue(DispatchSavedOrder(Other, 2, FProducts, FAsOf, S, Msg) = drNotEnoughStock);
+    Assert.AreEqual('Not enough stock to dispatch order 2: P001 (30 ordered, 20 on hand).', Msg);
+    Assert.IsTrue(Other.TryLoadOrder(2, S));
+    Assert.AreEqual('', S.DispatchDate);
+  finally
+    Other.Free;
+  end;
+end;
+
+procedure TSavedOrderLayerTests.CustomerWithDispatchesOwes;
+var
+  S: TStoredOrder;
+  Msg: string;
+begin
+  Assert.AreEqual(Int64(0), BalanceOwedCents(CustomerWithDispatches(FStore, FCustomer)));
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.AreEqual(Int64(0), BalanceOwedCents(CustomerWithDispatches(FStore, FCustomer)));
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  Assert.AreEqual(Int64(21000), BalanceOwedCents(CustomerWithDispatches(FStore, FCustomer)));
+  Assert.AreEqual(Int64(0), BalanceOwedCents(CustomerWithDispatches(nil, FCustomer)));
+  Assert.AreEqual(Int64(0), BalanceOwedCents(FCustomer));
+end;
+
+procedure TSavedOrderLayerTests.ResetClearsDispatches;
+var
+  S: TStoredOrder;
+  Msg: string;
+begin
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  FStore.Reset;
+  Assert.AreEqual(0, Integer(Length(FStore.OpenOrders('C002', 0).DispatchedInvoices)));
+  Assert.AreEqual(Int64(1), FStore.SaveOrder('C002', 21000, OneLine('P001', 20), '2026-12-01'));
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('', S.DispatchDate);
+end;
+
 { TSavedOrderJsonTests }
 
 function TSavedOrderJsonTests.Priced(const ProductId, Qty: string): TPricingResult;
@@ -1425,7 +1755,7 @@ begin
   FStore.SaveOrder('C002', 30995, L, '2026-12-01');
   Assert.IsTrue(FStore.TryLoadOrder(2, S));
   Assert.AreEqual('{"orderId":2,"customerId":"C002","orderTotalCents":30995,' +
-    '"cancelled":false,"lines":' +
+    '"cancelled":false,"dispatchDate":null,"lines":' +
     '[{"productId":"P001","quantity":12},{"productId":"P001","quantity":8},' +
     '{"productId":"P003","quantity":5}]}', StoredOrderToJson(S));
 end;
@@ -1437,10 +1767,10 @@ begin
   SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '40'), FAsOf, False);
   Assert.IsTrue(FStore.CancelOrder(1, S) = crCancelled);
   Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,' +
-    '"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
+    '"dispatchDate":null,"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
   Assert.IsTrue(FStore.TryLoadOrder(1, S));
   Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,' +
-    '"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
+    '"dispatchDate":null,"lines":[{"productId":"P001","quantity":40}]}', StoredOrderToJson(S));
 end;
 
 procedure TSavedOrderJsonTests.UndatedListedOrderJsonWritesNullDate;
@@ -1452,8 +1782,30 @@ begin
   L[0].OrderId := 5;
   L[0].OrderTotalCents := 25000;
   L[0].Lines := [MakeLine('P001', 20)];
-  Assert.AreEqual('[{"orderId":5,"orderDate":null,"cancelled":false,"orderTotalCents":25000,' +
-    '"lines":[{"productId":"P001","quantity":20}]}]', ListedOrdersToJson(L));
+  Assert.AreEqual('[{"orderId":5,"orderDate":null,"cancelled":false,"dispatchDate":null,' +
+    '"orderTotalCents":25000,"lines":[{"productId":"P001","quantity":20}]}]',
+    ListedOrdersToJson(L));
+end;
+
+procedure TSavedOrderJsonTests.DispatchedOrderJsonWritesTheDispatchDate;
+var
+  S: TStoredOrder;
+  Msg: string;
+begin
+  { OS-31.2 and OS-38.5: dispatchDate follows cancelled; the read body has no orderDate. }
+  SaveCheckedOrder(FStore, FCustomer, FProducts, Priced('P001', '20'), FAsOf, False);
+  Assert.IsTrue(DispatchSavedOrder(FStore, 1, FProducts, FAsOf, S, Msg) = drDispatched);
+  Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,' +
+    '"dispatchDate":"2026-12-01","lines":[{"productId":"P001","quantity":20}]}',
+    StoredOrderToJson(S));
+  Assert.IsTrue(FStore.TryLoadOrder(1, S));
+  Assert.AreEqual('{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,' +
+    '"dispatchDate":"2026-12-01","lines":[{"productId":"P001","quantity":20}]}',
+    StoredOrderToJson(S));
+  Assert.AreEqual('[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,' +
+    '"dispatchDate":"2026-12-01","orderTotalCents":21000,' +
+    '"lines":[{"productId":"P001","quantity":20}]}]',
+    ListedOrdersToJson(FStore.ListOrders('C002')));
 end;
 
 initialization

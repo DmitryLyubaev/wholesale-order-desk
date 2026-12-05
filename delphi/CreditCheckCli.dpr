@@ -10,14 +10,17 @@ program CreditCheckCli;
     ... --db <p> --order <orderId>
     ... --db <p> --cancel <orderId>
     ... --db <p> --orders <customerId>   (a customer's saved orders, newest date first)
-  A plain check with --db counts that database's open orders (not cancelled) against the
-  customer's credit and the stock; without --db it counts none.
+    ... --db <p> [--as-of <d>] --dispatch <orderId>   (dispatched on the as-of date)
+  A plain check with --db counts that database's open orders (neither cancelled nor dispatched)
+  against the customer's credit and the stock, and its dispatched orders as the customer's
+  invoices and as stock gone; without --db it counts none.
   --allow-partial goes after --as-of and only with --line orders. --original-line (an amended
   order's earlier lines, at most 100) goes after the last --line and only with --line orders.
   Writes one UTF-8 JSON document (no BOM) to stdout.
   Exit codes: 0 ok, 2 INVALID_ORDER_TOTAL, INVALID_QUANTITY, UNKNOWN_PRODUCT or INVALID_AS_OF_DATE,
-  3 CUSTOMER_NOT_FOUND or ORDER_NOT_FOUND, 4 ORDER_CANCELLED (--cancel or --amend of a cancelled order),
-  1 anything else (bad arguments, database errors). }
+  3 CUSTOMER_NOT_FOUND or ORDER_NOT_FOUND, 4 any 409 answer (ORDER_CANCELLED, ORDER_DISPATCHED,
+  DISPATCH_BEFORE_ORDER_DATE, NOT_ENOUGH_STOCK; the body names the code), 1 anything else (bad
+  arguments, database errors). }
 
 {$APPTYPE CONSOLE}
 
@@ -92,11 +95,12 @@ const
     '[--db <orders.db>] [--as-of <YYYY-MM-DD>] [--allow-partial] <customerId> (<orderTotal> | --line <productId> <quantity> [--line ...] ' +
     '[--original-line <productId> <quantity> ...]) | ' +
     '... --db <orders.db> [--as-of <d>] [--allow-partial] (--save <customerId> | --amend <orderId> [--preview]) --line <productId> <quantity> [--line ...] | ' +
-    '... --db <orders.db> (--order <orderId> | --cancel <orderId> | --orders <customerId>)';
+    '... --db <orders.db> (--order <orderId> | --cancel <orderId> | --orders <customerId>) | ' +
+    '... --db <orders.db> [--as-of <d>] --dispatch <orderId>';
   MaxLines = 100;
 
 type
-  TCliMode = (cmCheck, cmSave, cmAmend, cmRead, cmCancel, cmList);
+  TCliMode = (cmCheck, cmSave, cmAmend, cmRead, cmCancel, cmList, cmDispatch);
 
   TCliRequest = record
     DataPath, ProductsPath, AsOfText, CustomerId, TotalText, DbPath, OrderIdText: string;
@@ -149,6 +153,15 @@ begin
     Req.AsOfText := Args[I + 1];
     Inc(I, 2);
   end;
+  if (N >= I + 1) and (Args[I] = '--dispatch') then
+  begin
+    // --dispatch is the last option pair: nothing before it but --db and --as-of, nothing after its value.
+    if not Req.HasDb or (N <> I + 2) then
+      Exit;
+    Req.Mode := cmDispatch;
+    Req.OrderIdText := Args[I + 1];
+    Exit(True);
+  end;
   if (N >= I + 1) and (Args[I] = '--allow-partial') then
   begin
     Req.AllowPartial := True;
@@ -158,8 +171,8 @@ begin
     Exit;
   if (Args[I] = '--save') or (Args[I] = '--amend') then
   begin
-    // --preview is only valid straight after --amend <orderId>, never as an id; --orders never takes a customer's place.
-    if not Req.HasDb or (Args[I + 1] = '--preview') or (Args[I + 1] = '--orders') then
+    // --preview is only valid straight after --amend <orderId>, never as an id; --orders and --dispatch never take a customer's place.
+    if not Req.HasDb or (Args[I + 1] = '--preview') or (Args[I + 1] = '--orders') or (Args[I + 1] = '--dispatch') then
       Exit;
     if Args[I] = '--save' then
     begin
@@ -180,7 +193,7 @@ begin
     if (N < I + 3) or (Args[I] <> '--line') then
       Exit;
   end
-  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--orders') or (Args[I] = '--preview') then
+  else if (Args[I] = '--order') or (Args[I] = '--cancel') or (Args[I] = '--orders') or (Args[I] = '--preview') or (Args[I] = '--dispatch') then
     Exit
   else
   begin
@@ -189,7 +202,7 @@ begin
   end;
   if Args[I] <> '--line' then
   begin
-    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') or (Args[I] = '--orders') then
+    if (N <> I + 1) or Req.AllowPartial or (Args[I] = '--original-line') or (Args[I] = '--preview') or (Args[I] = '--orders') or (Args[I] = '--dispatch') then
       Exit;
     Req.TotalText := Args[I];
     Exit(True);
@@ -249,6 +262,7 @@ var
   Stored: TStoredOrder;
   Store: TOrderStore;
   Listed: TArray<TListedOrder>;
+  Message: string;
 
   function OrderNotFound: Integer;
   begin
@@ -260,6 +274,19 @@ var
   begin
     WriteUtf8(ErrorToJson('ORDER_CANCELLED', 'That order is cancelled.'));
     Result := 4;
+  end;
+
+  function OrderDispatched: Integer;
+  begin
+    WriteUtf8(ErrorToJson('ORDER_DISPATCHED', 'That order is dispatched.'));
+    Result := 4;
+  end;
+
+  function InvalidAsOfDate: Integer;
+  begin
+    WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
+      'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
+    Result := 2;
   end;
 
 begin
@@ -289,6 +316,7 @@ begin
       case Store.CancelOrder(OrderId, Stored) of
         crNotFound: Exit(OrderNotFound);
         crAlreadyCancelled: Exit(OrderCancelled);
+        crDispatched: Exit(OrderDispatched);
       end;
     finally
       Store.Free;
@@ -312,17 +340,46 @@ begin
     Exit(0);
   end;
 
+  if Req.Mode = cmDispatch then
+  begin
+    // The dispatch date is the as-of date, defaulting as a save's does.
+    if not Req.HasAsOf then
+      AsOf := TodayUtc
+    else if not TryParseIsoDate(Req.AsOfText, AsOf) then
+      Exit(InvalidAsOfDate);
+    if not TryParseOrderId(Req.OrderIdText, OrderId) then
+      Exit(OrderNotFound);
+    Store := TOrderStore.Create(Req.DbPath);
+    try
+      case DispatchSavedOrder(Store, OrderId, Products, AsOf, Stored, Message) of
+        drNotFound: Exit(OrderNotFound);
+        drCancelled: Exit(OrderCancelled);
+        drAlreadyDispatched: Exit(OrderDispatched);
+        drBeforeOrderDate:
+          begin
+            WriteUtf8(ErrorToJson('DISPATCH_BEFORE_ORDER_DATE', Message));
+            Exit(4);
+          end;
+        drNotEnoughStock:
+          begin
+            WriteUtf8(ErrorToJson('NOT_ENOUGH_STOCK', Message));
+            Exit(4);
+          end;
+      end;
+    finally
+      Store.Free;
+    end;
+    WriteUtf8(StoredOrderToJson(Stored));
+    Exit(0);
+  end;
+
   Priced := PriceOrder(Products, Req.Lines);
   if Priced.Error <> peNone then
     Exit(PricingErrorOutput(Priced, 'Line'));
   if Req.HasAsOf then
   begin
     if not TryParseIsoDate(Req.AsOfText, AsOf) then
-    begin
-      WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
-        'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
-      Exit(2);
-    end;
+      Exit(InvalidAsOfDate);
   end
   else
     AsOf := TodayUtc;
@@ -357,6 +414,8 @@ begin
     end;
     if Stored.Cancelled then
       Exit(OrderCancelled);
+    if Stored.DispatchDate <> '' then
+      Exit(OrderDispatched);
     try
       if Req.Preview then
         WriteUtf8(OutcomeToJson(PreviewAmendment(Store, Stored, Customer, Products, Priced, AsOf,
@@ -367,6 +426,8 @@ begin
     except
       on EStoredOrderCancelled do
         Exit(OrderCancelled);
+      on EStoredOrderDispatched do
+        Exit(OrderDispatched);
       on EStoredOrderNotFound do
         Exit(OrderNotFound);
     end;

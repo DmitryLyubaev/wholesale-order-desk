@@ -59,11 +59,15 @@ type
     Quantity: Integer;
   end;
 
-  /// What open orders take from a check (release 8): CreditCents is the sum of the checked
-  /// customer's open order totals; Quantities hold every customer's open quantity per product.
+  /// What saved orders take from a check: CreditCents is the sum of the checked customer's open
+  /// order totals; Quantities hold every customer's open quantity per product (release 8).
+  /// DispatchedInvoices are the checked customer's dispatched orders as open invoices ORD-{n};
+  /// DispatchedQuantities hold every customer's dispatched quantity per product (release 11).
   TOpenOrders = record
     CreditCents: Int64;
     Quantities: TArray<TOpenQuantity>;
+    DispatchedInvoices: TArray<TInvoice>;
+    DispatchedQuantities: TArray<TOpenQuantity>;
   end;
 
 /// Accepts ^[0-9]{1,9}(\.[0-9]{1,2})?$ (ASCII digits only) with a value > 0.
@@ -74,8 +78,11 @@ function FormatMoney(Cents: Int64): string;
 function ClearedPaymentsCents(const Customer: TCustomer): Int64;
 function BalanceOwedCents(const Customer: TCustomer): Int64;
 function PendingPaymentsCents(const Customer: TCustomer): Int64;
-/// No open orders: every check gives release 7's result.
+/// No open or dispatched orders: every check gives release 7's result.
 function NoOpenOrders: TOpenOrders;
+/// The customer with Open's dispatched invoices after the data file's invoices: what the
+/// release 1 and 2 rules (balance owed, overdue) run on in every check that counts Open.
+function WithDispatchedInvoices(const Customer: TCustomer; const Open: TOpenOrders): TCustomer;
 /// CheckCredit with NoOpenOrders.
 function CheckCredit(const Customer: TCustomer; OrderTotalCents: Int64;
   const AsOf: TIsoDate): TCreditCheckResult; overload;
@@ -235,21 +242,35 @@ function NoOpenOrders: TOpenOrders;
 begin
   Result.CreditCents := 0;
   Result.Quantities := nil;
+  Result.DispatchedInvoices := nil;
+  Result.DispatchedQuantities := nil;
 end;
 
-// The open quantity of a product over every open order; 0 when it has none.
-function OpenQuantityOf(const Open: TOpenOrders; const ProductId: string): Integer;
+function WithDispatchedInvoices(const Customer: TCustomer; const Open: TOpenOrders): TCustomer;
+begin
+  Result := Customer;
+  Result.Invoices := Customer.Invoices + Open.DispatchedInvoices;
+end;
+
+// A product's quantity in a per-product list; 0 when it is not listed.
+function QuantityOf(const Quantities: TArray<TOpenQuantity>; const ProductId: string): Integer;
 var
   Q: TOpenQuantity;
 begin
   Result := 0;
-  for Q in Open.Quantities do
+  for Q in Quantities do
     if Q.ProductId = ProductId then
       Inc(Result, Q.Quantity);
 end;
 
-// The catalogue with each product's open quantity taken off its available quantity (never
-// below 0), for the allocation and the shortages.
+// The open quantity of a product over every open order; 0 when it has none.
+function OpenQuantityOf(const Open: TOpenOrders; const ProductId: string): Integer;
+begin
+  Result := QuantityOf(Open.Quantities, ProductId);
+end;
+
+// The catalogue with each product's dispatched and open quantities taken off its available
+// quantity (never below 0), for the allocation and the shortages.
 function NetOfOpenOrders(const Products: TArray<TProduct>;
   const Open: TOpenOrders): TArray<TProduct>;
 var
@@ -258,7 +279,8 @@ begin
   Result := Copy(Products);
   for I := 0 to High(Result) do
   begin
-    Left := Result[I].AvailableQuantity - OpenQuantityOf(Open, Result[I].Id);
+    Left := Result[I].AvailableQuantity - QuantityOf(Open.DispatchedQuantities, Result[I].Id) -
+      OpenQuantityOf(Open, Result[I].Id);
     if Left < 0 then
       Left := 0;
     Result[I].AvailableQuantity := Left;
@@ -276,16 +298,19 @@ end;
 
 // CreditCents is the amount checked against available credit: the order total, or the
 // shipment when Partial applies (then BackOrderCents is the sentence's amount). Shortages carry
-// the net available quantities; Open is what they were netted by.
-function CheckWithStock(const Customer: TCustomer; OrderTotalCents, CreditCents: Int64;
+// the net available quantities; Open is what they were netted by. Every check (typed, priced,
+// amended) ends here, so the dispatched invoices are added here, once.
+function CheckWithStock(const DataCustomer: TCustomer; OrderTotalCents, CreditCents: Int64;
   const AsOf: TIsoDate; const Shortages: TArray<TStockShortage>; Partial: Boolean;
   ShipCents, BackOrderCents: Int64; const Open: TOpenOrders): TCreditCheckResult;
 var
+  Customer: TCustomer;
   Overdue: TOverdueSummary;
   Exceeds: Boolean;
   Items: string;
   I, OpenQuantity: Integer;
 begin
+  Customer := WithDispatchedInvoices(DataCustomer, Open);
   Overdue := SummariseOverdue(Customer, AsOf);
   Result.CustomerId := Customer.Id;
   Result.CustomerName := Customer.Name;
