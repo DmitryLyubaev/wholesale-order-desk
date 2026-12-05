@@ -1,4 +1,11 @@
 {
+  "amendments": [
+    {
+      "date": "2026-12-05",
+      "release": 11,
+      "summary": "Re-derived for release 11 (dispatch an order): the payments are now allocated newest first across a dispatched order too, so in OS-34.3 the cleared $800.00 goes to ORD-1 first and INV-4001 is left $120.00 unpaid: the overdue text names INV-4001, its oldest overdue invoice id and its 77 days. The release 1 to 10 set of 22 fields in 5 cases is kept, and OS-34.3 is added (3 fields in 1 step): 25 fields in 6 cases and steps (5 shared cases and OS-34.3)."
+    }
+  ],
   "failures": [
     {
       "target": "rust",
@@ -109,6 +116,21 @@
       "target": "rust",
       "case": "CC-27",
       "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-34.3",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-34.3",
+      "field": "oldestOverdueInvoiceId"
+    },
+    {
+      "target": "rust",
+      "case": "OS-34.3",
+      "field": "oldestOverdueDays"
     }
   ]
 }

@@ -1,0 +1,109 @@
+{
+  "failures": [
+    {
+      "target": "rust",
+      "case": "OS-31.3",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-31.3",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-31.3",
+      "field": "shortfallCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.3",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.3",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.3",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.3",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "status"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "orderId"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "saved"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.decision"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-32.4",
+      "field": "result.lines[0].shortQuantity"
+    },
+    {
+      "target": "rust",
+      "case": "OS-33.3",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-33.3",
+      "field": "reasonText"
+    },
+    {
+      "target": "rust",
+      "case": "OS-33.4",
+      "field": "availableCreditCents"
+    },
+    {
+      "target": "rust",
+      "case": "OS-34.3",
+      "field": "availableCreditCents"
+    }
+  ]
+}

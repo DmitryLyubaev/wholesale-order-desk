@@ -4,6 +4,11 @@
       "date": "2026-12-04",
       "release": 8,
       "summary": "Re-derived for release 8 (open orders count): under the bug, held saves and amendments are stored and then count as open orders in later steps of the same scenario. The release 7 set of 13 fields in 6 steps is kept, OS-12.3 gains its held-for-credit result fields, and OS-14.2, OS-14.3, OS-15.2, OS-15.3, OS-19.2 and OS-19.4 are added: 41 fields in 12 steps."
+    },
+    {
+      "date": "2026-12-05",
+      "release": 11,
+      "summary": "Re-derived for release 11 (dispatch an order): under the bug OS-32.3's held save is stored as order 2 and then counts as an open order (21 of P001), so OS-32.4 is no longer approved. The release 7 to 10 set of 41 fields in 12 steps is kept, and OS-32.3 and OS-32.4 are added (11 fields in 2 steps): 52 fields in 14 steps."
     }
   ],
   "failures": [
@@ -211,6 +216,61 @@
       "target": "csharp",
       "case": "OS-19.4",
       "field": "result.reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.3",
+      "field": "status"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.3",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.3",
+      "field": "saved"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.availableCreditCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.decision"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.reasonCode"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.reasonText"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.holdReasons"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.lines[0].allocatedQuantity"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-32.4",
+      "field": "result.lines[0].shortQuantity"
     }
   ]
 }
