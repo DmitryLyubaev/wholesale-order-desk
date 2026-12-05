@@ -1332,3 +1332,7 @@ only through the API checks.
 Not part of releases 1 to 11, and out of scope for now: dispatching part of an order (a back
 order shipped later), receiving stock, editing customers, invoices or payments, authentication
 and deployment.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
