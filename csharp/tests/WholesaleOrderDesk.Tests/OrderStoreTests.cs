@@ -391,6 +391,16 @@ public sealed class OrderStoreTests : IDisposable
     }
 
     [Fact]
+    public void WithTwoShortProductsTheFirstInProductIdOrderIsNamedNotTheFirstLine()
+    {
+        // P003 (10000 > 9999) comes first on the order, but P001 (61 > 60) comes first in product id order.
+        _store.Save("C002", 100, [new("P003", 10000), new("P001", 61)], "2026-12-01");
+        var result = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, result.Result);
+        Assert.Equal("Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).", result.Message);
+    }
+
+    [Fact]
     public void AProductNoLongerInTheCatalogueHasNothingOnHand()
     {
         _store.Save("C002", 100, [new("P999", 1)], "2026-12-01");

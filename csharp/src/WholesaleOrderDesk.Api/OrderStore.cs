@@ -380,10 +380,14 @@ public sealed class OrderTransaction
             message = $"Not enough stock to dispatch order {orderId}: {productId} ({ordered} ordered, {onHand} on hand).";
             return DispatchResult.NotEnoughStock;
         }
-        Run("INSERT INTO dispatched_orders (order_id, dispatch_date) VALUES ($id, $date)", ("$id", orderId), ("$date", text));
+        MarkDispatched(orderId, text);
         order = order with { DispatchDate = text };
         return DispatchResult.Dispatched;
     }
+
+    /// <summary>Records the order as dispatched on <paramref name="dispatchDate"/> (YYYY-MM-DD); the caller has checked it is stored and open.</summary>
+    internal void MarkDispatched(long orderId, string dispatchDate) =>
+        Run("INSERT INTO dispatched_orders (order_id, dispatch_date) VALUES ($id, $date)", ("$id", orderId), ("$date", dispatchDate));
 
     internal void DeleteAll()
     {
