@@ -1,0 +1,54 @@
+{
+  "failures": [
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[0].orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[0].orderDate"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[0].orderTotalCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[0].lines[0].productId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[0].lines[0].quantity"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[1].orderId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[1].orderDate"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[1].orderTotalCents"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[1].lines[0].productId"
+    },
+    {
+      "target": "csharp",
+      "case": "OS-28.4",
+      "field": "body[1].lines[0].quantity"
+    }
+  ]
+}

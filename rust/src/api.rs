@@ -162,6 +162,22 @@ fn resolve_as_of(fields: &serde_json::Map<String, Value>) -> Result<IsoDate, Res
     }
 }
 
+/// `YYYY-MM-DD`, as stored with an order.
+fn format_iso_date(date: &IsoDate) -> String {
+    format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
+/// The customer's saved orders, newest date first; a read transaction, so it takes no write lock.
+async fn list_customer_orders(State(state): State<AppState>, Path(customer_id): Path<String>) -> Response {
+    if let Err(response) = find_customer(&state.customers, &customer_id) {
+        return response;
+    }
+    match state.store.list_orders(&customer_id) {
+        Ok(orders) => axum::Json(orders).into_response(),
+        Err(_) => storage_error(),
+    }
+}
+
 fn find_customer<'a>(customers: &'a [Customer], id: &str) -> Result<&'a Customer, Response> {
     customers.iter().find(|c| c.id == id).ok_or_else(|| {
         error(
@@ -326,7 +342,12 @@ async fn create_order(State(state): State<AppState>, headers: HeaderMap, body: B
         let result = check_priced_order(customer, &state.products, order, &as_of, allow_partial, &open);
         let saved = result.decision == "approve";
         let order_id = if saved {
-            Some(tx.save(&customer.id, result.order_total_cents, &stored_lines(&result))?)
+            Some(tx.save(
+                &customer.id,
+                result.order_total_cents,
+                &stored_lines(&result),
+                &format_iso_date(&as_of),
+            )?)
         } else {
             None
         };
@@ -556,6 +577,7 @@ pub fn router(
         .allow_headers([header::CONTENT_TYPE]);
     let app = Router::new()
         .route("/api/customers", get(list_customers))
+        .route("/api/customers/{customer_id}/orders", get(list_customer_orders))
         .route("/api/products", get(list_products))
         .route(
             "/api/credit-checks",

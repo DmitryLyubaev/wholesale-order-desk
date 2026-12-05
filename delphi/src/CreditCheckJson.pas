@@ -17,6 +17,9 @@ function ErrorToJson(const Code, Message: string): string;
 function OutcomeToJson(const O: TOrderOutcome; IsSave: Boolean): string;
 /// {"orderId", "customerId", "orderTotalCents", "cancelled", "lines": [{"productId", "quantity"}]}
 function StoredOrderToJson(const O: TStoredOrder): string;
+/// A JSON array of {"orderId", "orderDate" (null when none), "cancelled", "orderTotalCents",
+/// "lines": [{"productId", "quantity"}]}.
+function ListedOrdersToJson(const Orders: TArray<TListedOrder>): string;
 
 implementation
 
@@ -162,6 +165,42 @@ begin
     Result := Obj.ToString;
   finally
     Obj.Free;
+  end;
+end;
+
+function ListedOrdersToJson(const Orders: TArray<TListedOrder>): string;
+var
+  Arr, LineArray: TJSONArray;
+  Obj, LineObj: TJSONObject;
+  Order: TListedOrder;
+  Line: TStoredLine;
+begin
+  Arr := TJSONArray.Create;
+  try
+    for Order in Orders do
+    begin
+      Obj := TJSONObject.Create;
+      Arr.AddElement(Obj);
+      Obj.AddPair('orderId', TJSONNumber.Create(Order.OrderId));
+      if Order.OrderDate = '' then
+        Obj.AddPair('orderDate', TJSONNull.Create)
+      else
+        Obj.AddPair('orderDate', Order.OrderDate);
+      Obj.AddPair('cancelled', TJSONBool.Create(Order.Cancelled));
+      Obj.AddPair('orderTotalCents', TJSONNumber.Create(Order.OrderTotalCents));
+      LineArray := TJSONArray.Create;
+      Obj.AddPair('lines', LineArray);
+      for Line in Order.Lines do
+      begin
+        LineObj := TJSONObject.Create;
+        LineArray.AddElement(LineObj);
+        LineObj.AddPair('productId', Line.ProductId);
+        LineObj.AddPair('quantity', TJSONNumber.Create(Line.Quantity));
+      end;
+    end;
+    Result := Arr.ToString;
+  finally
+    Arr.Free;
   end;
 end;
 

@@ -1200,3 +1200,72 @@ async fn preview_takes_no_write_lock() {
     drop(o);
     let _ = std::fs::remove_file(&path);
 }
+
+fn list_request(customer: &str) -> Request<Body> {
+    Request::get(format!("/api/customers/{customer}/orders")).body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn list_answers_the_customers_orders_newest_first() {
+    let path = std::env::temp_dir().join(format!("wod-rust-api-list-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let o = Orders { app: router_with(Arc::new(OrderStore::open(&path).unwrap()), false) };
+    assert_eq!(o.save(&lines("P001", 20)).await.0, StatusCode::CREATED);
+    // An order from an older file: no date.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO orders (order_id, customer_id, order_total_cents, order_date) VALUES (9, 'C002', 9995, NULL);
+             INSERT INTO order_lines VALUES (9, 1, 'P003', 5);",
+        )
+        .unwrap();
+    }
+    let (status, body) = o.call(list_request("C002")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        concat!(
+            r#"[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},"#,
+            r#"{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]"#
+        )
+    );
+    drop(o);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn list_of_unknown_customer_is_404() {
+    let o = Orders::new();
+    for id in ["C099", "c002"] {
+        let answer = o.call(list_request(id)).await;
+        assert_error(&answer, StatusCode::NOT_FOUND, "CUSTOMER_NOT_FOUND", Some(&format!("No customer with id {id}.")));
+    }
+}
+
+#[tokio::test]
+async fn list_of_customer_with_no_orders_is_empty() {
+    let o = Orders::new();
+    let (status, body) = o.call(list_request("C003")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "[]");
+}
+
+#[tokio::test]
+async fn list_takes_no_write_lock() {
+    let path = std::env::temp_dir().join(format!("wod-rust-api-list-lock-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let o = Orders { app: router_with(Arc::new(OrderStore::open(&path).unwrap()), false) };
+    o.save(&lines("P001", 20)).await;
+
+    let blocker = Blocker(rusqlite::Connection::open(&path).unwrap());
+    blocker.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The handler blocks its thread (busy timeout 5 s), so measure rather than wrap in a timeout.
+    let started = std::time::Instant::now();
+    let (status, body) = o.call(list_request("C002")).await;
+    let elapsed = started.elapsed();
+    drop(blocker);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(elapsed < std::time::Duration::from_secs(2), "list took {elapsed:?}");
+    drop(o);
+    let _ = std::fs::remove_file(&path);
+}

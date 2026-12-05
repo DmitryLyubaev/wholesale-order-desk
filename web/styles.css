@@ -71,6 +71,7 @@ h1 { margin: 0; font-size: 1.25rem; }
 .controls { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 0.9rem; }
+label[for="saved-orders"] { margin-top: 12px; }
 
 select, input {
   width: 100%;

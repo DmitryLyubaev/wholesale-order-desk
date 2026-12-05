@@ -14,6 +14,8 @@ type
 function TryParseIsoDate(const Text: string; out D: TIsoDate): Boolean;
 /// Days since a fixed epoch (1970-01-01 = 0); only differences matter.
 function DayNumber(const D: TIsoDate): Int64;
+/// The date as YYYY-MM-DD.
+function IsoDateText(const D: TIsoDate): string;
 function IsoDateFromDateTime(Value: TDateTime): TIsoDate;
 /// The UTC calendar date now (Ruling P1: the default when no as-of date is given).
 function TodayUtc: TIsoDate;
@@ -104,6 +106,11 @@ begin
   DayOfYear := (153 * MonthShifted + 2) div 5 + D.Day - 1;
   DayOfEra := YearOfEra * 365 + YearOfEra div 4 - YearOfEra div 100 + DayOfYear;
   Result := Era * 146097 + DayOfEra - 719468;
+end;
+
+function IsoDateText(const D: TIsoDate): string;
+begin
+  Result := Format('%.4d-%.2d-%.2d', [D.Year, D.Month, D.Day]);
 end;
 
 function IsoDateFromDateTime(Value: TDateTime): TIsoDate;

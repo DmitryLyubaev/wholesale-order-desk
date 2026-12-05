@@ -13,6 +13,7 @@ uses
   StockRules in 'src\StockRules.pas',
   OrderStore in 'src\OrderStore.pas',
   SavedOrders in 'src\SavedOrders.pas',
+  OrderListText in 'src\OrderListText.pas',
   FireDAC.VCLUI.Wait,
   MainForm in 'src\MainForm.pas' {frmMain};
 

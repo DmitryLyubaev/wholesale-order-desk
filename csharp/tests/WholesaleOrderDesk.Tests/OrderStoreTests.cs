@@ -26,18 +26,18 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void SavesNumberFromOne()
     {
-        Assert.Equal(1, _store.Save("C002", 21000, One));
-        Assert.Equal(2, _store.Save("C002", 21000, One));
+        Assert.Equal(1, _store.Save("C002", 21000, One, "2026-12-01"));
+        Assert.Equal(2, _store.Save("C002", 21000, One, "2026-12-01"));
     }
 
     [Fact]
     public void ResetRestartsNumbering()
     {
-        _store.Save("C002", 21000, One);
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 21000, One, "2026-12-01");
         _store.Reset();
         Assert.Null(_store.Load(1));
-        Assert.Equal(1, _store.Save("C002", 21000, One));
+        Assert.Equal(1, _store.Save("C002", 21000, One, "2026-12-01"));
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class OrderStoreTests : IDisposable
     public void SplitLinesRoundTripInOrder()
     {
         IReadOnlyList<StoredLine> lines = [new("P001", 12), new("P001", 8), new("P003", 5)];
-        var id = _store.Save("C002", 30995, lines);
+        var id = _store.Save("C002", 30995, lines, "2026-12-01");
         var order = _store.Load(id)!;
         Assert.Equal(id, order.OrderId);
         Assert.Equal("C002", order.CustomerId);
@@ -69,7 +69,7 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void ReplaceChangesLinesAndTotalOnly()
     {
-        var id = _store.Save("C002", 31500, [new("P001", 30), new("P003", 1)]);
+        var id = _store.Save("C002", 31500, [new("P001", 30), new("P003", 1)], "2026-12-01");
         _store.Replace(id, 21000, One);
         var order = _store.Load(id)!;
         Assert.Equal("C002", order.CustomerId);
@@ -80,7 +80,7 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void EnsureCreatedIsRepeatable()
     {
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
         _store.EnsureCreated();
         Assert.NotNull(_store.Load(1));
     }
@@ -88,9 +88,9 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void OpenOrdersSumCustomerTotalsAndEveryCustomersQuantities()
     {
-        _store.Save("C002", 21000, One);
-        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)]);
-        _store.Save("C004", 42000, [new("P001", 40)]);
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)], "2026-12-01");
+        _store.Save("C004", 42000, [new("P001", 40)], "2026-12-01");
         var open = _store.ReadOpenOrders("C002", null);
         Assert.Equal(43595, open.CreditCents);
         Assert.Equal(new Dictionary<string, int> { ["P001"] = 72, ["P003"] = 5 }, open.Quantities);
@@ -103,8 +103,8 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void OpenOrdersLeaveOutTheExcludedOrder()
     {
-        _store.Save("C002", 21000, One);
-        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)]);
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 22595, [new("P001", 12), new("P003", 5)], "2026-12-01");
         var open = _store.ReadOpenOrders("C002", 2);
         Assert.Equal(21000, open.CreditCents);
         Assert.Equal(new Dictionary<string, int> { ["P001"] = 20 }, open.Quantities);
@@ -122,8 +122,8 @@ public sealed class OrderStoreTests : IDisposable
     public void CancelledOrderFreesStockOtherCustomersStillHold()
     {
         // Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled.
-        _store.Save("C004", 42000, [new("P001", 40)]);
-        _store.Save("C002", 10500, [new("P001", 10)]);
+        _store.Save("C004", 42000, [new("P001", 40)], "2026-12-01");
+        _store.Save("C002", 10500, [new("P001", 10)], "2026-12-01");
         Assert.Equal(CancelResult.Cancelled, _store.Cancel(2, out _));
         var open = _store.ReadOpenOrders("C002", null);
         Assert.Equal(0, open.CreditCents);
@@ -138,7 +138,7 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void CancelThenCancelAgain()
     {
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
         Assert.Equal(CancelResult.Cancelled, _store.Cancel(1, out var order));
         AssertStored(order, 1, 21000, cancelled: true, One);
         Assert.Equal(CancelResult.AlreadyCancelled, _store.Cancel(1, out order));
@@ -148,7 +148,7 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void CancellingMissingOrderIsNotFound()
     {
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
         Assert.Equal(CancelResult.NotFound, _store.Cancel(5, out var order));
         Assert.Null(order);
         Assert.False(_store.Load(1)!.Cancelled);
@@ -157,8 +157,8 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void CancelledOrderLoadsCancelled()
     {
-        _store.Save("C002", 21000, One);
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 21000, One, "2026-12-01");
         _store.Cancel(1, out _);
         AssertStored(_store.Load(1), 1, 21000, cancelled: true, One);
         Assert.False(_store.Load(2)!.Cancelled);
@@ -167,20 +167,20 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void NumberingContinuesAfterCancellingNewestOs21()
     {
-        _store.Save("C002", 21000, One);
-        Assert.Equal(2, _store.Save("C002", 9995, [new("P003", 5)]));
+        _store.Save("C002", 21000, One, "2026-12-01");
+        Assert.Equal(2, _store.Save("C002", 9995, [new("P003", 5)], "2026-12-01"));
         _store.Cancel(2, out _);
-        Assert.Equal(3, _store.Save("C002", 9995, [new("P003", 5)]));
+        Assert.Equal(3, _store.Save("C002", 9995, [new("P003", 5)], "2026-12-01"));
         Assert.True(_store.Load(2)!.Cancelled);
     }
 
     [Fact]
     public void ResetClearsCancellations()
     {
-        _store.Save("C002", 21000, One);
+        _store.Save("C002", 21000, One, "2026-12-01");
         _store.Cancel(1, out _);
         _store.Reset();
-        Assert.Equal(1, _store.Save("C002", 21000, One));
+        Assert.Equal(1, _store.Save("C002", 21000, One, "2026-12-01"));
         Assert.False(_store.Load(1)!.Cancelled);
     }
 
@@ -221,7 +221,7 @@ public sealed class OrderStoreTests : IDisposable
     [Fact]
     public void WriteTransactionSeesItsOwnWrites()
     {
-        var (id, open) = _store.InWriteTransaction(tx => (tx.Save("C002", 21000, One), tx.ReadOpenOrders("C002", null)));
+        var (id, open) = _store.InWriteTransaction(tx => (tx.Save("C002", 21000, One, "2026-12-01"), tx.ReadOpenOrders("C002", null)));
         Assert.Equal(1, id);
         Assert.Equal(21000, open.CreditCents);
         Assert.Equal(21000, _store.Load(1)!.OrderTotalCents);
@@ -232,11 +232,11 @@ public sealed class OrderStoreTests : IDisposable
     {
         Assert.Throws<InvalidOperationException>(() => _store.InWriteTransaction<long>(tx =>
         {
-            tx.Save("C002", 21000, One);
+            tx.Save("C002", 21000, One, "2026-12-01");
             throw new InvalidOperationException("stop");
         }));
         Assert.Null(_store.Load(1));
-        Assert.Equal(1, new OrderStore(_path).Save("C002", 21000, One));
+        Assert.Equal(1, new OrderStore(_path).Save("C002", 21000, One, "2026-12-01"));
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public sealed class OrderStoreTests : IDisposable
                     var result = CreditRules.CheckPricedOrder(customer, Fixtures.Products, priced, Fixtures.Dec1, false,
                         tx.ReadOpenOrders(customer.Id, null));
                     long? id = result.Decision == "approve"
-                        ? tx.Save(customer.Id, result.OrderTotalCents, [new("P003", 100)])
+                        ? tx.Save(customer.Id, result.OrderTotalCents, [new("P003", 100)], "2026-12-01")
                         : null;
                     return (id, result);
                 });
@@ -292,6 +292,149 @@ public sealed class OrderStoreTests : IDisposable
         Assert.Equal(total, order.OrderTotalCents);
         Assert.Equal(cancelled, order.Cancelled);
         Assert.Equal(lines, order.Lines);
+    }
+
+    [Fact]
+    public void SaveStoresTheAsOfDate()
+    {
+        _store.Save("C002", 21000, One, "2026-12-03");
+        Assert.Equal("2026-12-03", _store.ListOrders("C002")[0].OrderDate);
+    }
+
+    [Fact]
+    public void ListIsNewestDateFirstThenHigherNumber()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 19990, [new("P003", 10)], "2026-12-03");
+        _store.Save("C002", 15750, [new("P001", 15)], "2026-12-02");
+        _store.Save("C002", 9995, [new("P003", 5)], "2026-12-02");
+        Assert.Equal(CancelResult.Cancelled, _store.Cancel(3, out _));
+        var list = _store.ListOrders("C002");
+        Assert.Equal([2L, 4L, 3L, 1L], list.Select(o => o.OrderId));
+        Assert.Equal([false, false, true, false], list.Select(o => o.Cancelled));
+    }
+
+    [Fact]
+    public void ListHoldsOnlyThatCustomersOrders()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C004", 42000, [new("P001", 40)], "2026-12-01");
+        Assert.Equal([1L], _store.ListOrders("C002").Select(o => o.OrderId));
+        Assert.Equal([2L], _store.ListOrders("C004").Select(o => o.OrderId));
+        Assert.Empty(_store.ListOrders("C003"));
+    }
+
+    [Fact]
+    public void ListMatchesTheSavedOrderRead()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 30995, [new("P001", 12), new("P001", 8), new("P003", 5)], "2026-12-02");
+        _store.Cancel(1, out _);
+        var list = _store.ListOrders("C002");
+        Assert.Equal(2, list.Count);
+        foreach (var listed in list)
+        {
+            var read = _store.Load(listed.OrderId)!;
+            Assert.Equal(read.OrderTotalCents, listed.OrderTotalCents);
+            Assert.Equal(read.Cancelled, listed.Cancelled);
+            Assert.Equal(read.Lines, listed.Lines);
+        }
+    }
+
+    [Fact]
+    public void AmendmentKeepsTheOrderDate()
+    {
+        var id = _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Replace(id, 9995, [new("P003", 5)]);
+        var listed = _store.ListOrders("C002").Single();
+        Assert.Equal("2026-12-01", listed.OrderDate);
+        Assert.Equal(9995, listed.OrderTotalCents);
+        Assert.Equal([new StoredLine("P003", 5)], listed.Lines);
+    }
+
+    private static void CreateReleaseNineFile(string path)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL);" +
+            "CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no));" +
+            "CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id));" +
+            "INSERT INTO orders VALUES (1, 'C002', 21000); INSERT INTO order_lines VALUES (1, 1, 'P001', 20);";
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public void OlderFileGainsTheColumnAndListsUndatedOrdersLast()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"wod-older-{Guid.NewGuid():N}.db");
+        try
+        {
+            CreateReleaseNineFile(path);
+            new OrderStore(path).EnsureCreated();
+            var store = new OrderStore(path);
+            store.EnsureCreated();
+            Assert.Equal(2, store.Save("C002", 9995, [new("P003", 5)], "2026-12-01"));
+            var list = store.ListOrders("C002");
+            Assert.Equal([2L, 1L], list.Select(o => o.OrderId));
+            Assert.Equal(["2026-12-01", null], list.Select(o => o.OrderDate));
+            Assert.Equal([new StoredLine("P001", 20)], list[1].Lines);
+        }
+        finally
+        {
+            DeleteFiles(path);
+        }
+    }
+
+    [Fact]
+    public void ColumnAddedByAnotherProgramDuringOpenIsNotAddedTwice()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"wod-race-{Guid.NewGuid():N}.db");
+        try
+        {
+            CreateReleaseNineFile(path);
+            using var held = new ManualResetEventSlim();
+            var other = Task.Run(() =>
+            {
+                using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+                connection.Open();
+                using var begin = connection.CreateCommand();
+                begin.CommandText = "BEGIN IMMEDIATE";
+                begin.ExecuteNonQuery();
+                held.Set();
+                Thread.Sleep(500);
+                using var alter = connection.CreateCommand();
+                alter.CommandText = "ALTER TABLE orders ADD COLUMN order_date TEXT";
+                alter.ExecuteNonQuery();
+                using var commit = connection.CreateCommand();
+                commit.CommandText = "COMMIT";
+                commit.ExecuteNonQuery();
+            });
+            Exception? failure = null;
+            try
+            {
+                Assert.True(held.Wait(TimeSpan.FromSeconds(10)));
+                new OrderStore(path).EnsureCreated();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            other.GetAwaiter().GetResult();
+            Assert.Null(failure);
+            Assert.Equal(1L, new OrderStore(path).ListOrders("C002").Single().OrderId);
+        }
+        finally
+        {
+            DeleteFiles(path);
+        }
+    }
+
+    private static void DeleteFiles(string path)
+    {
+        foreach (var file in new[] { path, path + "-journal", path + "-wal", path + "-shm" })
+            if (File.Exists(file)) File.Delete(file);
     }
 
     [Theory]

@@ -39,7 +39,8 @@ public static class OrderEndpoints
                 var result = CreditRules.CheckPricedOrder(customer, products, priced, asOf, body.AllowPartial,
                     tx.ReadOpenOrders(customer.Id, null));
                 return IsSaved(result)
-                    ? new OrderOutcome(tx.Save(customer.Id, result.OrderTotalCents, ToStored(result)), true, result)
+                    ? new OrderOutcome(tx.Save(customer.Id, result.OrderTotalCents, ToStored(result),
+                        asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), true, result)
                     : new OrderOutcome(null, false, result);
             });
             return Results.Json(outcome, json, statusCode: outcome.Saved ? 201 : 200);

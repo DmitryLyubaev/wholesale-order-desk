@@ -29,6 +29,18 @@ pub struct StoredOrder {
     pub lines: Vec<StoredLine>,
 }
 
+/// One row of a customer's order list; `order_date` is `None` (written as `null`) for an order from
+/// an older file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedOrder {
+    pub order_id: i64,
+    pub order_date: Option<String>,
+    pub cancelled: bool,
+    pub order_total_cents: i64,
+    pub lines: Vec<StoredLine>,
+}
+
 /// What a cancel found: the order now cancelled (as stored), no such order, or one already cancelled.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CancelOutcome {
@@ -52,7 +64,7 @@ impl OrderStore {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> rusqlite::Result<Self> {
+    fn init(mut conn: Connection) -> rusqlite::Result<Self> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL)",
             [],
@@ -65,6 +77,15 @@ impl OrderStore {
             "CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id))",
             [],
         )?;
+        // A file from before the order date has no order_date. The check is repeated inside the write
+        // transaction (which holds the write lock), so two programs opening one older file add it once.
+        if !has_order_date_column(&conn)? {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !has_order_date_column(&tx)? {
+                tx.execute("ALTER TABLE orders ADD COLUMN order_date TEXT", [])?;
+            }
+            tx.commit()?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -108,8 +129,15 @@ impl OrderStore {
         customer_id: &str,
         order_total_cents: i64,
         lines: &[StoredLine],
+        order_date: &str,
     ) -> rusqlite::Result<i64> {
-        self.in_write_transaction(|tx| tx.save(customer_id, order_total_cents, lines))
+        self.in_write_transaction(|tx| tx.save(customer_id, order_total_cents, lines, order_date))
+    }
+
+    /// Every order of `customer_id`, cancelled ones included, newest date first (see
+    /// [`OrderTransaction::list_orders`]); takes no write lock.
+    pub fn list_orders(&self, customer_id: &str) -> rusqlite::Result<Vec<ListedOrder>> {
+        self.in_read_transaction(|tx| tx.list_orders(customer_id))
     }
 
     pub fn load(&self, order_id: i64) -> rusqlite::Result<Option<StoredOrder>> {
@@ -164,6 +192,18 @@ impl OrderStore {
     }
 }
 
+/// Whether `orders` has `order_date`; `PRAGMA table_info` (not the table-valued function) works from SQLite 3.9 on.
+fn has_order_date_column(conn: &Connection) -> rusqlite::Result<bool> {
+    let mut statement = conn.prepare("PRAGMA table_info(orders)")?;
+    let names = statement.query_map([], |row| row.get::<_, String>("name"))?;
+    for name in names {
+        if name? == "order_date" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The store's operations inside one open transaction (see [`OrderStore::in_write_transaction`]).
 pub struct OrderTransaction<'a> {
     conn: &'a Connection,
@@ -216,12 +256,41 @@ impl OrderTransaction<'_> {
         Ok(OpenOrders { credit_cents, quantities })
     }
 
+    /// The customer's orders, cancelled ones included, in one query: dated orders first, newest date
+    /// first, then the higher number; undated orders (from an older file) last, higher number first.
+    /// Lines are in line order.
+    pub fn list_orders(&self, customer_id: &str) -> rusqlite::Result<Vec<ListedOrder>> {
+        let mut statement = self.conn.prepare(
+            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity              FROM orders o LEFT JOIN order_lines l ON l.order_id = o.order_id              LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.customer_id = ?1              ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no",
+        )?;
+        let mut rows = statement.query(params![customer_id])?;
+        let mut orders: Vec<ListedOrder> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let order_id: i64 = row.get(0)?;
+            if orders.last().map(|o| o.order_id) != Some(order_id) {
+                orders.push(ListedOrder {
+                    order_id,
+                    order_date: row.get(1)?,
+                    cancelled: row.get(3)?,
+                    order_total_cents: row.get(2)?,
+                    lines: Vec::new(),
+                });
+            }
+            if let Some(product_id) = row.get::<_, Option<String>>(4)? {
+                let quantity = row.get(5)?;
+                orders.last_mut().unwrap().lines.push(StoredLine { product_id, quantity });
+            }
+        }
+        Ok(orders)
+    }
+
     /// Stores a new order under the next number (one more than the highest, cancelled or not).
     pub fn save(
         &self,
         customer_id: &str,
         order_total_cents: i64,
         lines: &[StoredLine],
+        order_date: &str,
     ) -> rusqlite::Result<i64> {
         let order_id: i64 = self.conn.query_row(
             "SELECT COALESCE(MAX(order_id), 0) + 1 FROM orders",
@@ -229,8 +298,8 @@ impl OrderTransaction<'_> {
             |row| row.get(0),
         )?;
         self.conn.execute(
-            "INSERT INTO orders (order_id, customer_id, order_total_cents) VALUES (?1, ?2, ?3)",
-            params![order_id, customer_id, order_total_cents],
+            "INSERT INTO orders (order_id, customer_id, order_total_cents, order_date) VALUES (?1, ?2, ?3, ?4)",
+            params![order_id, customer_id, order_total_cents, order_date],
         )?;
         self.insert_lines(order_id, lines)?;
         Ok(order_id)
@@ -286,18 +355,18 @@ mod tests {
     #[test]
     fn numbering_starts_at_one_and_counts_up() {
         let store = OrderStore::open_in_memory().unwrap();
-        assert_eq!(store.save("C001", 100, &[line("P001", 1)]).unwrap(), 1);
-        assert_eq!(store.save("C002", 200, &[line("P002", 2)]).unwrap(), 2);
+        assert_eq!(store.save("C001", 100, &[line("P001", 1)], "2026-12-01").unwrap(), 1);
+        assert_eq!(store.save("C002", 200, &[line("P002", 2)], "2026-12-01").unwrap(), 2);
     }
 
     #[test]
     fn reset_restarts_numbering() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C001", 100, &[line("P001", 1)]).unwrap();
-        store.save("C001", 100, &[line("P001", 1)]).unwrap();
+        store.save("C001", 100, &[line("P001", 1)], "2026-12-01").unwrap();
+        store.save("C001", 100, &[line("P001", 1)], "2026-12-01").unwrap();
         store.reset().unwrap();
         assert_eq!(store.load(1).unwrap(), None);
-        assert_eq!(store.save("C003", 300, &[line("P003", 3)]).unwrap(), 1);
+        assert_eq!(store.save("C003", 300, &[line("P003", 3)], "2026-12-01").unwrap(), 1);
     }
 
     #[test]
@@ -310,7 +379,7 @@ mod tests {
     fn split_lines_round_trip_in_order() {
         let store = OrderStore::open_in_memory().unwrap();
         let lines = vec![line("P001", 20), line("P002", 5), line("P001", 3)];
-        let id = store.save("C002", 21000, &lines).unwrap();
+        let id = store.save("C002", 21000, &lines, "2026-12-01").unwrap();
         let order = store.load(id).unwrap().unwrap();
         assert_eq!(
             order,
@@ -328,7 +397,7 @@ mod tests {
     fn replace_swaps_lines_and_total_keeping_customer() {
         let store = OrderStore::open_in_memory().unwrap();
         let id = store
-            .save("C002", 21000, &[line("P001", 20), line("P002", 5)])
+            .save("C002", 21000, &[line("P001", 20), line("P002", 5)], "2026-12-01")
             .unwrap();
         store.replace(id, 500, &[line("P003", 9)]).unwrap();
         let order = store.load(id).unwrap().unwrap();
@@ -355,7 +424,7 @@ mod tests {
     #[test]
     fn cancelled_order_serialises_as_the_read_body_os19() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 42000, &[line("P001", 40)]).unwrap();
+        store.save("C002", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
         let CancelOutcome::Cancelled(order) = store.cancel(1).unwrap() else {
             panic!("not cancelled");
         };
@@ -388,9 +457,9 @@ mod tests {
     #[test]
     fn open_orders_sum_the_customers_totals_and_every_customers_quantities() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
-        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)]).unwrap();
-        store.save("C004", 42000, &[line("P001", 40)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)], "2026-12-01").unwrap();
+        store.save("C004", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
         assert_eq!(
             store.open_orders("C002", None).unwrap(),
             OpenOrders { credit_cents: 43595, quantities: quantities(&[("P001", 72), ("P003", 5)]) }
@@ -404,8 +473,8 @@ mod tests {
     #[test]
     fn open_orders_leave_out_the_excluded_order() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
-        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 22595, &[line("P001", 12), line("P003", 5)], "2026-12-01").unwrap();
         assert_eq!(
             store.open_orders("C002", Some(2)).unwrap(),
             OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]) }
@@ -443,8 +512,8 @@ mod tests {
     fn a_cancelled_order_frees_stock_other_customers_still_hold() {
         // Review Focus 4: C004's P001 x 40 is open; C002's P001 x 10 is cancelled.
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C004", 42000, &[line("P001", 40)]).unwrap();
-        store.save("C002", 10500, &[line("P001", 10)]).unwrap();
+        store.save("C004", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
+        store.save("C002", 10500, &[line("P001", 10)], "2026-12-01").unwrap();
         assert!(matches!(store.cancel(2).unwrap(), CancelOutcome::Cancelled(_)));
         let open = store.open_orders("C002", None).unwrap();
         assert_eq!(open, OpenOrders { credit_cents: 0, quantities: quantities(&[("P001", 40)]) });
@@ -462,7 +531,7 @@ mod tests {
     #[test]
     fn cancel_then_cancel_again() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
         assert_eq!(
             store.cancel(1).unwrap(),
             CancelOutcome::Cancelled(stored(1, 21000, true, vec![line("P001", 20)]))
@@ -474,7 +543,7 @@ mod tests {
     #[test]
     fn cancelling_a_missing_order_is_not_found() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
         assert_eq!(store.cancel(5).unwrap(), CancelOutcome::NotFound);
         assert!(!store.load(1).unwrap().unwrap().cancelled);
     }
@@ -482,8 +551,8 @@ mod tests {
     #[test]
     fn a_cancelled_order_loads_cancelled() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
         store.cancel(1).unwrap();
         assert!(store.load(1).unwrap().unwrap().cancelled);
         assert!(!store.load(2).unwrap().unwrap().cancelled);
@@ -492,20 +561,20 @@ mod tests {
     #[test]
     fn numbering_continues_after_cancelling_the_newest_order_os21() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
-        assert_eq!(store.save("C002", 9995, &[line("P003", 5)]).unwrap(), 2);
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        assert_eq!(store.save("C002", 9995, &[line("P003", 5)], "2026-12-01").unwrap(), 2);
         store.cancel(2).unwrap();
-        assert_eq!(store.save("C002", 9995, &[line("P003", 5)]).unwrap(), 3);
+        assert_eq!(store.save("C002", 9995, &[line("P003", 5)], "2026-12-01").unwrap(), 3);
         assert!(store.load(2).unwrap().unwrap().cancelled);
     }
 
     #[test]
     fn reset_clears_cancellations() {
         let store = OrderStore::open_in_memory().unwrap();
-        store.save("C002", 21000, &[line("P001", 20)]).unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
         store.cancel(1).unwrap();
         store.reset().unwrap();
-        assert_eq!(store.save("C002", 21000, &[line("P001", 20)]).unwrap(), 1);
+        assert_eq!(store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap(), 1);
         assert!(!store.load(1).unwrap().unwrap().cancelled);
     }
 
@@ -536,12 +605,140 @@ mod tests {
         remove_db(&path);
     }
 
+    fn listed_ids(orders: &[ListedOrder]) -> Vec<i64> {
+        orders.iter().map(|o| o.order_id).collect()
+    }
+
+    #[test]
+    fn save_stores_the_as_of_date() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-03").unwrap();
+        assert_eq!(store.list_orders("C002").unwrap()[0].order_date.as_deref(), Some("2026-12-03"));
+    }
+
+    #[test]
+    fn list_is_newest_date_first_then_higher_number() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 19990, &[line("P003", 10)], "2026-12-03").unwrap();
+        store.save("C002", 15750, &[line("P001", 15)], "2026-12-02").unwrap();
+        store.save("C002", 9995, &[line("P003", 5)], "2026-12-02").unwrap();
+        assert!(matches!(store.cancel(3).unwrap(), CancelOutcome::Cancelled(_)));
+        let list = store.list_orders("C002").unwrap();
+        assert_eq!(listed_ids(&list), vec![2, 4, 3, 1]);
+        assert_eq!(list.iter().map(|o| o.cancelled).collect::<Vec<_>>(), vec![false, false, true, false]);
+    }
+
+    #[test]
+    fn list_holds_only_that_customers_orders() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C004", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
+        assert_eq!(listed_ids(&store.list_orders("C002").unwrap()), vec![1]);
+        assert_eq!(listed_ids(&store.list_orders("C004").unwrap()), vec![2]);
+        assert!(store.list_orders("C003").unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_matches_the_saved_order_read() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store
+            .save("C002", 30995, &[line("P001", 12), line("P001", 8), line("P003", 5)], "2026-12-02")
+            .unwrap();
+        store.cancel(1).unwrap();
+        let list = store.list_orders("C002").unwrap();
+        assert_eq!(list.len(), 2);
+        for listed in list {
+            let read = store.load(listed.order_id).unwrap().unwrap();
+            assert_eq!(listed.order_total_cents, read.order_total_cents);
+            assert_eq!(listed.cancelled, read.cancelled);
+            assert_eq!(listed.lines, read.lines);
+        }
+    }
+
+    #[test]
+    fn amendment_keeps_the_order_date() {
+        let store = OrderStore::open_in_memory().unwrap();
+        let id = store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.replace(id, 9995, &[line("P003", 5)]).unwrap();
+        let list = store.list_orders("C002").unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].order_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(list[0].order_total_cents, 9995);
+        assert_eq!(list[0].lines, vec![line("P003", 5)]);
+    }
+
+    #[test]
+    fn listed_order_serialises_with_a_null_date_in_field_order() {
+        let order = ListedOrder {
+            order_id: 9,
+            order_date: None,
+            cancelled: false,
+            order_total_cents: 9995,
+            lines: vec![line("P003", 5)],
+        };
+        assert_eq!(
+            serde_json::to_string(&order).unwrap(),
+            r#"{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}"#
+        );
+    }
+
+    const RELEASE_NINE_FILE: &str = "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL);
+         CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no));
+         CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id));
+         INSERT INTO orders VALUES (1, 'C002', 21000);
+         INSERT INTO order_lines VALUES (1, 1, 'P001', 20);";
+
+    #[test]
+    fn older_file_gains_the_column_and_lists_undated_orders_last() {
+        let path = temp_db("older");
+        Connection::open(&path).unwrap().execute_batch(RELEASE_NINE_FILE).unwrap();
+        {
+            drop(OrderStore::open(&path).unwrap());
+            let store = OrderStore::open(&path).unwrap();
+            assert_eq!(store.save("C002", 9995, &[line("P003", 5)], "2026-12-01").unwrap(), 2);
+            let list = store.list_orders("C002").unwrap();
+            assert_eq!(listed_ids(&list), vec![2, 1]);
+            assert_eq!(
+                list.iter().map(|o| o.order_date.clone()).collect::<Vec<_>>(),
+                vec![Some("2026-12-01".to_string()), None]
+            );
+            assert_eq!(list[1].lines, vec![line("P001", 20)]);
+        }
+        remove_db(&path);
+    }
+
+    #[test]
+    fn column_added_by_another_program_during_open_is_not_added_twice() {
+        let path = temp_db("race");
+        Connection::open(&path).unwrap().execute_batch(RELEASE_NINE_FILE).unwrap();
+        let held = std::sync::Barrier::new(2);
+        let opened = std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                held.wait();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                conn.execute_batch("ALTER TABLE orders ADD COLUMN order_date TEXT; COMMIT").unwrap();
+            });
+            held.wait();
+            let opened = OrderStore::open(&path);
+            other.join().unwrap();
+            opened
+        });
+        let store = opened.expect("open must not fail on a column added meanwhile");
+        assert_eq!(listed_ids(&store.list_orders("C002").unwrap()), vec![1]);
+        drop(store);
+        remove_db(&path);
+    }
+
     #[test]
     fn a_write_transaction_sees_its_own_writes() {
         let store = OrderStore::open_in_memory().unwrap();
         let (id, open) = store
             .in_write_transaction(|tx| {
-                let id = tx.save("C002", 21000, &[line("P001", 20)])?;
+                let id = tx.save("C002", 21000, &[line("P001", 20)], "2026-12-01")?;
                 Ok((id, tx.open_orders("C002", None)?))
             })
             .unwrap();
@@ -554,12 +751,12 @@ mod tests {
     fn a_failed_write_transaction_writes_nothing() {
         let store = OrderStore::open_in_memory().unwrap();
         let failed = store.in_write_transaction(|tx| {
-            tx.save("C002", 21000, &[line("P001", 20)])?;
+            tx.save("C002", 21000, &[line("P001", 20)], "2026-12-01")?;
             Err::<(), _>(rusqlite::Error::InvalidQuery)
         });
         assert!(failed.is_err());
         assert_eq!(store.load(1).unwrap(), None);
-        assert_eq!(store.save("C002", 21000, &[line("P001", 20)]).unwrap(), 1);
+        assert_eq!(store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap(), 1);
     }
 
     #[test]
@@ -582,7 +779,7 @@ mod tests {
                                 let open = tx.open_orders("C002", None)?;
                                 let result = check_c002(products, customers, "P003", "100", &open);
                                 let id = if result.decision == "approve" {
-                                    Some(tx.save("C002", result.order_total_cents, &[line("P003", 100)])?)
+                                    Some(tx.save("C002", result.order_total_cents, &[line("P003", 100)], "2026-12-01")?)
                                 } else {
                                     None
                                 };
@@ -613,12 +810,12 @@ mod tests {
         let path = temp_db("test");
         {
             let store = OrderStore::open(&path).unwrap();
-            assert_eq!(store.save("C001", 100, &[line("P001", 1)]).unwrap(), 1);
+            assert_eq!(store.save("C001", 100, &[line("P001", 1)], "2026-12-01").unwrap(), 1);
         }
         {
             let store = OrderStore::open(&path).unwrap();
             assert_eq!(store.load(1).unwrap().unwrap().customer_id, "C001");
-            assert_eq!(store.save("C001", 100, &[line("P001", 1)]).unwrap(), 2);
+            assert_eq!(store.save("C001", 100, &[line("P001", 1)], "2026-12-01").unwrap(), 2);
         }
         let _ = std::fs::remove_file(&path);
     }

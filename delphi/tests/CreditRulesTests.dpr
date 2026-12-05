@@ -19,7 +19,9 @@ uses
   SavedOrders in '..\src\SavedOrders.pas',
   CreditRulesTestCases in 'CreditRulesTestCases.pas',
   SavedOrderTests in 'SavedOrderTests.pas',
-  OpenOrderTests in 'OpenOrderTests.pas';
+  OpenOrderTests in 'OpenOrderTests.pas',
+  OrderListText in '..\src\OrderListText.pas',
+  OrderListTextTests in 'OrderListTextTests.pas';
 
 var
   Runner: ITestRunner;

@@ -2,7 +2,7 @@
 
 A personal portfolio project: one small business application, built first in Delphi and then
 ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, a set of
-order scenarios (27 as of release 9), on which all three show identical answers. Every later
+order scenarios (30 as of release 10), on which all three show identical answers. Every later
 feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -395,6 +395,65 @@ amendment would give at that moment, and nothing is saved.
 The rules, scenarios and API contract are in
 [docs/superpowers/specs/2026-12-04-amendment-preview-design.md](docs/superpowers/specs/2026-12-04-amendment-preview-design.md).
 
+## Release 10: list a customer's saved orders
+
+Since release 7 a clerk can load a saved order, but only by typing its number into "Order number",
+and the customer on the phone rarely has it ("the tomatoes order from Tuesday"). Release 10 lists
+the selected customer's saved orders, open and cancelled, newest first, each with its date, state,
+total and first lines; picking one loads it as typing its number and pressing Load order does.
+
+- **Order date.** A save stores the as-of date its check used: the request's `asOfDate`, or today
+  (UTC) when absent, as `YYYY-MM-DD` text in a new nullable `order_date` column. An amendment and
+  a cancellation never change it, and an order saved before release 10 has none. The date is not
+  part of any check, so credit, stock, overdue and open-order rules are unchanged.
+- **Older files.** On open, if the column is missing it is added once, inside a write transaction
+  that checks again first (so two programs opening the same file do not both add it); the SQL is
+  within what SQLite 3.9 (Delphi's static build) accepts. Opening a release 10 file again changes
+  nothing.
+- **Route and answer.** `GET /api/customers/{customerId}/orders` answers `200` with an array, or
+  `[]` for a customer with no stored orders; an unknown customer is `404 CUSTOMER_NOT_FOUND`.
+  Each element is `orderId`, `orderDate` (`null` if none), `cancelled`, `orderTotalCents` and
+  `lines` (`productId`, `quantity`), the last three exactly what the saved-order read of that
+  order answers. Order: newest date first, orders with no date after every dated one, and on the
+  same date (or both undated) the higher order number first. The saved-order read, and every
+  other answer, is unchanged. C# and Rust read the list in one read (deferred) transaction;
+  Delphi reads it in one SELECT, as its open-orders read does.
+- **Delphi command line.** `--orders <customerId>` with `--db` prints the same array and exits 0
+  (also for `[]`); an unknown customer exits 3. `--orders` without `--db`, with `--save` after
+  it, or with `--save` before it exits 1 (the parser reads by position, so `--orders` needed its own rule
+  or `--orders C002` would have been read as a plain check and exited 2), and `check-all.ps1`
+  asserts all three.
+- **Screens.** A "Saved orders" drop-down under the customer on the Delphi form and the browser
+  page. Its first item is the prompt `Pick a saved order`, selected whenever nothing is picked;
+  with no orders it reads `No saved orders` and is disabled; on the browser page, if the list
+  cannot be fetched, it reads `Saved orders unavailable` and is disabled. An item reads `{n} ·
+  {D Mon YYYY or —} · {open or cancelled} · {money} · {P001 × 58, … +k more}`, with the first two
+  lines and `+k more` for the rest, for example `2 · 3 Dec 2026 · cancelled · $199.90 · P003 ×
+  10`. The date is formatted by a fixed formatter on each screen with English month names, never
+  the Windows or browser locale. Picking an item puts its number in Order number and loads the
+  order as Load order does, then the drop-down returns to the prompt. The list is fetched again
+  when the customer changes, after a save that stored an order, a saved amendment, a cancel, and
+  a Load that answered. On the browser page the fetch locks the page like any order request.
+- **Decided during the build.** A date is shown as `D Mon YYYY` only when it is exactly `YYYY-MM-DD`
+  with month 1 to 12 and day 1 to 31; anything else (an older or hand-edited value) is shown as an
+  em dash, the same as no date, rather than guessed at. (A controller ruling during the build, not
+  in the design.)
+- **Scenarios.** `spec/order-scenarios.json` now holds 30 scenarios, with a new step kind, `list`
+  (the route above; on Delphi `--orders <customerId>`). OS-28 (newest date first, not newest
+  number), OS-29 (same date: higher number first, cancelled orders stay listed) and OS-30 (a
+  customer's list holds only that customer's orders, an empty list, and an unknown customer) are
+  new; OS-01 to OS-27 and the 102 cases are unchanged, and the checker prints, for example,
+  `csharp: 102/102 cases, 30/30 scenarios`. That an amendment keeps the date, and that the
+  orders of an older file are listed with no date, are proven by unit tests in each stack, not by
+  scenarios (scenarios start from an empty file, and an amendment step would move demo 8's set).
+- **Demo 10** (C#, port 5193, `./scripts/demo-listed-by-number-bug.ps1`): the list is ordered by
+  order number alone, newest number first. 1 scenario step is expected to fail (OS-28.4), 10
+  fields in all, and all 102 cases still pass; OS-29 and OS-30 are unaffected. The expectation
+  file is `spec/demo-listed-by-number-expected.json`.
+
+The rules, scenarios and API contract are in
+[docs/superpowers/specs/2026-12-05-saved-orders-list-design.md](docs/superpowers/specs/2026-12-05-saved-orders-list-design.md).
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -475,6 +534,20 @@ adds $27.00.` and `Preview of order 1: nothing was saved.`:
 
 ![Browser page (C# backend) showing a preview of order 1, P001 55 to 58: nothing was saved](docs/screenshots/web-amendment-preview.jpg)
 
+For release 10, the saved orders list on each screen. The Delphi form has customer C002 and the
+Saved orders drop-down closed, showing its item `2 · 3 Dec 2026 · cancelled · $199.90 · P003 × 10`
+(the line grid is empty and no order is loaded). The driver staged this state: it set the item
+with `CB_SETCURSEL` and did not load it, which normal use never reaches, because a pick loads the
+order and puts the prompt back:
+
+![Delphi desktop app showing the Saved orders drop-down closed on order 2, 3 Dec 2026, cancelled, $199.90, P003 x 10](docs/screenshots/delphi-saved-orders.png)
+
+The browser page, on the C# backend, after picking order 3 from the list: the drop-down is back on
+`Pick a saved order` and order 3 is loaded below it (`Amending order 3 (1 line)`, one P001 line of
+15, Order number 3):
+
+![Browser page (C# backend) with the Saved orders drop-down back on its prompt and order 3 loaded](docs/screenshots/web-saved-orders.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -491,6 +564,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-held-order-saved-bug.ps1
 ./scripts/demo-own-order-counted-bug.ps1
 ./scripts/demo-preview-saves-bug.ps1
+./scripts/demo-listed-by-number-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -501,11 +575,12 @@ an API started with `--allow-reset` and a scratch database, for example
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
-scenarios, and stops the APIs again (also on failure), then runs all nine failure demonstrations. The APIs run
+scenarios, and stops the APIs again (also on failure), then runs all ten failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
-for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total. It refuses to start
-if port 5101, 5102 or 5194 to 5199 is already in use, so stop any API you started manually first.
+for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total, and for `--orders` without `--db`,
+with `--save` after it, or with `--save` before it. It refuses to start
+if port 5101, 5102 or 5193 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -618,10 +693,59 @@ shared cases detect that one mistake; none shows they detect every possible one.
   previewed at 60, then a save of P001 × 20): the preview stored the 60, so the save is held for
   stock (`0 available, 60 on open orders`) instead of approved as order 2, and OS-27.4 reads
   order 1 back as 60 cartons, not 40.
+- **Demo 10, `./scripts/demo-listed-by-number-bug.ps1` (C#, port 5193):** the one line that orders
+  the saved orders list (`" ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC,
+  l.line_no"`) becomes `" ORDER BY o.order_id DESC, l.line_no"`, so the list is newest number
+  first and ignores the date. 1 scenario step is expected to fail (OS-28.4), 10 fields in all
+  (the order id, date, total and the line's product and quantity of the first two elements), and
+  all 102 cases still pass. The headline step is OS-28.4 (three saves of C002 on 1, 3 and 2
+  December 2026): the list should read orders 2, 3, 1, but under the bug it reads 3, 2, 1.
+  OS-29 (same date) and OS-30 are unaffected.
 
 ## Measured results
 
-Release 9, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+Release 10, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 581 s) on commit 032e713
+(the key fix commit, on top of the fix commit that makes the drop-down load only on a deliberate pick; only this
+measured-results edit was uncommitted at the time):
+
+- the checker's self-test passed
+- the Delphi CLI steps (the nine of release 9, and `--orders` without `--db`, `--save` after
+  `--orders`, and `--save` before `--orders`, the last two with a scratch `--db`) passed, each
+  asserting exit code 1 (twelve steps)
+- delphi: 102/102 cases, 30/30 scenarios
+- csharp: 102/102 cases, 30/30 scenarios
+- rust: 102/102 cases, 30/30 scenarios
+- unit tests: DUnitX 253 passed, xUnit 439 passed, cargo 108 + 70 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 5 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 cases, 30/30 scenarios` and
+  `Demo passed: exactly the expected 2 cases failed`.
+- `demo-held-order-saved-bug.ps1` printed `csharp: 102/102 cases, 24/30 scenarios` and
+  `Demo passed: exactly the expected 12 steps failed`.
+- `demo-own-order-counted-bug.ps1` printed `rust: 102/102 cases, 20/30 scenarios` and
+  `Demo passed: exactly the expected 15 steps failed`.
+- `demo-preview-saves-bug.ps1` printed `delphi: 102/102 cases, 28/30 scenarios` and
+  `Demo passed: exactly the expected 6 steps failed`.
+- `demo-listed-by-number-bug.ps1` printed `csharp: 102/102 cases, 29/30 scenarios` and
+  `Demo passed: exactly the expected 1 steps failed`. For OS-28.4 (the list of C002 after saves on
+  1, 3 and 2 December 2026) it reported ten failing fields, all in the first two elements:
+  - `body[0].orderId: expected 2, actual 3` and `body[1].orderId: expected 3, actual 2`
+  - `body[0].orderDate: expected "2026-12-03", actual "2026-12-02"` and `body[1].orderDate`
+    swapped likewise
+  - the total and the line's product and quantity of both elements, also swapped
+- Nothing was left listening on ports 5101, 5102 or 5193 to 5199 afterwards, and no `*.db` file
+  appeared in `data/`.
+
+Release 9 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 499 s) on commit 00827bb
 (the fix commit that follows the whole-branch review; the branch head before this README commit,
 so only this measured-results edit was uncommitted at the time):
@@ -968,7 +1092,31 @@ a headless browser (Edge) against both backends, were driven by script through t
 checks of the two screens are still to be done by Dmitry. The screenshots show one preview each,
 the 55 to 58 addition of OS-23; the other scenarios reach the screens only through the API checks.
 
+Not proven for release 10: Delphi and all ten demos were run on this machine only (CI runs C# and
+Rust); hosted CI has not yet run on release 10. The Delphi form (through window messages) and the
+browser page (in headless Edge, against both the C# and the Rust backend, with identical results)
+were driven by script through the saved orders list; hand checks of the two screens are still to
+be done by Dmitry. A pick loads an order only when it is deliberate: a click on an item or Enter
+in the open list, or, on the form, the driver's selection change on the closed control. Keyboard
+and mouse-wheel use of the drop-down cannot be driven by the scripted messages the Delphi form
+check is allowed to send, so it is left for Dmitry's hand check: on the closed control the
+arrow keys (Left and Right too), Home, End and Page keys should open the list instead of moving
+the selection, a typed letter or digit should do nothing, the wheel should do nothing, moving
+or typing inside the open list should load nothing, and Enter or a click should load exactly
+one order. On the page, a headless Edge check (Chrome DevTools Protocol key events)
+showed that ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp and PageDown, the
+characters 2 and a, and Space on the focused closed select leave it on its prompt and make no
+`/api/orders/` request (a plain select given ArrowRight, 2 or a moves and fires `change`; given
+Space it does not change, it opens its list, so Space is left alone on the page), that a programmatic pick (value set, `change` dispatched) loads, and
+that the page stays locked until the latest of two overlapping list requests has answered. It did
+not show the native popup itself (a headless browser does not draw it), so the keys inside the
+open list are also left for the hand check.
+The screenshots show one state each, with the drop-down closed (the Delphi one staged by the
+driver, as its caption says); the scenarios OS-28 to OS-30 reach the screens only
+through the API checks. That an amendment keeps its order's date, and that an older file's orders
+are listed with no date, are shown by unit tests, not by the shared scenarios.
+
 ## Later releases
 
-Not part of releases 1 to 9, and out of scope for now: editing customers, invoices or payments,
+Not part of releases 1 to 10, and out of scope for now: editing customers, invoices or payments,
 authentication and deployment.

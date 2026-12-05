@@ -108,6 +108,42 @@
     return "Preview of order " + orderId + ": nothing was saved.";
   }
 
+  var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var LIST_SEP = " \u00B7 ";
+
+  // "2026-12-03" -> "3 Dec 2026". Only exactly 4 digits, "-", 2 digits, "-", 2 digits (ASCII, no
+  // spaces, signs or hex) with month 1-12 and day 1-31 reads as a date; anything else, including
+  // null and "", is an em dash. English month names from a fixed list, never the browser locale.
+  // The Delphi form applies the same rule.
+  function orderDateText(iso) {
+    var dash = "\u2014";
+    if (typeof iso !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(iso)) return dash;
+    var month = parseInt(iso.substr(5, 2), 10);
+    var day = parseInt(iso.substr(8, 2), 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return dash;
+    return day + " " + MONTH_NAMES[month - 1] + " " + iso.substr(0, 4);
+  }
+
+  // The first two lines as "P001 x 58, P003 x 5" (U+00D7), then " +k more" for the rest.
+  function savedLinesText(orderLines) {
+    var shown = orderLines.slice(0, 2).map(function (l) {
+      return l.productId + " \u00D7 " + l.quantity;
+    }).join(", ");
+    if (orderLines.length > 2) shown += " +" + (orderLines.length - 2) + " more";
+    return shown;
+  }
+
+  // One item of the Saved orders drop-down:
+  // "3 . 3 Dec 2026 . open . $199.90 . P003 x 10" (U+00B7 between the parts).
+  function savedOrderText(order) {
+    return [String(order.orderId), orderDateText(order.orderDate), order.cancelled ? "cancelled" : "open",
+      formatMoney(order.orderTotalCents), savedLinesText(order.lines)].join(LIST_SEP);
+  }
+
+  var PICK_SAVED_TEXT = "Pick a saved order";
+  var NO_SAVED_TEXT = "No saved orders";
+  var SAVED_UNAVAILABLE_TEXT = "Saved orders unavailable";
+
   var INVALID_QUANTITY_TEXT =
     "Enter a whole quantity from 1 to 9999. Lines for the same product must add up to 9999 or less.";
   var INVALID_DATE_TEXT = "Enter a valid date (YYYY-MM-DD).";
@@ -130,7 +166,7 @@
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
       cancelledMessage: cancelledMessage, cancelConfirmMessage: cancelConfirmMessage,
-      notFoundMessage: notFoundMessage,
+      notFoundMessage: notFoundMessage, orderDateText: orderDateText, savedOrderText: savedOrderText,
       orderGoneMessage: orderGoneMessage, previewMessage: previewMessage, localDateString: localDateString, errorText: errorText
     };
     return;
@@ -161,6 +197,7 @@
 
   var els = {
     customer: document.getElementById("customer"),
+    savedOrders: document.getElementById("saved-orders"),
     summary: document.getElementById("summary"),
     product: document.getElementById("product"),
     breaks: document.getElementById("breaks"),
@@ -397,16 +434,25 @@
   }
 
   var busy = false;
+  var lockCount = 0; // requests that hold the page; busy is true while any does
+  var savedOrdersToken = 0; // bumped by every refresh, so only the latest answer is shown
 
   // Save order, Save amendment, Cancel order, Load order and the preview (Check with an order
   // loaded) block the page until their answer
   // has been handled, as the Delphi form does during the call: every input and button is
   // disabled (the form's fieldset and the backend switch), so the answer always applies to the
   // screen it was sent from.
+  // A counter, not a flag: overlapping requests (a list request and a Load answer) each hold the
+  // lock, and the page unlocks only when the last one lets go.
+  function holdBusy(on) {
+    lockCount = Math.max(0, lockCount + (on ? 1 : -1));
+    busy = lockCount > 0;
+  }
+
   function blockPage(on) {
-    busy = on;
-    els.controls.disabled = on;
-    Array.prototype.forEach.call(els.buttons, function (b) { b.disabled = on; });
+    holdBusy(on);
+    els.controls.disabled = busy;
+    Array.prototype.forEach.call(els.buttons, function (b) { b.disabled = busy; });
     updateButtons();
   }
 
@@ -419,6 +465,7 @@
     customersError = "";
     els.customer.textContent = "";
     els.summary.textContent = "";
+    showSavedOrders(null);
     updateButtons();
     loadProducts();
 
@@ -444,10 +491,58 @@
         if (!els.customer.value && list.length) els.customer.value = list[0].id;
         renderSummary();
         updateButtons();
+        refreshSavedOrders();
       }, function () {
         if (token !== loadToken) return;
         customersFailed(notReachable(used));
       });
+  }
+
+  // Fills the Saved orders drop-down: a non-empty list shows the prompt and the orders; an empty
+  // list (or null, nothing to show) the disabled "No saved orders"; unavailable the disabled
+  // "Saved orders unavailable". The drop-down always ends on its first option.
+  function showSavedOrders(list, unavailable) {
+    els.savedOrders.textContent = "";
+    function add(value, text) {
+      var opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = text;
+      els.savedOrders.appendChild(opt);
+    }
+    if (unavailable) {
+      add("", SAVED_UNAVAILABLE_TEXT);
+    } else if (!list || list.length === 0) {
+      add("", NO_SAVED_TEXT);
+    } else {
+      add("", PICK_SAVED_TEXT);
+      list.forEach(function (o) { add(String(o.orderId), savedOrderText(o)); });
+    }
+    els.savedOrders.selectedIndex = 0;
+    els.savedOrders.disabled = !!unavailable || !list || list.length === 0;
+  }
+
+  // Fetches the selected customer's saved orders (an order request: the page is locked until
+  // the answer is handled). Any failure - not 200, unreachable, not a list - shows
+  // "Saved orders unavailable" and changes nothing else.
+  function refreshSavedOrders() {
+    var used = backend;
+    var customerId = els.customer.value;
+    var token = ++savedOrdersToken;
+    if (!customerId) { showSavedOrders(null); return; }
+    blockPage(true);
+
+    function finish(list) {
+      // Only the latest request shows its answer; every request lets go of its own lock.
+      if (token === savedOrdersToken) showSavedOrders(list, !list);
+      blockPage(false);
+    }
+    fetch(BACKENDS[used].base + "/api/customers/" + encodeURIComponent(customerId) + "/orders")
+      .then(function (r) {
+        if (r.status !== 200) return null;
+        return r.json().catch(function () { return null; });
+      })
+      .then(function (list) { finish(Array.isArray(list) ? list : null); },
+        function () { finish(null); });
   }
 
   function customersFailed(text) {
@@ -518,6 +613,7 @@
           // A saved order or amendment stays loaded, with the saved lines as the new original.
           if (b.saved) loadOrderForAmendment(b.orderId, b.result.lines);
           showSaved(savedMessage(b, isAmendment));
+          if (b.saved) refreshSavedOrders();
         } else if (gone) {
           showSaved(gone);
           cancelAmendment();
@@ -558,9 +654,11 @@
         if (res.status === 200 && b && b.cancelled === true) {
           showSaved(cancelledMessage(orderId, false));
           cancelAmendment();
+          refreshSavedOrders();
         } else if (gone) {
           showSaved(gone);
           cancelAmendment();
+          refreshSavedOrders();
         } else {
           showError(errorText(res.status, b && b.error));
         }
@@ -611,6 +709,7 @@
           }
           if (!orderDataAvailable(b)) {
             showSaved("Cannot load order " + b.orderId + ": it refers to data that is no longer available.");
+            refreshSavedOrders();
             return;
           }
           els.customer.value = b.customerId;
@@ -627,8 +726,10 @@
           } else {
             loadOrderForAmendment(b.orderId, b.lines);
           }
+          refreshSavedOrders();
         } else if (res.status === 404) {
           showSaved(notFoundMessage(text));
+          refreshSavedOrders();
         } else {
           showError(errorText(res.status, b && b.error));
         }
@@ -687,7 +788,7 @@
     if (busy || !customerId) return;
     clearResult();
     sentChange = changeToken;
-    busy = true;
+    holdBusy(true);
     updateButtons();
 
     var payload = { customerId: customerId, asOfDate: asOfDate };
@@ -710,7 +811,7 @@
         });
       })
       .then(function (res) {
-        busy = false;
+        holdBusy(false);
         updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         var err = res.body && res.body.error;
@@ -720,7 +821,7 @@
           showError(errorText(res.status, err));
         }
       }, function () {
-        busy = false;
+        holdBusy(false);
         updateButtons();
         if (token !== loadToken || sentChange !== changeToken) return;
         showError(notReachable(used));
@@ -760,7 +861,32 @@
   els.orderNumber.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); runLoad(); }
   });
-  els.customer.addEventListener("change", function () { cancelAmendment(); renderSummary(); clearResult(); });
+  els.customer.addEventListener("change", function () {
+    cancelAmendment(); renderSummary(); clearResult(); refreshSavedOrders();
+  });
+  // On the closed drop-down the arrow, Home, End and Page keys open the list instead of moving
+  // the selection, because a move would be a pick and would load the order. A typed character
+  // (type-ahead) would also move it, so it is swallowed without opening the list; Space is left
+  // alone because it opens the list rather than changing the value. Alt+Down and F4 are left
+  // alone. Only a click or Enter in the open list (or a script) fires "change".
+  els.savedOrders.addEventListener("keydown", function (e) {
+    if (e.altKey) return;
+    if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey) { e.preventDefault(); return; }
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].indexOf(e.key) === -1) return;
+    e.preventDefault();
+    try {
+      if (typeof els.savedOrders.showPicker === "function") els.savedOrders.showPicker();
+    } catch (err) { /* the picker cannot open here; the key still does not move the selection */ }
+  });
+  // Picking a saved order puts its number in the box and loads it as Load order does; the
+  // drop-down goes back to its prompt.
+  els.savedOrders.addEventListener("change", function () {
+    var picked = els.savedOrders.value;
+    els.savedOrders.selectedIndex = 0;
+    if (picked === "" || busy) return;
+    els.orderNumber.value = picked;
+    runLoad();
+  });
   els.partial.addEventListener("change", clearResult);
   els.asOf.addEventListener("input", clearResult);
   els.asOf.addEventListener("change", clearResult);

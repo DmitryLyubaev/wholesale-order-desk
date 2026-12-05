@@ -7,6 +7,7 @@ interface
 
 uses
   System.Classes,
+  System.Types,
   Vcl.ComCtrls,
   Vcl.Controls,
   Vcl.Forms,
@@ -50,6 +51,8 @@ type
     lblSaved: TLabel;
     btnSave: TButton;
     btnCancelOrder: TButton;
+    lblSavedOrders: TLabel;
+    cbSavedOrders: TComboBox;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure cbCustomerChange(Sender: TObject);
@@ -63,6 +66,12 @@ type
     procedure btnSaveClick(Sender: TObject);
     procedure btnLoadOrderClick(Sender: TObject);
     procedure btnCancelOrderClick(Sender: TObject);
+    procedure cbSavedOrdersChange(Sender: TObject);
+    procedure cbSavedOrdersCloseUp(Sender: TObject);
+    procedure cbSavedOrdersKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure cbSavedOrdersKeyPress(Sender: TObject; var Key: Char);
+    procedure cbSavedOrdersMouseWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer;
+      MousePos: TPoint; var Handled: Boolean);
   private
     FCustomers: TArray<TCustomer>;
     FProducts: TArray<TProduct>;
@@ -71,7 +80,10 @@ type
     FOriginalLines: TArray<TOrderLineInput>;
     FStore: TOrderStore;
     FLoadedOrderId: Int64;
+    FSavedOrders: TArray<TListedOrder>;
     procedure ClearResult;
+    procedure RefreshSavedOrders;
+    procedure PickSavedOrder;
     procedure UpdateAmendButton;
     procedure UpdateSaveButton;
     function TryRunSave(Preview: Boolean; out Priced: TPricingResult;
@@ -96,13 +108,18 @@ implementation
 {$R *.dfm}
 
 uses
+  Winapi.Windows,
   System.SysUtils,
   System.UITypes,
   Vcl.Dialogs,
   Vcl.Graphics,
   IsoDates,
+  OrderListText,
   CustomerData,
   ProductData;
+
+type
+  TControlCracker = class(TControl);
 
 const
   InvalidTotalMessage = 'Enter an amount greater than zero, like 2500.00 (up to two decimals).';
@@ -110,6 +127,9 @@ const
     'Lines for the same product must add up to 9999 or less.';
   BreakSeparator = ' ' + #$00B7 + ' ';
   StoreErrorMessage = 'The order store could not be read or written: ';
+  PickSavedOrderText = 'Pick a saved order';
+  NoSavedOrdersText = 'No saved orders';
+  SavedOrdersUnavailableText = 'Saved orders unavailable';
 
 function PlainTotal(Cents: Int64): string;
 begin
@@ -156,6 +176,8 @@ begin
       MessageDlg('The order store could not be opened: ' + E.Message, mtError, [mbOK], 0);
     end;
   end;
+  { OnMouseWheel is protected in TControl and not published by TComboBox, so it is set here. }
+  TControlCracker(cbSavedOrders).OnMouseWheel := cbSavedOrdersMouseWheel;
   for I := 0 to High(FCustomers) do
     cbCustomer.Items.Add(FCustomers[I].Name + ' (' + FCustomers[I].Id + ')');
   if cbCustomer.Items.Count > 0 then
@@ -165,6 +187,7 @@ begin
   if cbProduct.Items.Count > 0 then
     cbProduct.ItemIndex := 0;
   dtAsOf.Date := Date;
+  RefreshSavedOrders;
   ShowBreaks;
   ShowSummary;
   ClearResult;
@@ -174,6 +197,106 @@ end;
 procedure TfrmMain.FormDestroy(Sender: TObject);
 begin
   FStore.Free;
+end;
+
+procedure TfrmMain.RefreshSavedOrders;
+var
+  I: Integer;
+  Unavailable: Boolean;
+begin
+  SetLength(FSavedOrders, 0);
+  Unavailable := FStore = nil;
+  cbSavedOrders.Items.BeginUpdate;
+  try
+    cbSavedOrders.Items.Clear;
+    if (FStore <> nil) and (cbCustomer.ItemIndex >= 0) then
+    try
+      FSavedOrders := FStore.ListOrders(FCustomers[cbCustomer.ItemIndex].Id);
+    except
+      on E: Exception do
+      begin
+        SetLength(FSavedOrders, 0);
+        Unavailable := True;
+        MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+      end;
+    end;
+    if Unavailable then
+      cbSavedOrders.Items.Add(SavedOrdersUnavailableText)
+    else if Length(FSavedOrders) = 0 then
+      cbSavedOrders.Items.Add(NoSavedOrdersText)
+    else
+    begin
+      cbSavedOrders.Items.Add(PickSavedOrderText);
+      for I := 0 to High(FSavedOrders) do
+        cbSavedOrders.Items.Add(SavedOrderText(FSavedOrders[I]));
+    end;
+  finally
+    cbSavedOrders.Items.EndUpdate;
+  end;
+  cbSavedOrders.ItemIndex := 0;
+  cbSavedOrders.Enabled := Length(FSavedOrders) > 0;
+end;
+
+{ Loads the order the drop-down is on, then puts the drop-down back on its prompt. It acts only
+  when an order is selected, so a second call (a click sends both CBN_SELCHANGE and
+  CBN_CLOSEUP) loads nothing. }
+procedure TfrmMain.PickSavedOrder;
+var
+  Index: Integer;
+begin
+  Index := cbSavedOrders.ItemIndex;
+  if (Index < 1) or (Index > Length(FSavedOrders)) then
+    Exit;
+  edOrderNumber.Text := IntToStr(FSavedOrders[Index - 1].OrderId);
+  btnLoadOrderClick(btnLoadOrder);
+  cbSavedOrders.ItemIndex := 0;
+end;
+
+{ A pick is deliberate: a click or Enter in the open list (OnCloseUp), or a selection change
+  on the closed control (the scripted driver's CB_SETCURSEL and CBN_SELCHANGE). Moving inside
+  the open list loads nothing. }
+procedure TfrmMain.cbSavedOrdersChange(Sender: TObject);
+begin
+  if cbSavedOrders.DroppedDown then
+    Exit;
+  PickSavedOrder;
+end;
+
+procedure TfrmMain.cbSavedOrdersCloseUp(Sender: TObject);
+begin
+  PickSavedOrder;
+end;
+
+{ On the closed control the arrow (including Left and Right), Home, End and Page keys open the
+  list instead of changing the selection. Alt+Down and F4 already open it and are left alone. }
+procedure TfrmMain.cbSavedOrdersKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if cbSavedOrders.DroppedDown or (ssAlt in Shift) then
+    Exit;
+  case Key of
+    VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT:
+      begin
+        cbSavedOrders.DroppedDown := True;
+        Key := 0;
+      end;
+  end;
+end;
+
+{ On the closed control a typed character would jump to the item that starts with it, which is a
+  selection change and so a pick. It is swallowed and does not open the list. Enter, Tab and
+  Esc are below ' ' and pass. Inside the open list OnChange is ignored while DroppedDown, so
+  type-ahead there only moves the highlight; the pick still happens at OnCloseUp. }
+procedure TfrmMain.cbSavedOrdersKeyPress(Sender: TObject; var Key: Char);
+begin
+  if (not cbSavedOrders.DroppedDown) and (Key >= ' ') then
+    Key := #0;
+end;
+
+procedure TfrmMain.cbSavedOrdersMouseWheel(Sender: TObject; Shift: TShiftState;
+  WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
+begin
+  if not cbSavedOrders.DroppedDown then
+    Handled := True;
 end;
 
 procedure TfrmMain.ClearResult;
@@ -399,6 +522,7 @@ begin
   CancelAmendment;
   ShowSummary;
   ClearResult;
+  RefreshSavedOrders;
 end;
 
 procedure TfrmMain.dtAsOfChange(Sender: TObject);
@@ -641,6 +765,7 @@ begin
       SavedLines[I].QuantityText := IntToStr(Outcome.Result.Lines[I].Quantity);
     end;
     AmendLoadedOrder(Outcome.OrderId, SavedLines);
+    RefreshSavedOrders;
   end
   else if FLoadedOrderId > 0 then
     lblSaved.Caption := 'Not saved: the amendment is held.'
@@ -680,6 +805,7 @@ begin
       lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.'
     else
       lblSaved.Caption := 'No order ' + edOrderNumber.Text + '.';
+    RefreshSavedOrders;
     Exit;
   end;
   { Refuse before touching the form when the order refers to a customer or product that
@@ -702,6 +828,7 @@ begin
   begin
     lblSaved.Caption := 'Cannot load order ' + IntToStr(OrderId) +
       ': it refers to data that is no longer available.';
+    RefreshSavedOrders;
     Exit;
   end;
   { Set the customer first: changing it through the combo box cancels an amendment. }
@@ -733,6 +860,7 @@ begin
   ClearResult;
   if Stored.Cancelled then
     lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is cancelled.';
+  RefreshSavedOrders;
 end;
 
 procedure TfrmMain.btnCancelOrderClick(Sender: TObject);
@@ -768,6 +896,7 @@ begin
   end;
   { The amendment ends; the customer and lines stay. }
   CancelAmendment;
+  RefreshSavedOrders;
 end;
 
 end.
