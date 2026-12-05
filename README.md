@@ -851,10 +851,10 @@ shared cases detect that one mistake; none shows they detect every possible one.
 ## Measured results
 
 Release 11, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
-host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, about 738 s, from the
-background job's start to the last line of its log) on commit e77c442 (the branch head before
-this README commit; the `check-all.ps1` change that adds demo 11 and the two `--dispatch` steps was
-uncommitted at the time):
+host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 745 s, measured as the
+wall-clock time between `Get-Date` taken just before and just after the command, started in a
+background job) on commit 66e1c10 (the final-review fix commit; the working tree was clean
+except for this measured-results edit):
 
 - the checker's self-test passed
 - the Delphi CLI steps (the twelve of release 10, and `--dispatch` without `--db` and `--dispatch`
