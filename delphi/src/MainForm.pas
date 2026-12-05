@@ -996,6 +996,11 @@ begin
         lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is cancelled.';
         CancelAmendment;
       end;
+    drNotFound:
+      begin
+        lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.';
+        CancelAmendment;
+      end;
   else
     { The refusal's message; the order stays loaded. }
     lblSaved.Caption := Refusal;

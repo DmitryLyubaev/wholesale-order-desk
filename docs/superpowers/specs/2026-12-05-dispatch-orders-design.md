@@ -242,6 +242,9 @@ Unchanged apart from counting dispatched orders as above.
 - A dispatch answered with an error shows the API's message (Delphi: the same message from its
   own units) and leaves the order loaded, except `ORDER_CANCELLED` and `ORDER_DISPATCHED`,
   which show `Order {n} is cancelled.` or `Order {n} is dispatched.` and end the amendment.
+  Amendment (5 December 2026, from the final review): `ORDER_NOT_FOUND` is a third exception,
+  showing `No order {n}.` and ending the amendment, as both screens' Cancel and Save amendment
+  already do.
 - **Loading a dispatched order** fills in its customer and lines but does not start an
   amendment, and shows `Order {n} is dispatched.` Save order then saves those lines as a new
   order.

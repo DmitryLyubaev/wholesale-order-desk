@@ -526,8 +526,8 @@ An order is now saved, amended, cancelled or dispatched.
   lines the clerk has edited since loading it. On success the lines are refilled from the answer,
   so they show exactly what shipped, the screen shows `Order {n} dispatched.`, the amendment
   ends, and the customer stays. An error shows the message and leaves the order loaded, except
-  `ORDER_CANCELLED` and `ORDER_DISPATCHED`, which show `Order {n} is cancelled.` or `Order {n} is
-  dispatched.` and end the amendment; an amend, preview or cancel answered `ORDER_DISPATCHED`
+  `ORDER_CANCELLED`, `ORDER_DISPATCHED` and `ORDER_NOT_FOUND`, which show `Order {n} is
+  cancelled.`, `Order {n} is dispatched.` or `No order {n}.` and end the amendment; an amend, preview or cancel answered `ORDER_DISPATCHED`
   does the same. Loading a dispatched order fills in its customer and lines without starting an
   amendment and shows `Order {n} is dispatched.`; Save order then saves those lines as a new
   order. The Saved orders list's state word is now `open`, `cancelled` or `dispatched`. The

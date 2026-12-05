@@ -285,7 +285,7 @@ var
   function InvalidAsOfDate: Integer;
   begin
     WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
-      'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
+      'As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.'));
     Result := 2;
   end;
 
@@ -494,7 +494,7 @@ begin
     if not TryParseIsoDate(Req.AsOfText, AsOf) then
     begin
       WriteUtf8(ErrorToJson('INVALID_AS_OF_DATE',
-        'As-of date must be a real calendar date written YYYY-MM-DD, for example 2026-12-01.'));
+        'As-of date must be a real calendar date written YYYY-MM-DD, such as 2026-12-01.'));
       Exit(2);
     end;
   end

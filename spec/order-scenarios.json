@@ -19,6 +19,11 @@
       "date": "2026-12-05",
       "release": 11,
       "summary": "dispatchDate (null) added to reads and lists of OS-01..OS-30; OS-31..OS-39 added, with the dispatch step kind."
+    },
+    {
+      "date": "2026-12-05",
+      "release": 11,
+      "summary": "OS-39 gained one step after its dispatch-of-a-cancelled-order step: the same dispatch with asOfDate 2026-11-30 (before order 2's date) is still 409 ORDER_CANCELLED, so the state rule is shown to come before the date rule. Nothing else changed."
     }
   ],
   "scenarios": [
@@ -5693,6 +5698,15 @@
           "action": "dispatch",
           "orderId": 2,
           "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_CANCELLED"
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 2,
+          "asOfDate": "2026-11-30",
           "expect": {
             "status": 409,
             "errorCode": "ORDER_CANCELLED"
