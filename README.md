@@ -894,6 +894,11 @@ except for this measured-results edit):
 - Nothing was left listening on ports 5101, 5102 or 5192 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
+Hosted CI, release 11: GitHub Actions runs 47495073603 (push) and 47495101893 (pull request) on
+commit ae2a9b6 and run 47495932014 on its merge to main (commit f402ad4), 5 December 2026, all
+passed both jobs on ubuntu-latest; each run printed `csharp: 102/102 cases, 39/39 scenarios`
+and `rust: 102/102 cases, 39/39 scenarios`.
+
 Release 10 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 581 s) on commit 032e713
 (the key fix commit, on top of the fix commit that makes the drop-down load only on a deliberate pick; only this
@@ -1313,7 +1318,8 @@ through the API checks. That an amendment keeps its order's date, and that an ol
 are listed with no date, are shown by unit tests, not by the shared scenarios.
 
 Not proven for release 11: Delphi and all eleven demos were run on this machine only (CI runs C#
-and Rust); hosted CI has not yet run on release 11. The screens were driven by script: the Delphi
+and Rust); hosted CI ran on the release 11 pull request and its merge, and both jobs passed (see
+above). The screens were driven by script: the Delphi
 form through window messages and the browser page by a browser script, through dispatching an order
 and loading a dispatched one. Hand checks of the two screens are still to be done by Dmitry. The
 screenshots show one state each: the Delphi one is staged by the form driver (it answers the
