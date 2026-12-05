@@ -80,6 +80,17 @@
     return "Order " + orderId + (already ? " is cancelled." : " cancelled.");
   }
 
+  // Message line for a dispatched order: just dispatched by this page, or already dispatched
+  // (loaded, or answered ORDER_DISPATCHED by an amend, a preview, a cancel or a dispatch).
+  function dispatchedMessage(orderId, already) {
+    return "Order " + orderId + (already ? " is dispatched." : " dispatched.");
+  }
+
+  // Question asked before Dispatch order sends anything; dispatching cannot be undone.
+  function dispatchConfirmMessage(orderId) {
+    return "Dispatch order " + orderId + "? It cannot be undone.";
+  }
+
   // Question asked before Cancel order sends anything; cancelling cannot be undone.
   function cancelConfirmMessage(orderId) {
     return "Cancel order " + orderId + "? It cannot be undone.";
@@ -93,12 +104,13 @@
     return "No order " + (valid ? String(Number(text)) : text) + ".";
   }
 
-  // Message line when an amend, a preview or a cancel finds the loaded order cancelled (409
-  // ORDER_CANCELLED) or no longer stored (404 ORDER_NOT_FOUND, only after a reset); either
+  // Message line when an amend, a preview, a cancel or a dispatch finds the loaded order
+  // cancelled (409 ORDER_CANCELLED), dispatched (409 ORDER_DISPATCHED) or no longer stored (404 ORDER_NOT_FOUND, only after a reset); either
   // ends the amendment. Null for any other answer.
   function orderGoneMessage(orderId, status, err) {
     var code = err && err.code;
     if (status === 409 && code === "ORDER_CANCELLED") return cancelledMessage(orderId, true);
+    if (status === 409 && code === "ORDER_DISPATCHED") return dispatchedMessage(orderId, true);
     if (status === 404 && code === "ORDER_NOT_FOUND") return notFoundMessage(String(orderId));
     return null;
   }
@@ -133,10 +145,16 @@
     return shown;
   }
 
+  // State word of a listed order: cancelled, dispatched (it has a dispatch date) or open.
+  function orderStateText(order) {
+    if (order.cancelled) return "cancelled";
+    return typeof order.dispatchDate === "string" ? "dispatched" : "open";
+  }
+
   // One item of the Saved orders drop-down:
   // "3 . 3 Dec 2026 . open . $199.90 . P003 x 10" (U+00B7 between the parts).
   function savedOrderText(order) {
-    return [String(order.orderId), orderDateText(order.orderDate), order.cancelled ? "cancelled" : "open",
+    return [String(order.orderId), orderDateText(order.orderDate), orderStateText(order),
       formatMoney(order.orderTotalCents), savedLinesText(order.lines)].join(LIST_SEP);
   }
 
@@ -166,6 +184,7 @@
       formatMoney: formatMoney, plainMoney: plainMoney, formatProduct: formatProduct,
       formatShipment: formatShipment, formatAmendment: formatAmendment, savedMessage: savedMessage,
       cancelledMessage: cancelledMessage, cancelConfirmMessage: cancelConfirmMessage,
+      dispatchedMessage: dispatchedMessage, dispatchConfirmMessage: dispatchConfirmMessage,
       notFoundMessage: notFoundMessage, orderDateText: orderDateText, savedOrderText: savedOrderText,
       orderGoneMessage: orderGoneMessage, previewMessage: previewMessage, localDateString: localDateString, errorText: errorText
     };
@@ -215,6 +234,7 @@
     orderNumber: document.getElementById("order-number"),
     loadOrder: document.getElementById("load-order"),
     cancelOrder: document.getElementById("cancel-order"),
+    dispatchOrder: document.getElementById("dispatch-order"),
     saved: document.getElementById("saved"),
     asOf: document.getElementById("asOf"),
     check: document.getElementById("check"),
@@ -265,8 +285,8 @@
   }
 
   // Save needs lines, and either a loaded order or no amendment at all
-  // (a manual amendment from the Amend button cannot be saved). Cancel order needs a loaded
-  // order. With a saved order loaded, Check previews the amendment (nothing is saved) and is
+  // (a manual amendment from the Amend button cannot be saved). Cancel order and Dispatch order
+  // need a loaded order. With a saved order loaded, Check previews the amendment (nothing is saved) and is
   // available exactly when Save amendment is, because a plain check would count the loaded
   // order itself as open.
   function updateButtons() {
@@ -274,6 +294,7 @@
     els.save.disabled = busy || lines.length === 0 || (!!originalLines && loadedOrderId === 0);
     els.check.disabled = busy || customers.length === 0 || (loadedOrderId > 0 && els.save.disabled);
     els.cancelOrder.disabled = busy || loadedOrderId === 0;
+    els.dispatchOrder.disabled = els.cancelOrder.disabled;
   }
 
   function updateAmendButton() {
@@ -437,7 +458,7 @@
   var lockCount = 0; // requests that hold the page; busy is true while any does
   var savedOrdersToken = 0; // bumped by every refresh, so only the latest answer is shown
 
-  // Save order, Save amendment, Cancel order, Load order and the preview (Check with an order
+  // Save order, Save amendment, Cancel order, Dispatch order, Load order and the preview (Check with an order
   // loaded) block the page until their answer
   // has been handled, as the Delphi form does during the call: every input and button is
   // disabled (the form's fieldset and the backend switch), so the answer always applies to the
@@ -496,6 +517,25 @@
         if (token !== loadToken) return;
         customersFailed(notReachable(used));
       });
+  }
+
+  // Fetches /api/customers again for the Owed figure (after a dispatch) and keeps the selected
+  // customer and everything else on the screen. A failed or stale answer changes nothing.
+  function refreshCustomers() {
+    var used = backend;
+    var token = loadToken;
+    blockPage(true);
+    fetch(BACKENDS[used].base + "/api/customers")
+      .then(function (r) {
+        if (!r.ok) return null;
+        return r.json().catch(function () { return null; });
+      })
+      .then(function (list) {
+        blockPage(false);
+        if (token !== loadToken || used !== backend || !Array.isArray(list)) return;
+        customers = list;
+        renderSummary();
+      }, function () { blockPage(false); });
   }
 
   // Fills the Saved orders drop-down: a non-empty list shows the prompt and the orders; an empty
@@ -668,6 +708,61 @@
       });
   }
 
+  // Fills the screen's lines from an order's read body (lines: [{ productId, quantity }]).
+  function fillLines(orderLines) {
+    lines = orderLines.map(function (l) {
+      return { productId: l.productId, name: productName(l.productId), quantity: String(l.quantity) };
+    });
+    renderLines();
+  }
+
+  // Dispatches the loaded order, on the page's as-of date, after the clerk confirms; declining
+  // sends nothing. Success refills the lines from the answer and ends the amendment; an answer
+  // that the order is cancelled, dispatched or gone ends it too; any other error keeps the order
+  // loaded. Owed and the saved orders are fetched again.
+  function runDispatch() {
+    var used = backend;
+    var orderId = loadedOrderId;
+    if (busy || orderId === 0) return;
+    if (!window.confirm(dispatchConfirmMessage(orderId))) return;
+    var asOfDate = els.asOf.value;
+    clearResult();
+    blockPage(true);
+
+    fetch(BACKENDS[used].base + "/api/orders/" + orderId + "/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asOfDate: asOfDate })
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        blockPage(false);
+        var b = res.body;
+        var gone = orderGoneMessage(orderId, res.status, b && b.error);
+        if (res.status === 200 && b && Array.isArray(b.lines) && typeof b.dispatchDate === "string") {
+          fillLines(b.lines);
+          showSaved(dispatchedMessage(orderId, false));
+          cancelAmendment();
+          refreshCustomers();
+          refreshSavedOrders();
+        } else if (gone) {
+          showSaved(gone);
+          cancelAmendment();
+          refreshCustomers();
+          refreshSavedOrders();
+        } else {
+          showError(errorText(res.status, b && b.error));
+        }
+      }, function () {
+        blockPage(false);
+        showError(notReachable(used));
+      });
+  }
+
   function productName(id) {
     for (var i = 0; i < products.length; i++) {
       if (products[i].id === id) return products[i].name;
@@ -714,15 +809,15 @@
           }
           els.customer.value = b.customerId;
           renderSummary();
-          lines = b.lines.map(function (l) {
-            return { productId: l.productId, name: productName(l.productId), quantity: String(l.quantity) };
-          });
-          renderLines();
-          // A cancelled order fills the screen but starts no amendment: Save order then saves
-          // its lines as a new order.
+          fillLines(b.lines);
+          // A cancelled or dispatched order fills the screen but starts no amendment: Save
+          // order then saves its lines as a new order.
           if (b.cancelled === true) {
             cancelAmendment();
             showSaved(cancelledMessage(b.orderId, true));
+          } else if (typeof b.dispatchDate === "string") {
+            cancelAmendment();
+            showSaved(dispatchedMessage(b.orderId, true));
           } else {
             loadOrderForAmendment(b.orderId, b.lines);
           }
@@ -858,6 +953,7 @@
   els.save.addEventListener("click", runSave);
   els.loadOrder.addEventListener("click", runLoad);
   els.cancelOrder.addEventListener("click", runCancel);
+  els.dispatchOrder.addEventListener("click", runDispatch);
   els.orderNumber.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); runLoad(); }
   });
