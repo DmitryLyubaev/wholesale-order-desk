@@ -15,11 +15,11 @@ use tower_http::services::ServeDir;
 
 use crate::date::{IsoDate, parse_iso_date, today_utc};
 use crate::money::parse_order_total;
-use crate::orders::{CancelOutcome, OrderStore, OrderTransaction, StoredLine, parse_order_id};
+use crate::orders::{CancelOutcome, DispatchOutcome, OrderStore, OrderTransaction, StoredLine, parse_order_id};
 use crate::pricing::{OrderLineInput, PricedOrder, PricingError, Product, price_order};
 use crate::rules::{
     CreditCheckResult, Customer, balance_owed_cents, check_amended_order, check_credit, check_priced_order,
-    pending_payments_cents,
+    pending_payments_cents, with_dispatched_invoices,
 };
 
 const MAX_LINES: usize = 100;
@@ -54,15 +54,28 @@ async fn list_products(State(state): State<AppState>) -> Response {
     axum::Json(state.products.as_slice()).into_response()
 }
 
+/// Owed includes each customer's dispatched orders, so it is worked out per request, in one read
+/// transaction (a single state of the file, no write lock), through the same balance code the checks use.
 async fn list_customers(State(state): State<AppState>) -> Response {
+    let owed = state.store.in_read_transaction(|tx| {
+        state
+            .customers
+            .iter()
+            .map(|c| Ok(balance_owed_cents(&with_dispatched_invoices(c, &tx.open_orders(&c.id, None)?))))
+            .collect::<rusqlite::Result<Vec<i64>>>()
+    });
+    let Ok(owed) = owed else {
+        return storage_error();
+    };
     let items: Vec<CustomerSummary> = state
         .customers
         .iter()
-        .map(|c| CustomerSummary {
+        .zip(owed)
+        .map(|(c, balance_owed_cents)| CustomerSummary {
             id: &c.id,
             name: &c.name,
             credit_limit_cents: c.credit_limit_cents,
-            balance_owed_cents: balance_owed_cents(c),
+            balance_owed_cents,
             pending_payments_cents: pending_payments_cents(c),
         })
         .collect();
@@ -73,6 +86,7 @@ const INVALID_CREDIT_CHECK: &str = "Body must be a JSON object with a string cus
 const INVALID_SAVE: &str = "Body must be a JSON object with a string customerId, a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
 const INVALID_AMEND: &str = "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
 const INVALID_CANCEL: &str = "Body must be an empty JSON object.";
+const INVALID_DISPATCH: &str = "Body must be a JSON object with an optional string asOfDate.";
 
 fn invalid_request(message: &str) -> Response {
     error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", message)
@@ -86,6 +100,10 @@ fn order_cancelled() -> Response {
     error(StatusCode::CONFLICT, "ORDER_CANCELLED", "That order is cancelled.")
 }
 
+fn order_dispatched() -> Response {
+    error(StatusCode::CONFLICT, "ORDER_DISPATCHED", "That order is dispatched.")
+}
+
 fn unsupported_media_type() -> Response {
     error(
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -94,7 +112,7 @@ fn unsupported_media_type() -> Response {
     )
 }
 
-/// Save, amend and cancel take only a body whose media type is `application/json`, in any case and
+/// Save, amend, cancel and dispatch take only a body whose media type is `application/json`, in any case and
 /// with any parameters (such as `charset`). A missing or unreadable header is not JSON.
 fn is_json(headers: &HeaderMap) -> bool {
     headers
@@ -381,7 +399,7 @@ async fn preview_amendment(
 }
 
 /// Amends a saved order, or only previews the amendment when `write` is false: content type, shape,
-/// lines priced, date, then the order (not stored, then cancelled). The stored customer is used and
+/// lines priced, date, then the order (not stored, cancelled, then dispatched). The stored customer is used and
 /// the stored lines, priced, are the original of the amended check, which leaves the order itself out
 /// of the open orders.
 fn amend_or_preview(
@@ -430,6 +448,9 @@ fn amend_or_preview(
         };
         if stored.cancelled {
             return Ok(order_cancelled());
+        }
+        if stored.dispatch_date.is_some() {
+            return Ok(order_dispatched());
         }
         let customer = match find_customer(&state.customers, &stored.customer_id) {
             Ok(c) => c,
@@ -484,6 +505,47 @@ async fn cancel_order(
         Ok(CancelOutcome::Cancelled(order)) => axum::Json(order).into_response(),
         Ok(CancelOutcome::NotFound) => order_not_found(),
         Ok(CancelOutcome::AlreadyCancelled) => order_cancelled(),
+        Ok(CancelOutcome::Dispatched) => order_dispatched(),
+        Err(_) => storage_error(),
+    }
+}
+
+/// Dispatches a saved order: content type, an object with at most a string `asOfDate`, the date, the
+/// order number, then the order's state, date and stock, all inside one write transaction so two
+/// dispatches that each fit cannot together ship more than the warehouse holds. Answers the read body.
+async fn dispatch_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_json(&headers) {
+        return unsupported_media_type();
+    }
+    let Some(fields) = read_object(&body) else {
+        return invalid_request(INVALID_DISPATCH);
+    };
+    if fields.keys().any(|key| key != "asOfDate") || fields.get("asOfDate").is_some_and(|v| !v.is_string()) {
+        return invalid_request(INVALID_DISPATCH);
+    }
+    let dispatch_date = match resolve_as_of(&fields) {
+        Ok(date) => format_iso_date(&date),
+        Err(response) => return response,
+    };
+    let Some(id) = order_number(order_id) else {
+        return order_not_found();
+    };
+    match state.store.in_write_transaction(|tx| tx.dispatch(id, &dispatch_date, &state.products)) {
+        Ok(DispatchOutcome::Dispatched(order)) => axum::Json(order).into_response(),
+        Ok(DispatchOutcome::NotFound) => order_not_found(),
+        Ok(DispatchOutcome::Cancelled) => order_cancelled(),
+        Ok(DispatchOutcome::AlreadyDispatched) => order_dispatched(),
+        Ok(DispatchOutcome::BeforeOrderDate) => error(
+            StatusCode::CONFLICT,
+            "DISPATCH_BEFORE_ORDER_DATE",
+            "The dispatch date is before the order date.",
+        ),
+        Ok(DispatchOutcome::NotEnoughStock(message)) => error(StatusCode::CONFLICT, "NOT_ENOUGH_STOCK", &message),
         Err(_) => storage_error(),
     }
 }
@@ -596,6 +658,10 @@ pub fn router(
         .route(
             "/api/orders/{order_id}/cancellation",
             axum::routing::post(cancel_order),
+        )
+        .route(
+            "/api/orders/{order_id}/dispatch",
+            axum::routing::post(dispatch_order),
         )
         .route("/api/test/reset", axum::routing::post(reset_orders))
         .with_state(AppState {

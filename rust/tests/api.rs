@@ -588,12 +588,37 @@ impl Orders {
     }
 
     async fn assert_stored(&self, id: i64, total: i64, cancelled: bool, lines: &str) {
+        self.assert_read(id, total, cancelled, None, lines).await;
+    }
+
+    async fn assert_dispatched(&self, id: i64, total: i64, date: &str, lines: &str) {
+        self.assert_read(id, total, false, Some(date), lines).await;
+    }
+
+    async fn assert_read(&self, id: i64, total: i64, cancelled: bool, dispatch_date: Option<&str>, lines: &str) {
         let (status, body) = self.read(&id.to_string()).await;
         assert_eq!(status, StatusCode::OK);
+        let dispatch_date = dispatch_date.map_or("null".to_string(), |date| format!("\"{date}\""));
         assert_eq!(
             body,
-            format!(r#"{{"orderId":{id},"customerId":"C002","orderTotalCents":{total},"cancelled":{cancelled},"lines":{lines}}}"#)
+            format!(r#"{{"orderId":{id},"customerId":"C002","orderTotalCents":{total},"cancelled":{cancelled},"dispatchDate":{dispatch_date},"lines":{lines}}}"#)
         );
+    }
+
+    async fn dispatch(&self, id: &str, body: &str) -> (StatusCode, String) {
+        self.post(&format!("/api/orders/{id}/dispatch"), body).await
+    }
+
+    async fn dispatch_on(&self, id: &str, date: &str) -> (StatusCode, String) {
+        self.dispatch(id, &format!(r#"{{"asOfDate":"{date}"}}"#)).await
+    }
+
+    /// The `balanceOwedCents` of `customer_id` in `GET /api/customers`.
+    async fn owed(&self, customer_id: &str) -> i64 {
+        let (status, body) = self.call(Request::get("/api/customers").body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        v.as_array().unwrap().iter().find(|c| c["id"] == customer_id).unwrap()["balanceOwedCents"].as_i64().unwrap()
     }
 
     async fn cancel(&self, id: &str, body: &str) -> (StatusCode, String) {
@@ -834,17 +859,19 @@ fn assert_error(answer: &(StatusCode, String), status: StatusCode, code: &str, m
 #[tokio::test]
 async fn scenarios_end_to_end() {
     let scenarios = spec("order-scenarios.json");
-    for id in ["OS-13", "OS-14", "OS-17", "OS-18", "OS-19", "OS-20"] {
+    for id in ["OS-13", "OS-14", "OS-17", "OS-18", "OS-19", "OS-20", "OS-31", "OS-32", "OS-36", "OS-37", "OS-39"] {
         let o = Orders::new();
         let scenario = scenarios["scenarios"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
         for (n, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
             let order_id = step["orderId"].as_i64().map(|n| n.to_string()).unwrap_or_default();
             let request = step["request"].to_string();
+            let as_of = step["asOfDate"].as_str().map(|date| format!(r#"{{"asOfDate":"{date}"}}"#));
             let (status, body) = match step["action"].as_str().unwrap() {
                 "save" => o.post("/api/orders", &request).await,
                 "amend" => o.post(&format!("/api/orders/{order_id}/amendments"), &request).await,
                 "read" => o.read(&order_id).await,
                 "cancel" => o.cancel(&order_id, "{}").await,
+                "dispatch" => o.dispatch(&order_id, as_of.as_deref().unwrap_or("{}")).await,
                 "check" => o.post("/api/credit-checks", &request).await,
                 other => panic!("unknown action {other}"),
             };
@@ -1225,8 +1252,8 @@ async fn list_answers_the_customers_orders_newest_first() {
     assert_eq!(
         body,
         concat!(
-            r#"[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},"#,
-            r#"{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]"#
+            r#"[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"dispatchDate":null,"orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]},"#,
+            r#"{"orderId":9,"orderDate":null,"cancelled":false,"dispatchDate":null,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}]"#
         )
     );
     drop(o);
@@ -1268,4 +1295,270 @@ async fn list_takes_no_write_lock() {
     assert!(elapsed < std::time::Duration::from_secs(2), "list took {elapsed:?}");
     drop(o);
     let _ = std::fs::remove_file(&path);
+}
+
+const ORDER_DISPATCHED: &str = "That order is dispatched.";
+const INVALID_DISPATCH: &str = "Body must be a JSON object with an optional string asOfDate.";
+
+#[tokio::test]
+async fn dispatch_answers_the_read_body() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    let (status, body) = o.dispatch_on("1", "2026-12-01").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"dispatchDate":"2026-12-01","lines":[{"productId":"P001","quantity":20}]}"#
+    );
+    o.assert_dispatched(1, 21000, "2026-12-01", r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn dispatch_without_a_date_uses_the_same_default_as_a_save() {
+    // Saved long ago, so any default date is on or after the order date.
+    let o = Orders::new();
+    let body = format!(r#"{{"customerId":"C002","lines":{},"asOfDate":"2020-01-01"}}"#, lines("P001", 20));
+    assert_eq!(o.post("/api/orders", &body).await.0, StatusCode::CREATED);
+    let (status, body) = o.dispatch("1", "{}").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let today = wholesale_order_desk::today_utc();
+    let today = format!("{:04}-{:02}-{:02}", today.year, today.month, today.day);
+    assert!(body.contains(&format!(r#""dispatchDate":"{today}""#)), "{body}");
+}
+
+#[tokio::test]
+async fn dispatch_validation_order() {
+    let o = Orders::new();
+    // 415 comes first, whatever the body or the order number.
+    assert_error(
+        &o.post_as("/api/orders/7/dispatch", "{}", Some("text/plain")).await,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "UNSUPPORTED_MEDIA_TYPE",
+        Some(UNSUPPORTED_MEDIA_TYPE),
+    );
+    assert_error(
+        &o.post_as("/api/orders/7/dispatch", "not json", None).await,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "UNSUPPORTED_MEDIA_TYPE",
+        None,
+    );
+    // Then the shape, before the date and the order number.
+    for body in ["[]", r#"{"x":1}"#, r#"{"asOfDate":5}"#, r#"{"asOfDate":"2026-12-01","x":1}"#, "", "null", "not json"] {
+        assert_error(&o.dispatch("7", body).await, StatusCode::BAD_REQUEST, "INVALID_REQUEST", Some(INVALID_DISPATCH));
+    }
+    // Then the date, before the order number.
+    assert_error(&o.dispatch_on("7", "2026-02-30").await, StatusCode::BAD_REQUEST, "INVALID_AS_OF_DATE", None);
+    // Then the order.
+    assert_error(&o.dispatch("7", "{}").await, StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", Some("No saved order with that number."));
+    for id in ["abc", "0", "%FF"] {
+        assert_error(&o.dispatch(id, "{}").await, StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", None);
+    }
+
+    // Then the state, the date order and the stock, in that order.
+    o.save(&lines("P001", 20)).await; // order 1
+    let partial = format!(r#"{{"customerId":"C002","lines":{},"asOfDate":"2026-12-01","allowPartial":true}}"#, lines("P001", 61));
+    assert_eq!(o.post("/api/orders", &partial).await.0, StatusCode::CREATED); // order 2
+    o.save(&lines("P003", 5)).await; // order 3
+    assert_eq!(o.cancel("3", "{}").await.0, StatusCode::OK);
+
+    assert_error(&o.dispatch_on("3", "2026-12-01").await, StatusCode::CONFLICT, "ORDER_CANCELLED", Some(ORDER_CANCELLED));
+    assert_error(
+        &o.dispatch_on("2", "2026-11-30").await,
+        StatusCode::CONFLICT,
+        "DISPATCH_BEFORE_ORDER_DATE",
+        Some("The dispatch date is before the order date."),
+    );
+    assert_error(
+        &o.dispatch_on("2", "2026-12-01").await,
+        StatusCode::CONFLICT,
+        "NOT_ENOUGH_STOCK",
+        Some("Not enough stock to dispatch order 2: P001 (61 ordered, 60 on hand)."),
+    );
+    o.assert_order(2, 54900, r#"[{"productId":"P001","quantity":61}]"#).await;
+
+    assert_eq!(o.dispatch_on("1", "2026-12-01").await.0, StatusCode::OK);
+    assert_error(&o.dispatch_on("1", "2026-12-01").await, StatusCode::CONFLICT, "ORDER_DISPATCHED", Some(ORDER_DISPATCHED));
+}
+
+#[tokio::test]
+async fn a_dispatched_order_cannot_be_amended_previewed_cancelled_or_dispatched() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    assert_eq!(o.dispatch_on("1", "2026-12-01").await.0, StatusCode::OK);
+    let conflict = |answer: (StatusCode, String)| {
+        assert_error(&answer, StatusCode::CONFLICT, "ORDER_DISPATCHED", Some(ORDER_DISPATCHED));
+    };
+    conflict(o.amend("1", &lines("P001", 25)).await);
+    conflict(o.preview("1", &lines("P001", 25), false).await);
+    conflict(o.cancel("1", "{}").await);
+    conflict(o.dispatch("1", "{}").await);
+    // As for a cancelled order, the lines are priced (and a bad quantity refused) before the order is looked at.
+    assert_error(&o.amend("1", &lines("P001", 0)).await, StatusCode::BAD_REQUEST, "INVALID_QUANTITY", None);
+    o.assert_dispatched(1, 21000, "2026-12-01", r#"[{"productId":"P001","quantity":20}]"#).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_order_still_answers_cancelled_to_a_dispatch() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    o.cancel("1", "{}").await;
+    assert_error(&o.amend("1", &lines("P001", 15)).await, StatusCode::CONFLICT, "ORDER_CANCELLED", Some(ORDER_CANCELLED));
+    assert_error(&o.dispatch("1", "{}").await, StatusCode::CONFLICT, "ORDER_CANCELLED", Some(ORDER_CANCELLED));
+}
+
+#[tokio::test]
+async fn list_shows_the_dispatch_date() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    o.dispatch_on("1", "2026-12-02").await;
+    let (status, body) = o.call(list_request("C002")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        r#"[{"orderId":1,"orderDate":"2026-12-01","cancelled":false,"dispatchDate":"2026-12-02","orderTotalCents":21000,"lines":[{"productId":"P001","quantity":20}]}]"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_dispatches_cannot_overship_stock() {
+    // 40 and 30 of P001 are each within the 60 in the catalogue but not together. Each request goes
+    // through its own app and store on one file (as separate processes would), so only reading the
+    // dispatched quantities inside the write transaction refuses the second. Three rounds, each on a
+    // fresh file.
+    for round in 0..3 {
+        let path = std::env::temp_dir().join(format!("wod-rust-api-dispatch-{}-{round}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let setup = Orders { app: router_with(Arc::new(OrderStore::open(&path).unwrap()), false) };
+        assert_eq!(setup.save(&lines("P001", 40)).await.0, StatusCode::CREATED);
+        let partial = format!(r#"{{"customerId":"C002","lines":{},"asOfDate":"2026-12-01","allowPartial":true}}"#, lines("P001", 30));
+        assert_eq!(setup.post("/api/orders", &partial).await.0, StatusCode::CREATED);
+        let apps: Vec<Router> =
+            (0..2).map(|_| router_with(Arc::new(OrderStore::open(&path).unwrap()), false)).collect();
+        let start = Arc::new(tokio::sync::Barrier::new(2));
+        let tasks: Vec<_> = (0..2)
+            .map(|i| {
+                let (app, start) = (apps[i].clone(), start.clone());
+                tokio::spawn(async move {
+                    let req = Request::post(format!("/api/orders/{}/dispatch", i + 1))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"asOfDate":"2026-12-01"}"#))
+                        .unwrap();
+                    start.wait().await;
+                    let resp = app.oneshot(req).await.unwrap();
+                    let status = resp.status();
+                    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                    (status, String::from_utf8(bytes.to_vec()).unwrap())
+                })
+            })
+            .collect();
+        let mut answers = Vec::new();
+        for task in tasks {
+            answers.push(task.await.unwrap());
+        }
+        assert_eq!(answers.iter().filter(|(s, _)| *s == StatusCode::OK).count(), 1, "{answers:?}");
+        let refused: Vec<_> = answers.iter().filter(|(s, _)| *s == StatusCode::CONFLICT).collect();
+        assert_eq!(refused.len(), 1, "{answers:?}");
+        assert_eq!(error_code(&refused[0].1), "NOT_ENOUGH_STOCK");
+        // Whichever went second is told what the first left: 30 of the 60 are gone, or 40.
+        let message = error_message(&refused[0].1);
+        assert!(
+            message == "Not enough stock to dispatch order 2: P001 (30 ordered, 20 on hand)."
+                || message == "Not enough stock to dispatch order 1: P001 (40 ordered, 30 on hand).",
+            "{message}"
+        );
+        drop((setup, apps));
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[tokio::test]
+async fn customers_owed_includes_dispatched_orders() {
+    let o = Orders::new();
+    assert_eq!(o.owed("C002").await, 0);
+    o.save(&lines("P001", 20)).await;
+    assert_eq!(o.owed("C002").await, 0); // open orders are not owed
+    o.dispatch_on("1", "2026-12-01").await;
+    assert_eq!(o.owed("C002").await, 21000);
+    assert_eq!(o.reset().await.0, StatusCode::NO_CONTENT);
+    assert_eq!(o.owed("C002").await, 0);
+}
+
+#[tokio::test]
+async fn customers_answers_the_same_fields_and_only_owed_moves() {
+    let o = Orders::new();
+    let get = || Request::get("/api/customers").body(Body::empty()).unwrap();
+    let (_, before) = o.call(get()).await;
+    o.save(&lines("P001", 20)).await;
+    o.dispatch_on("1", "2026-12-01").await;
+    let (_, after) = o.call(get()).await;
+    // serde_json's Value sorts keys, so the field order is read from the text.
+    let first = after.split("},{").next().unwrap();
+    let positions: Vec<usize> = ["\"id\"", "\"name\"", "\"creditLimitCents\"", "\"balanceOwedCents\"", "\"pendingPaymentsCents\""]
+        .iter()
+        .map(|key| first.find(key).unwrap())
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{first}");
+    let (before, after): (serde_json::Value, serde_json::Value) =
+        (serde_json::from_str(&before).unwrap(), serde_json::from_str(&after).unwrap());
+    let (before, after) = (before.as_array().unwrap(), after.as_array().unwrap());
+    assert_eq!(before.len(), after.len());
+    for (x, y) in before.iter().zip(after) {
+        assert_eq!(y.as_object().unwrap().len(), 5);
+        for name in ["id", "name", "creditLimitCents", "pendingPaymentsCents"] {
+            assert_eq!(x[name], y[name], "{name}");
+        }
+        if y["id"] != "C002" {
+            assert_eq!(x["balanceOwedCents"], y["balanceOwedCents"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn customers_takes_no_write_lock() {
+    let path = std::env::temp_dir().join(format!("wod-rust-api-customers-lock-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let o = Orders { app: router_with(Arc::new(OrderStore::open(&path).unwrap()), false) };
+    o.save(&lines("P001", 20)).await;
+
+    let blocker = Blocker(rusqlite::Connection::open(&path).unwrap());
+    blocker.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The handler blocks its thread (busy timeout 5 s), so measure rather than wrap in a timeout.
+    let started = std::time::Instant::now();
+    let (status, body) = o.call(Request::get("/api/customers").body(Body::empty()).unwrap()).await;
+    let elapsed = started.elapsed();
+    drop(blocker);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(elapsed < std::time::Duration::from_secs(2), "customers took {elapsed:?}");
+    drop(o);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_credit_check_counts_a_dispatched_order_once_as_an_invoice_os31() {
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    o.dispatch_on("1", "2026-12-01").await;
+    let (status, text) = o
+        .post("/api/credit-checks", r#"{"customerId":"C002","orderTotal":"2800.00","asOfDate":"2026-12-01"}"#)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["balanceOwedCents"], 21000);
+    assert_eq!(v["availableCreditCents"], 279000);
+    assert_eq!(v["reasonText"], "Held: order exceeds available credit of $2,790.00 by $10.00.");
+}
+
+#[tokio::test]
+async fn an_amendment_check_counts_the_dispatched_invoice_once() {
+    // Order 1 is dispatched (10.00); order 2 (P003 x 5, 9.95) is open and amended. The amended check
+    // goes through the priced check, which must not add the invoice a second time.
+    let o = Orders::new();
+    o.save(&lines("P001", 20)).await;
+    o.save(&lines("P003", 5)).await;
+    o.dispatch_on("1", "2026-12-01").await;
+    let (status, body) = o.preview("2", &lines("P003", 4), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result = &serde_json::from_str::<serde_json::Value>(&body).unwrap()["result"];
+    assert_eq!(result["balanceOwedCents"], 21000);
+    assert_eq!(result["availableCreditCents"], 279000);
 }
