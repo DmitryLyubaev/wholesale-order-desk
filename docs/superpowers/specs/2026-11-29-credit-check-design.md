@@ -4,8 +4,8 @@ Date: 29 November 2026. Status: written for Dmitry's review.
 
 ## Intent
 
-Wholesale Order Desk is a personal portfolio project for senior full-time engineering
-roles. It shows one business application growing feature by feature, first in Delphi, then
+Wholesale Order Desk is a personal portfolio project. It shows one business application
+growing feature by feature, first in Delphi, then
 ported to C# and Rust, with a single set of synthetic cases proving that all three behave
 the same. Every feature lands in the same three growing applications. Nothing is rewritten
 from scratch per feature.
