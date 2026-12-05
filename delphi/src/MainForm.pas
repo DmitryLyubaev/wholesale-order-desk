@@ -51,6 +51,7 @@ type
     lblSaved: TLabel;
     btnSave: TButton;
     btnCancelOrder: TButton;
+    btnDispatchOrder: TButton;
     lblSavedOrders: TLabel;
     cbSavedOrders: TComboBox;
     procedure FormCreate(Sender: TObject);
@@ -66,6 +67,7 @@ type
     procedure btnSaveClick(Sender: TObject);
     procedure btnLoadOrderClick(Sender: TObject);
     procedure btnCancelOrderClick(Sender: TObject);
+    procedure btnDispatchOrderClick(Sender: TObject);
     procedure cbSavedOrdersChange(Sender: TObject);
     procedure cbSavedOrdersCloseUp(Sender: TObject);
     procedure cbSavedOrdersKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -98,6 +100,10 @@ type
     procedure ShowBreaks;
     procedure SetTotalReadOnly(ReadOnly: Boolean);
     procedure ShowPriced(const Lines: TArray<TPricedLine>);
+    function TryFindProducts(const Lines: TArray<TStoredLine>;
+      out ProdIndexes: TArray<Integer>): Boolean;
+    procedure ShowStoredLines(const Lines: TArray<TStoredLine>;
+      const ProdIndexes: TArray<Integer>);
   end;
 
 var
@@ -336,6 +342,7 @@ begin
     ((FLoadedOrderId > 0) or not FAmending);
   btnLoadOrder.Enabled := FStore <> nil;
   btnCancelOrder.Enabled := FLoadedOrderId > 0;
+  btnDispatchOrder.Enabled := btnCancelOrder.Enabled;
   { Check previews a loaded order: the amendment is judged without being saved, so a plain
     check (which would count the order itself as open) is never run for it. }
   btnCheck.Enabled := (FLoadedOrderId = 0) or btnSave.Enabled;
@@ -405,6 +412,9 @@ begin
   ClearResult;
 end;
 
+{ Owed counts the customer's dispatched orders from the store, through the same unit as the
+  checks. When the store cannot be read the figure is the data file's alone, as without a
+  store. }
 procedure TfrmMain.ShowSummary;
 var
   C: TCustomer;
@@ -416,6 +426,12 @@ begin
     Exit;
   end;
   C := FCustomers[cbCustomer.ItemIndex];
+  try
+    C := CustomerWithDispatches(FStore, C);
+  except
+    on E: Exception do
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+  end;
   lblSummary.Caption := 'Limit ' + FormatMoney(C.CreditLimitCents) +
     '   Owed ' + FormatMoney(BalanceOwedCents(C));
   lblPending.Caption := 'Pending payments ' + FormatMoney(PendingPaymentsCents(C)) +
@@ -708,6 +724,12 @@ begin
       CancelAmendment;
       Exit;
     end;
+    on E: EStoredOrderDispatched do
+    begin
+      lblSaved.Caption := 'Order ' + IntToStr(FLoadedOrderId) + ' is dispatched.';
+      CancelAmendment;
+      Exit;
+    end;
     on E: EStoredOrderNotFound do
     begin
       lblSaved.Caption := 'No order ' + IntToStr(FLoadedOrderId) + '.';
@@ -773,13 +795,53 @@ begin
     lblSaved.Caption := 'Not saved: the order is held.';
 end;
 
+function TfrmMain.TryFindProducts(const Lines: TArray<TStoredLine>;
+  out ProdIndexes: TArray<Integer>): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := True;
+  SetLength(ProdIndexes, Length(Lines));
+  for I := 0 to High(Lines) do
+  begin
+    ProdIndexes[I] := -1;
+    for J := 0 to High(FProducts) do
+      if FProducts[J].Id = Lines[I].ProductId then
+        ProdIndexes[I] := J;
+    if ProdIndexes[I] < 0 then
+      Result := False;
+  end;
+end;
+
+{ Replaces the screen's lines with stored ones; ProdIndexes come from TryFindProducts. }
+procedure TfrmMain.ShowStoredLines(const Lines: TArray<TStoredLine>;
+  const ProdIndexes: TArray<Integer>);
+var
+  I, J: Integer;
+  Item: TListItem;
+begin
+  lvLines.Items.Clear;
+  for I := 0 to High(Lines) do
+  begin
+    Item := lvLines.Items.Add;
+    Item.Caption := cbProduct.Items[ProdIndexes[I]];
+    Item.Data := Pointer(ProdIndexes[I]);
+    Item.SubItems.Add(IntToStr(Lines[I].Quantity));
+    for J := 1 to 6 do
+      Item.SubItems.Add('');
+  end;
+  SetTotalReadOnly(True);
+  edOrderTotal.Text := '';
+  FTotalIsComputed := False;
+  chkShipPartial.Enabled := True;
+end;
+
 procedure TfrmMain.btnLoadOrderClick(Sender: TObject);
 var
   OrderId: Int64;
   Stored: TStoredOrder;
   Found: Boolean;
-  CustIndex, I, J: Integer;
-  Item: TListItem;
+  CustIndex, I: Integer;
   Parsed: Boolean;
   ProdIndexes: TArray<Integer>;
   Original: TArray<TOrderLineInput>;
@@ -814,16 +876,8 @@ begin
   for I := 0 to High(FCustomers) do
     if FCustomers[I].Id = Stored.CustomerId then
       CustIndex := I;
-  SetLength(ProdIndexes, Length(Stored.Lines));
-  for I := 0 to High(Stored.Lines) do
-  begin
-    ProdIndexes[I] := -1;
-    for J := 0 to High(FProducts) do
-      if FProducts[J].Id = Stored.Lines[I].ProductId then
-        ProdIndexes[I] := J;
-    if ProdIndexes[I] < 0 then
-      CustIndex := -1;
-  end;
+  if not TryFindProducts(Stored.Lines, ProdIndexes) then
+    CustIndex := -1;
   if CustIndex < 0 then
   begin
     lblSaved.Caption := 'Cannot load order ' + IntToStr(OrderId) +
@@ -834,32 +888,24 @@ begin
   { Set the customer first: changing it through the combo box cancels an amendment. }
   cbCustomer.ItemIndex := CustIndex;
   ShowSummary;
-  lvLines.Items.Clear;
+  ShowStoredLines(Stored.Lines, ProdIndexes);
   SetLength(Original, Length(Stored.Lines));
   for I := 0 to High(Stored.Lines) do
   begin
-    Item := lvLines.Items.Add;
-    Item.Caption := cbProduct.Items[ProdIndexes[I]];
-    Item.Data := Pointer(ProdIndexes[I]);
-    Item.SubItems.Add(IntToStr(Stored.Lines[I].Quantity));
-    for J := 1 to 6 do
-      Item.SubItems.Add('');
     Original[I].ProductId := Stored.Lines[I].ProductId;
     Original[I].QuantityText := IntToStr(Stored.Lines[I].Quantity);
   end;
-  SetTotalReadOnly(True);
-  edOrderTotal.Text := '';
-  FTotalIsComputed := False;
-  chkShipPartial.Enabled := True;
-  { A cancelled order fills the screen but starts no amendment: Save order then saves its
-    lines as a new order. }
-  if Stored.Cancelled then
+  { A cancelled or dispatched order fills the screen but starts no amendment: Save order then
+    saves its lines as a new order. }
+  if Stored.Cancelled or (Stored.DispatchDate <> '') then
     CancelAmendment
   else
     AmendLoadedOrder(Stored.OrderId, Original);
   ClearResult;
   if Stored.Cancelled then
-    lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is cancelled.';
+    lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is cancelled.'
+  else if Stored.DispatchDate <> '' then
+    lblSaved.Caption := 'Order ' + IntToStr(Stored.OrderId) + ' is dispatched.';
   RefreshSavedOrders;
 end;
 
@@ -891,11 +937,69 @@ begin
       lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' cancelled.';
     crAlreadyCancelled:
       lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is cancelled.';
+    crDispatched:
+      lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is dispatched.';
   else
     lblSaved.Caption := 'No order ' + IntToStr(OrderId) + '.';
   end;
   { The amendment ends; the customer and lines stay. }
   CancelAmendment;
+  RefreshSavedOrders;
+end;
+
+{ Dispatches the stored order on the as-of date, whatever lines have been edited since it was
+  loaded. }
+procedure TfrmMain.btnDispatchOrderClick(Sender: TObject);
+var
+  OrderId: Int64;
+  Stored: TStoredOrder;
+  Outcome: TDispatchResult;
+  Refusal: string;
+  ProdIndexes: TArray<Integer>;
+begin
+  if (FStore = nil) or (FLoadedOrderId <= 0) then
+    Exit;
+  OrderId := FLoadedOrderId;
+  { Dispatching cannot be undone, so ask first; No changes nothing. }
+  if MessageDlg('Dispatch order ' + IntToStr(OrderId) + '? It cannot be undone.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  ClearResult;
+  try
+    Outcome := DispatchSavedOrder(FStore, OrderId, FProducts, IsoDateFromDateTime(dtAsOf.Date),
+      Stored, Refusal);
+  except
+    on E: Exception do
+    begin
+      MessageDlg(StoreErrorMessage + E.Message, mtError, [mbOK], 0);
+      Exit;
+    end;
+  end;
+  case Outcome of
+    drDispatched:
+      begin
+        { The screen shows exactly what shipped. A product that has left the catalogue has no
+          stock, so a dispatched order's products are always found. }
+        if TryFindProducts(Stored.Lines, ProdIndexes) then
+          ShowStoredLines(Stored.Lines, ProdIndexes);
+        CancelAmendment;
+        lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' dispatched.';
+        ShowSummary;
+      end;
+    drAlreadyDispatched:
+      begin
+        lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is dispatched.';
+        CancelAmendment;
+      end;
+    drCancelled:
+      begin
+        lblSaved.Caption := 'Order ' + IntToStr(OrderId) + ' is cancelled.';
+        CancelAmendment;
+      end;
+  else
+    { The refusal's message; the order stays loaded. }
+    lblSaved.Caption := Refusal;
+  end;
   RefreshSavedOrders;
 end;
 

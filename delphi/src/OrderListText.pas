@@ -13,7 +13,8 @@ uses
 /// else, including no date (''), reads as an em dash (U+2014). The browser page applies the same rule.
 function OrderDateText(const IsoText: string): string;
 
-/// '{n} . {date} . {open|cancelled} . {money} . {lines}' with U+00B7 between the parts.
+/// '{n} . {date} . {open|cancelled|dispatched} . {money} . {lines}' with U+00B7 between the
+/// parts.
 function SavedOrderText(const O: TListedOrder): string;
 
 implementation
@@ -73,6 +74,8 @@ var
 begin
   if O.Cancelled then
     State := 'cancelled'
+  else if O.DispatchDate <> '' then
+    State := 'dispatched'
   else
     State := 'open';
   Result := IntToStr(O.OrderId) + Sep + OrderDateText(O.OrderDate) + Sep + State + Sep +
