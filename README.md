@@ -745,6 +745,11 @@ measured-results edit was uncommitted at the time):
 - Nothing was left listening on ports 5101, 5102 or 5193 to 5199 afterwards, and no `*.db` file
   appeared in `data/`.
 
+Hosted CI, release 10: GitHub Actions runs 47448205446 (push) and 47448247580 (pull request) on
+commit e28d54e and run 47469585525 on its merge to main (commit ee294e4), 5 December 2026, all
+passed both jobs on ubuntu-latest; each run printed `csharp: 102/102 cases, 30/30 scenarios`
+and `rust: 102/102 cases, 30/30 scenarios`.
+
 Release 9 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 4 December 2026, one `check-all.ps1` run (exit code 0, 499 s) on commit 00827bb
 (the fix commit that follows the whole-branch review; the branch head before this README commit,
@@ -1093,7 +1098,8 @@ checks of the two screens are still to be done by Dmitry. The screenshots show o
 the 55 to 58 addition of OS-23; the other scenarios reach the screens only through the API checks.
 
 Not proven for release 10: Delphi and all ten demos were run on this machine only (CI runs C# and
-Rust); hosted CI has not yet run on release 10. The Delphi form (through window messages) and the
+Rust); hosted CI ran on the release 10 pull request and its merge, and both jobs passed (see
+above). The Delphi form (through window messages) and the
 browser page (in headless Edge, against both the C# and the Rust backend, with identical results)
 were driven by script through the saved orders list; hand checks of the two screens are still to
 be done by Dmitry. A pick loads an order only when it is deliberate: a click on an item or Enter
