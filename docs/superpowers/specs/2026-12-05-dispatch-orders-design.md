@@ -172,8 +172,8 @@ The list's order is unchanged (`order_date IS NULL, order_date DESC, order_id DE
 ### Dispatch (new)
 
 `POST /api/orders/{orderId}/dispatch` with body `{}` or `{ "asOfDate": "YYYY-MM-DD" }` and
-`Content-Type: application/json`. The dispatch date is `asOfDate`, or the server's local
-calendar date when it is left out (as for a save).
+`Content-Type: application/json`. The dispatch date is `asOfDate`, or, when it is left out,
+the same default date a save uses for its as-of date.
 
 Validation order:
 
