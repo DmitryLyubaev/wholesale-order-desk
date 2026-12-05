@@ -16,24 +16,30 @@ type
     Quantity: Integer;
   end;
 
+  /// OrderDate is '' for an order from an older file; DispatchDate is '' while the order is
+  /// not dispatched. Both are YYYY-MM-DD otherwise.
   TStoredOrder = record
     OrderId: Int64;
     CustomerId: string;
     OrderTotalCents: Int64;
     Cancelled: Boolean;
+    OrderDate: string;
+    DispatchDate: string;
     Lines: TArray<TStoredLine>;
   end;
 
-  /// One row of a customer's order list; OrderDate is '' for an order from an older file.
+  /// One row of a customer's order list; OrderDate is '' for an order from an older file,
+  /// DispatchDate is '' while the order is not dispatched.
   TListedOrder = record
     OrderId: Int64;
     OrderDate: string;
     Cancelled: Boolean;
+    DispatchDate: string;
     OrderTotalCents: Int64;
     Lines: TArray<TStoredLine>;
   end;
 
-  TCancelResult = (crCancelled, crNotFound, crAlreadyCancelled);
+  TCancelResult = (crCancelled, crNotFound, crAlreadyCancelled, crDispatched);
 
   TOrderStore = class
   private
@@ -43,13 +49,14 @@ type
     procedure InsertLines(OrderId: Int64; const Lines: TArray<TStoredLine>);
   public
     /// Opens the database file, creating it and the schema when missing (an older file
-    /// gains the cancelled_orders table and the orders.order_date column).
+    /// gains the cancelled_orders and dispatched_orders tables and the orders.order_date
+    /// column).
     constructor Create(const DbPath: string);
     destructor Destroy; override;
     /// Starts a write transaction with BEGIN IMMEDIATE: the write lock is taken now, waiting up
     /// to the busy timeout while another writer holds it. Reads made before CommitWrite or
-    /// RollbackWrite see the file as it stands under that lock, and SaveOrder, ReplaceOrder and
-    /// CancelOrder join the transaction instead of starting their own.
+    /// RollbackWrite see the file as it stands under that lock, and SaveOrder, ReplaceOrder,
+    /// CancelOrder and MarkDispatched join the transaction instead of starting their own.
     procedure StartWrite;
     procedure CommitWrite;
     procedure RollbackWrite;
@@ -61,19 +68,25 @@ type
     function TryLoadOrder(OrderId: Int64; out Order: TStoredOrder): Boolean;
     /// Replaces the lines and the total of a stored order in one transaction.
     procedure ReplaceOrder(OrderId, OrderTotalCents: Int64; const Lines: TArray<TStoredLine>);
-    /// The open (not cancelled) orders a check of CustomerId counts, leaving out
-    /// ExcludeOrderId (0 excludes nothing): the customer's order totals, and every customer's
-    /// quantities per product, in product id order.
+    /// What saved orders take from a check of CustomerId, in one SELECT (one snapshot): the
+    /// open (neither cancelled nor dispatched) orders, leaving out ExcludeOrderId (0 excludes
+    /// nothing), as the customer's order totals and every customer's quantities per product;
+    /// the customer's dispatched orders as invoices ORD-{n} due 30 days after dispatch, in
+    /// order number order; every customer's dispatched quantities per product. Quantities
+    /// are in product id order.
     function OpenOrders(const CustomerId: string; ExcludeOrderId: Int64): TOpenOrders;
     /// In one transaction: crNotFound when the order is not stored, crAlreadyCancelled when it
-    /// is cancelled, otherwise records it as cancelled. Order is the stored order as it now
-    /// stands (empty for crNotFound).
+    /// is cancelled, crDispatched when it is dispatched, otherwise records it as cancelled.
+    /// Order is the stored order as it now stands (empty for crNotFound).
     function CancelOrder(OrderId: Int64; out Order: TStoredOrder): TCancelResult;
-    /// Every order of CustomerId, cancelled ones included, in one SELECT (no transaction of
+    /// Records the order as dispatched on DispatchDate (YYYY-MM-DD). The caller has checked
+    /// that it is stored and open.
+    procedure MarkDispatched(OrderId: Int64; const DispatchDate: string);
+    /// Every order of CustomerId, cancelled and dispatched ones included, in one SELECT (no transaction of
     /// its own): orders with a date first, newest date first, then the higher number; undated
     /// orders (from an older file) last, higher number first. Lines are in line order.
     function ListOrders(const CustomerId: string): TArray<TListedOrder>;
-    /// Deletes every cancellation, order and line.
+    /// Deletes every dispatch, cancellation, order and line.
     procedure Reset;
   end;
 
@@ -85,6 +98,7 @@ implementation
 uses
   System.SysUtils,
   Data.DB,
+  IsoDates,
   FireDAC.Stan.Intf,
   FireDAC.Stan.Option,
   FireDAC.Stan.Def,
@@ -107,6 +121,11 @@ const
   CreateCancelledSql =
     'CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
     'orders(order_id))';
+  CreateDispatchedSql =
+    'CREATE TABLE IF NOT EXISTS dispatched_orders (order_id INTEGER PRIMARY KEY REFERENCES ' +
+    'orders(order_id), dispatch_date TEXT NOT NULL)';
+  /// Payment terms: a dispatched order is due this many days after its dispatch date.
+  DispatchTermsDays = 30;
 
 function TryParseOrderId(const Text: string; out OrderId: Int64): Boolean;
 var
@@ -160,6 +179,7 @@ begin
     FConn.ExecSQL(CreateOrdersSql);
     FConn.ExecSQL(CreateLinesSql);
     FConn.ExecSQL(CreateCancelledSql);
+    FConn.ExecSQL(CreateDispatchedSql);
     { An older file has no order_date. The check is repeated inside the write transaction
       (which holds the write lock), so two programs opening one older file add it once. }
     if not HasOrderDateColumn then
@@ -269,15 +289,13 @@ var
   Q: TFDQuery;
   N: Integer;
 begin
-  Order.OrderId := 0;
-  Order.CustomerId := '';
-  Order.OrderTotalCents := 0;
-  Order.Cancelled := False;
-  SetLength(Order.Lines, 0);
+  Order := Default(TStoredOrder);
   Q := TFDQuery.Create(nil);
   try
     Q.Connection := FConn;
-    Q.SQL.Text := 'SELECT customer_id, order_total_cents FROM orders WHERE order_id = :o';
+    Q.SQL.Text := 'SELECT o.customer_id, o.order_total_cents, o.order_date, d.dispatch_date ' +
+      'FROM orders o LEFT JOIN dispatched_orders d ON d.order_id = o.order_id ' +
+      'WHERE o.order_id = :o';
     Q.ParamByName('o').DataType := ftLargeint;
     Q.ParamByName('o').AsLargeInt := OrderId;
     Q.Open;
@@ -287,6 +305,8 @@ begin
     Order.OrderId := OrderId;
     Order.CustomerId := Q.FieldByName('customer_id').AsString;
     Order.OrderTotalCents := Q.FieldByName('order_total_cents').AsLargeInt;
+    Order.OrderDate := Q.FieldByName('order_date').AsString;
+    Order.DispatchDate := Q.FieldByName('dispatch_date').AsString;
     Q.Close;
     Order.Cancelled := Integer(FConn.ExecSQLScalar(
       'SELECT COUNT(*) FROM cancelled_orders WHERE order_id = :o', [OrderId])) > 0;
@@ -332,38 +352,72 @@ end;
 function TOrderStore.OpenOrders(const CustomerId: string; ExcludeOrderId: Int64): TOpenOrders;
 var
   Q: TFDQuery;
-  N: Integer;
+  Kind: Integer;
+  Quantity: TOpenQuantity;
+  Invoice: TInvoice;
+  DispatchDate: TIsoDate;
 begin
-  { One statement, so the credit and the quantities come from one snapshot of the file even
-    when no transaction is open (a plain check), as C# and Rust read them. The first row (kind
-    0) is the customer's open credit; the rest (kind 1) are every customer's open quantities. }
+  { One statement, so every figure comes from one snapshot of the file even when no
+    transaction is open (a plain check), as C# and Rust read them. The first row (kind 0) is
+    the customer's open credit; kind 1 rows are every customer's open quantities; kind 2 rows
+    are the customer's dispatched orders; kind 3 rows are every customer's dispatched
+    quantities. }
   Result := NoOpenOrders;
   Q := TFDQuery.Create(nil);
   try
     Q.Connection := FConn;
     Q.SQL.Text :=
-      'SELECT 0 AS kind, '''' AS product_id, COALESCE(SUM(order_total_cents), 0) AS amount ' +
+      'SELECT 0 AS kind, '''' AS product_id, 0 AS order_id, ' +
+      'COALESCE(SUM(order_total_cents), 0) AS amount, '''' AS dispatch_date ' +
       'FROM orders WHERE customer_id = :c AND order_id <> :x ' +
       'AND order_id NOT IN (SELECT order_id FROM cancelled_orders) ' +
+      'AND order_id NOT IN (SELECT order_id FROM dispatched_orders) ' +
       'UNION ALL ' +
-      'SELECT 1, product_id, SUM(quantity) FROM order_lines ' +
+      'SELECT 1, product_id, 0, SUM(quantity), '''' FROM order_lines ' +
       'WHERE order_id <> :x AND order_id NOT IN (SELECT order_id FROM cancelled_orders) ' +
+      'AND order_id NOT IN (SELECT order_id FROM dispatched_orders) ' +
       'GROUP BY product_id ' +
-      'ORDER BY kind, product_id';
+      'UNION ALL ' +
+      'SELECT 2, '''', o.order_id, o.order_total_cents, d.dispatch_date ' +
+      'FROM orders o JOIN dispatched_orders d ON d.order_id = o.order_id ' +
+      'WHERE o.customer_id = :c ' +
+      'UNION ALL ' +
+      'SELECT 3, l.product_id, 0, SUM(l.quantity), '''' ' +
+      'FROM order_lines l JOIN dispatched_orders d ON d.order_id = l.order_id ' +
+      'GROUP BY l.product_id ' +
+      'ORDER BY kind, product_id, order_id';
     Q.ParamByName('c').DataType := ftWideString;
     Q.ParamByName('c').AsWideString := CustomerId;
     Q.ParamByName('x').DataType := ftLargeint;
     Q.ParamByName('x').AsLargeInt := ExcludeOrderId;
     Q.Open;
-    Result.CreditCents := Q.FieldByName('amount').AsLargeInt;
-    Q.Next;
-    N := 0;
     while not Q.Eof do
     begin
-      SetLength(Result.Quantities, N + 1);
-      Result.Quantities[N].ProductId := Q.FieldByName('product_id').AsString;
-      Result.Quantities[N].Quantity := Q.FieldByName('amount').AsInteger;
-      Inc(N);
+      Kind := Q.FieldByName('kind').AsInteger;
+      case Kind of
+        0:
+          Result.CreditCents := Q.FieldByName('amount').AsLargeInt;
+        1, 3:
+          begin
+            Quantity.ProductId := Q.FieldByName('product_id').AsString;
+            Quantity.Quantity := Q.FieldByName('amount').AsInteger;
+            if Kind = 1 then
+              Result.Quantities := Result.Quantities + [Quantity]
+            else
+              Result.DispatchedQuantities := Result.DispatchedQuantities + [Quantity];
+          end;
+        2:
+          begin
+            if not TryParseIsoDate(Q.FieldByName('dispatch_date').AsString, DispatchDate) then
+              raise EDatabaseError.CreateFmt('Order %d has an invalid dispatch date.',
+                [Q.FieldByName('order_id').AsLargeInt]);
+            Invoice.Id := 'ORD-' + IntToStr(Q.FieldByName('order_id').AsLargeInt);
+            Invoice.AmountCents := Q.FieldByName('amount').AsLargeInt;
+            Invoice.Status := isOpen;
+            Invoice.DueDate := AddDays(DispatchDate, DispatchTermsDays);
+            Result.DispatchedInvoices := Result.DispatchedInvoices + [Invoice];
+          end;
+      end;
       Q.Next;
     end;
   finally
@@ -383,11 +437,12 @@ begin
     Q.Connection := FConn;
     Q.SQL.Text :=
       'SELECT o.order_id, o.order_date, o.order_total_cents, ' +
-      'CASE WHEN c.order_id IS NULL THEN 0 ELSE 1 END AS cancelled, ' +
+      'CASE WHEN c.order_id IS NULL THEN 0 ELSE 1 END AS cancelled, d.dispatch_date, ' +
       'l.product_id, l.quantity ' +
       'FROM orders o ' +
       'LEFT JOIN order_lines l ON l.order_id = o.order_id ' +
       'LEFT JOIN cancelled_orders c ON c.order_id = o.order_id ' +
+      'LEFT JOIN dispatched_orders d ON d.order_id = o.order_id ' +
       'WHERE o.customer_id = :c ' +
       'ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no';
     Q.ParamByName('c').DataType := ftWideString;
@@ -403,6 +458,7 @@ begin
         Result[N].OrderId := OrderId;
         Result[N].OrderDate := Q.FieldByName('order_date').AsString;
         Result[N].Cancelled := Q.FieldByName('cancelled').AsInteger <> 0;
+        Result[N].DispatchDate := Q.FieldByName('dispatch_date').AsString;
         Result[N].OrderTotalCents := Q.FieldByName('order_total_cents').AsLargeInt;
         SetLength(Result[N].Lines, 0);
         Inc(N);
@@ -431,6 +487,8 @@ begin
       Result := crNotFound
     else if Order.Cancelled then
       Result := crAlreadyCancelled
+    else if Order.DispatchDate <> '' then
+      Result := crDispatched
     else
     begin
       FConn.ExecSQL('INSERT INTO cancelled_orders (order_id) VALUES (:o)', [OrderId]);
@@ -446,10 +504,28 @@ begin
   end;
 end;
 
+procedure TOrderStore.MarkDispatched(OrderId: Int64; const DispatchDate: string);
+var
+  Own: Boolean;
+begin
+  Own := StartOwnWrite;
+  try
+    FConn.ExecSQL('INSERT INTO dispatched_orders (order_id, dispatch_date) VALUES (:o, :d)',
+      [OrderId, DispatchDate]);
+    if Own then
+      FConn.Commit;
+  except
+    if Own then
+      FConn.Rollback;
+    raise;
+  end;
+end;
+
 procedure TOrderStore.Reset;
 begin
   FConn.StartTransaction;
   try
+    FConn.ExecSQL('DELETE FROM dispatched_orders');
     FConn.ExecSQL('DELETE FROM cancelled_orders');
     FConn.ExecSQL('DELETE FROM order_lines');
     FConn.ExecSQL('DELETE FROM orders');

@@ -12,9 +12,10 @@
 #   --data <path> --products <path> --db <path> --order <orderId>
 #   --data <path> --products <path> --db <path> --cancel <orderId>
 #   --data <path> --products <path> --db <path> --orders <customerId>
+#   --data <path> --products <path> --db <path> [--as-of <date>] --dispatch <orderId>
 #   either plain check form above with --db <path> after --products (a scenario check step)
 # --preview straight after --amend <orderId> makes the call a preview step.
-# --save, --amend, --order, --cancel, --orders and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
+# --save, --amend, --order, --cancel, --orders, --dispatch and any plain check given --db answer the order scenarios (FAKE_SCENARIOS_PATH,
 # default spec/order-scenarios.json); a plain check without --db answers the cases.
 # The --db file holds the history of this database's calls (action, order id and request as passed) as JSON; a call
 # is answered with the expected result of step k of the first scenario whose steps 1..k equal that history plus this
@@ -24,6 +25,10 @@
 #   FAKE_STEP_DECISION sets result.decision to "hold"; FAKE_STEP_ERROR answers ORDER_NOT_FOUND with exit 3
 #   instead of the body; FAKE_STEP_QTY adds 1 to lines[0].quantity; FAKE_PREVIEW_SAVED sets a preview's saved to true.
 #   FAKE_LIST_BY_NUMBER (any value) answers every list with its elements ordered by order number, newest number first.
+#   FAKE_DISPATCHED_STILL_OPEN (any value) keeps counting dispatched orders as open: every check or save answered after a
+#   successful dispatch in the same database has the dispatched orders' totals taken off its availableCreditCents again.
+# A dispatch call (--dispatch, with its --as-of) is answered like any other call, from the history of this database: the
+# fake holds no stock or date rules of its own, so a dispatch answers 200, 404 or 409 exactly as the matched step expects.
 # A list call (--orders) is answered with the matched step's array body (the list its history so far implies).
 # Positional $args on purpose: a param block would treat --data as an abbreviated parameter name.
 # An omitted --as-of ($null) is not the same as an empty one ('').
@@ -42,7 +47,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     elseif ($a -ceq '--products') { $i++; $Products = [string]$args[$i] }
     elseif ($a -ceq '--as-of') { $i++; $AsOf = [string]$args[$i] }
     elseif ($a -ceq '--db') { $i++; $DbPath = [string]$args[$i] }
-    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel' -or $a -ceq '--orders') {
+    elseif ($a -ceq '--save' -or $a -ceq '--amend' -or $a -ceq '--order' -or $a -ceq '--cancel' -or $a -ceq '--orders' -or $a -ceq '--dispatch') {
         $ScenarioAction = if ($a -ceq '--order') { 'read' } elseif ($a -ceq '--orders') { 'list' } else { $a.Substring(2) }; $i++; $ScenarioArg = [string]$args[$i]
         if ($a -ceq '--amend' -and [string]$args[$i + 1] -ceq '--preview') { $ScenarioAction = 'preview'; $i++ }
     }
@@ -87,7 +92,8 @@ if ($ScenarioAction) {
         }
         $orderId = if ($null -ne $step.orderId) { [string]$step.orderId } else { '' }
         $customer = if ($null -ne $r -and $null -ne $r.customerId) { [string]$r.customerId } elseif ($null -ne $step.customerId) { [string]$step.customerId } else { '' }
-        $asOf = if ($null -ne $r) { $r.asOfDate } else { $null }
+        # A dispatch step holds its date on the step itself; the other steps hold it in their request.
+        $asOf = if ($null -ne $r) { $r.asOfDate } elseif ($step.action -ceq 'dispatch') { $step.asOfDate } else { $null }
         $total = if ($null -ne $r -and $null -ne $r.orderTotal) { [string]$r.orderTotal } else { '' }
         return Get-CallSignature $step.action $orderId $customer $asOf ($null -ne $r -and $r.allowPartial -eq $true) $lines $total $original
     }
@@ -103,6 +109,7 @@ if ($ScenarioAction) {
     $callSignature = Get-CallSignature $ScenarioAction $callOrder $callCustomer $callAsOf $AllowPartial $FakeLines $callTotal $FakeOriginal
     $matchedStep = $null
     $matchedId = $null
+    $matchedEarlier = @()
     foreach ($scenario in $scenarios) {
         $steps = @($scenario.steps)
         $k = $history.Count + 1
@@ -114,6 +121,7 @@ if ($ScenarioAction) {
         if ($same -and (Get-StepSignature $steps[$k - 1]) -ceq $callSignature) {
             $matchedStep = $steps[$k - 1]
             $matchedId = "$($scenario.id).$k"
+            if ($k -gt 1) { $matchedEarlier = @($steps[0..($k - 2)]) }
             break
         }
     }
@@ -130,6 +138,14 @@ if ($ScenarioAction) {
             $items = @($body)
             if ($env:FAKE_LIST_BY_NUMBER) { $items = @($items | Sort-Object { [int]$_.orderId } -Descending) }
             Write-FakeOutput (ConvertTo-Json -InputObject $items -Compress -Depth 8) $exit
+        }
+        if ($env:FAKE_DISPATCHED_STILL_OPEN -and ($ScenarioAction -ceq 'check' -or $ScenarioAction -ceq 'save')) {
+            $dispatchedCents = 0
+            foreach ($earlier in $matchedEarlier) {
+                if ($earlier.action -ceq 'dispatch' -and [int]$earlier.expect.status -eq 200) { $dispatchedCents += [int]$earlier.expect.body.orderTotalCents }
+            }
+            $creditBody = if ($ScenarioAction -ceq 'save') { $body.result } else { $body }
+            $creditBody.availableCreditCents -= $dispatchedCents
         }
         if ($env:FAKE_STEP_DECISION -and $env:FAKE_STEP_DECISION -ceq $matchedId) { $body.result.decision = 'hold' }
         if ($env:FAKE_STEP_QTY -and $env:FAKE_STEP_QTY -ceq $matchedId) { $body.lines[0].quantity += 1 }

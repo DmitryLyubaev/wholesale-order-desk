@@ -15,10 +15,11 @@ function ResultToJson(const R: TCreditCheckResult): string;
 function ErrorToJson(const Code, Message: string): string;
 /// {"orderId", "saved", "result"}; orderId is null for a held save (IsSave and not Saved).
 function OutcomeToJson(const O: TOrderOutcome; IsSave: Boolean): string;
-/// {"orderId", "customerId", "orderTotalCents", "cancelled", "lines": [{"productId", "quantity"}]}
+/// {"orderId", "customerId", "orderTotalCents", "cancelled", "dispatchDate" (null when not
+/// dispatched), "lines": [{"productId", "quantity"}]}
 function StoredOrderToJson(const O: TStoredOrder): string;
-/// A JSON array of {"orderId", "orderDate" (null when none), "cancelled", "orderTotalCents",
-/// "lines": [{"productId", "quantity"}]}.
+/// A JSON array of {"orderId", "orderDate" (null when none), "cancelled", "dispatchDate" (null
+/// when not dispatched), "orderTotalCents", "lines": [{"productId", "quantity"}]}.
 function ListedOrdersToJson(const Orders: TArray<TListedOrder>): string;
 
 implementation
@@ -141,6 +142,15 @@ begin
   Result := Result + ',"result":' + ResultToJson(O.Result) + '}';
 end;
 
+// "dispatchDate": the date, or null while the order is not dispatched (never omitted).
+procedure AddDispatchDate(Obj: TJSONObject; const DispatchDate: string);
+begin
+  if DispatchDate = '' then
+    Obj.AddPair('dispatchDate', TJSONNull.Create)
+  else
+    Obj.AddPair('dispatchDate', DispatchDate);
+end;
+
 function StoredOrderToJson(const O: TStoredOrder): string;
 var
   Obj, LineObj: TJSONObject;
@@ -153,6 +163,7 @@ begin
     Obj.AddPair('customerId', O.CustomerId);
     Obj.AddPair('orderTotalCents', TJSONNumber.Create(O.OrderTotalCents));
     Obj.AddPair('cancelled', TJSONBool.Create(O.Cancelled));
+    AddDispatchDate(Obj, O.DispatchDate);
     LineArray := TJSONArray.Create;
     Obj.AddPair('lines', LineArray);
     for Line in O.Lines do
@@ -187,6 +198,7 @@ begin
       else
         Obj.AddPair('orderDate', Order.OrderDate);
       Obj.AddPair('cancelled', TJSONBool.Create(Order.Cancelled));
+      AddDispatchDate(Obj, Order.DispatchDate);
       Obj.AddPair('orderTotalCents', TJSONNumber.Create(Order.OrderTotalCents));
       LineArray := TJSONArray.Create;
       Obj.AddPair('lines', LineArray);

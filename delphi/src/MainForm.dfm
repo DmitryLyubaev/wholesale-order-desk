@@ -325,6 +325,16 @@ object frmMain: TfrmMain
     TabOrder = 15
     OnClick = btnCancelOrderClick
   end
+  object btnDispatchOrder: TButton
+    Left = 394
+    Top = 396
+    Width = 100
+    Height = 25
+    Caption = 'Dispatch order'
+    Enabled = False
+    TabOrder = 16
+    OnClick = btnDispatchOrderClick
+  end
   object btnSave: TButton
     Left = 504
     Top = 396

@@ -49,7 +49,7 @@ impl TryFrom<RawInvoice> for Invoice {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawInvoice")]
 pub struct Invoice {
     pub id: String,
@@ -101,12 +101,24 @@ pub struct CreditCheckResult {
     pub amendment_delta_cents: Option<i64>,
 }
 
-/// What the open orders (saved, not cancelled) hold back for a check: this customer's saved totals, and
-/// every customer's ordered quantities per product. The default is none, which changes nothing.
+/// What saved orders hold back for a check. Open orders (neither cancelled nor dispatched): this customer's
+/// saved totals and every customer's ordered quantities per product. Dispatched orders: this customer's as
+/// invoices (due 30 days after dispatch), and every customer's dispatched quantities per product, which have
+/// left the warehouse. The default is none, which changes nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OpenOrders {
     pub credit_cents: i64,
     pub quantities: HashMap<String, u32>,
+    pub dispatched_invoices: Vec<Invoice>,
+    pub dispatched_quantities: HashMap<String, u32>,
+}
+
+/// The customer with the dispatched orders in `open` after the data file's invoices: what the release 1
+/// and 2 rules run on in every check that counts `open`.
+pub fn with_dispatched_invoices(c: &Customer, open: &OpenOrders) -> Customer {
+    let mut combined = c.clone();
+    combined.invoices.extend(open.dispatched_invoices.iter().cloned());
+    combined
 }
 
 /// Open invoices minus cleared payments. Cancelled invoices and pending payments are ignored.
@@ -155,7 +167,7 @@ pub fn check_credit(
 /// and priced lines, the shipment amounts are reported, and when the order is split (something
 /// ships, something is short) credit is checked against the shipment alone.
 fn evaluate(
-    c: &Customer,
+    data_customer: &Customer,
     order_total_cents: i64,
     short: &[StockShortage],
     lines: Option<&[PricedLine]>,
@@ -163,6 +175,9 @@ fn evaluate(
     as_of: &IsoDate,
     open: &OpenOrders,
 ) -> CreditCheckResult {
+    // Every check (typed, priced, amended) ends here, so the dispatched invoices are added here, once.
+    let combined = with_dispatched_invoices(data_customer, open);
+    let c = &combined;
     let balance = balance_owed_cents(c);
     let pending = pending_payments_cents(c);
     let available = c.credit_limit_cents - balance - open.credit_cents;
@@ -290,8 +305,8 @@ fn evaluate(
 }
 
 /// Checks a priced order and carries the lines along. With `allow_partial` the credit rule is checked
-/// against the shipment (what is in stock), not the whole order; the overdue rule is unchanged. Open
-/// quantities come off the catalogue first (never below 0); the allocation then runs on the net figures.
+/// against the shipment (what is in stock), not the whole order; the overdue rule is unchanged. Dispatched
+/// and open quantities come off the catalogue first (never below 0); the allocation then runs on the net figures.
 pub fn check_priced_order(
     c: &Customer,
     products: &[Product],
@@ -305,6 +320,7 @@ pub fn check_priced_order(
         .map(|p| Product {
             available_quantity: p
                 .available_quantity
+                .saturating_sub(open.dispatched_quantities.get(&p.id).copied().unwrap_or(0))
                 .saturating_sub(open.quantities.get(&p.id).copied().unwrap_or(0)),
             ..p.clone()
         })
@@ -971,7 +987,128 @@ mod tests {
         OpenOrders {
             credit_cents,
             quantities: held.iter().map(|(p, q)| ((*p).to_string(), *q)).collect(),
+            ..OpenOrders::default()
         }
+    }
+
+    /// C002's OS-31: ORD-1 (`cents`, `p001` of P001) dispatched, due `due`.
+    fn dispatched(due: &str, cents: i64, p001: u32) -> OpenOrders {
+        OpenOrders {
+            dispatched_invoices: vec![Invoice {
+                id: "ORD-1".into(),
+                amount_cents: cents,
+                status: InvoiceStatus::Open,
+                due_date: at(due),
+            }],
+            dispatched_quantities: [("P001".to_string(), p001)].into_iter().collect(),
+            ..OpenOrders::default()
+        }
+    }
+
+    #[test]
+    fn dispatched_invoice_joins_the_balance() {
+        let r = check_credit(&customer("C002"), 280000, &asof(), &dispatched("2026-12-31", 21000, 20));
+        assert_eq!(r.balance_owed_cents, 21000);
+        assert_eq!(r.available_credit_cents, 279000);
+        assert_eq!(r.shortfall_cents, 1000);
+        assert_eq!(r.reason_text, "Held: order exceeds available credit of $2,790.00 by $10.00.");
+    }
+
+    #[test]
+    fn with_dispatched_invoices_appends_after_the_data_file_invoices() {
+        let c = customer("C004");
+        let open = dispatched("2026-12-31", 21000, 20);
+        let combined = with_dispatched_invoices(&c, &open);
+        let ids: Vec<&str> = combined.invoices.iter().map(|i| i.id.as_str()).collect();
+        let mut expected: Vec<&str> = c.invoices.iter().map(|i| i.id.as_str()).collect();
+        expected.push("ORD-1");
+        assert_eq!(ids, expected);
+        assert_eq!(with_dispatched_invoices(&c, &OpenOrders::default()).invoices.len(), c.invoices.len());
+    }
+
+    #[test]
+    fn dispatched_invoice_falls_overdue_at_31_days() {
+        let open = dispatched("2026-12-31", 21000, 20);
+        let on_time = check_credit(&customer("C002"), 10000, &at("2027-01-30"), &open);
+        assert_eq!(on_time.decision, "approve");
+        assert_eq!(on_time.overdue_cents, 0);
+        assert_eq!(on_time.reason_text, "Approved: order is within available credit of $2,790.00.");
+        let late = check_credit(&customer("C002"), 10000, &at("2027-01-31"), &open);
+        assert_eq!(late.decision, "hold");
+        assert_eq!(late.reason_code, "OVERDUE_INVOICE");
+        assert_eq!(late.overdue_cents, 21000);
+        assert_eq!(late.oldest_overdue_invoice_id.as_deref(), Some("ORD-1"));
+        assert_eq!(late.oldest_overdue_days, Some(31));
+        assert_eq!(late.reason_text, "Held: $210.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.");
+    }
+
+    #[test]
+    fn a_check_before_the_dispatch_still_counts_the_invoice() {
+        let r = check_credit(&customer("C002"), 10000, &at("2026-11-20"), &dispatched("2026-12-31", 21000, 20));
+        assert_eq!(r.balance_owed_cents, 21000);
+        assert_eq!(r.overdue_cents, 0);
+        assert_eq!(r.decision, "approve");
+    }
+
+    #[test]
+    fn dispatched_invoices_are_paid_oldest_first_os34() {
+        // C004's cleared $800.00: INV-4001 (older) absorbs $500.00, ORD-1 the other $300.00.
+        let r = check_credit(&customer("C004"), 10000, &at("2027-01-31"), &dispatched("2026-12-31", 42000, 40));
+        assert_eq!(r.balance_owed_cents, 12000);
+        assert_eq!(r.available_credit_cents, 188000);
+        assert_eq!(r.overdue_cents, 12000);
+        assert_eq!(r.oldest_overdue_invoice_id.as_deref(), Some("ORD-1"));
+        assert_eq!(r.oldest_overdue_days, Some(31));
+        assert_eq!(r.reason_text, "Held: $120.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.");
+    }
+
+    #[test]
+    fn the_invoice_is_counted_once_in_typed_priced_and_amended_checks() {
+        let c = customer("C002");
+        let products = real_products();
+        let open = dispatched("2026-12-31", 21000, 20);
+        let typed = check_credit(&c, 10500, &asof(), &open);
+        let plain = check_priced_order(&c, &products, real_priced(&[("P001", "10")]), &asof(), false, &open);
+        let amended = check_amended_order(
+            &c,
+            &products,
+            real_priced(&[("P001", "10")]),
+            real_priced(&[("P001", "20")]),
+            &asof(),
+            false,
+            &open,
+        );
+        for r in [&typed, &plain, &amended] {
+            assert_eq!(r.balance_owed_cents, 21000);
+            assert_eq!(r.available_credit_cents, 279000);
+        }
+        assert_eq!(amended.reason_text, "Approved: the amendment only reduces the order, from $210.00 to $105.00.");
+    }
+
+    #[test]
+    fn dispatched_quantities_leave_the_stock_without_an_open_orders_note() {
+        let r = check_priced_order(
+            &customer("C002"),
+            &real_products(),
+            real_priced(&[("P001", "21")]),
+            &asof(),
+            false,
+            &dispatched("2026-12-31", 42000, 40),
+        );
+        assert_eq!(r.reason_text, "Held: not enough stock of P001 (21 ordered, 20 available).");
+        let lines = r.lines.as_ref().unwrap();
+        assert_eq!((lines[0].allocated_quantity, lines[0].short_quantity), (20, 1));
+    }
+
+    #[test]
+    fn dispatched_and_open_quantities_both_come_off_and_never_below_zero() {
+        let open = OpenOrders {
+            quantities: [("P001".to_string(), 30)].into_iter().collect(),
+            dispatched_quantities: [("P001".to_string(), 40)].into_iter().collect(),
+            ..OpenOrders::default()
+        };
+        let r = check_priced_order(&customer("C002"), &real_products(), real_priced(&[("P001", "11")]), &asof(), false, &open);
+        assert_eq!(r.reason_text, "Held: not enough stock of P001 (11 ordered, 0 available, 30 on open orders).");
     }
 
     #[test]

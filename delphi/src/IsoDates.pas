@@ -14,6 +14,8 @@ type
 function TryParseIsoDate(const Text: string; out D: TIsoDate): Boolean;
 /// Days since a fixed epoch (1970-01-01 = 0); only differences matter.
 function DayNumber(const D: TIsoDate): Int64;
+/// The calendar date Days days after D (before it when Days is negative).
+function AddDays(const D: TIsoDate; Days: Integer): TIsoDate;
 /// The date as YYYY-MM-DD.
 function IsoDateText(const D: TIsoDate): string;
 function IsoDateFromDateTime(Value: TDateTime): TIsoDate;
@@ -106,6 +108,36 @@ begin
   DayOfYear := (153 * MonthShifted + 2) div 5 + D.Day - 1;
   DayOfEra := YearOfEra * 365 + YearOfEra div 4 - YearOfEra div 100 + DayOfYear;
   Result := Era * 146097 + DayOfEra - 719468;
+end;
+
+// The inverse of DayNumber (civil_from_days), proleptic Gregorian, on Int64.
+function DateFromDayNumber(N: Int64): TIsoDate;
+var
+  Z, Era, DayOfEra, YearOfEra, DayOfYear, MonthShifted, Y: Int64;
+begin
+  Z := N + 719468;
+  if Z >= 0 then
+    Era := Z div 146097
+  else
+    Era := (Z - 146096) div 146097;
+  DayOfEra := Z - Era * 146097;
+  YearOfEra := (DayOfEra - DayOfEra div 1460 + DayOfEra div 36524 - DayOfEra div 146096) div 365;
+  Y := YearOfEra + Era * 400;
+  DayOfYear := DayOfEra - (365 * YearOfEra + YearOfEra div 4 - YearOfEra div 100);
+  MonthShifted := (5 * DayOfYear + 2) div 153;
+  Result.Day := Integer(DayOfYear - (153 * MonthShifted + 2) div 5 + 1);
+  if MonthShifted < 10 then
+    Result.Month := Integer(MonthShifted + 3)
+  else
+    Result.Month := Integer(MonthShifted - 9);
+  if Result.Month <= 2 then
+    Inc(Y);
+  Result.Year := Integer(Y);
+end;
+
+function AddDays(const D: TIsoDate; Days: Integer): TIsoDate;
+begin
+  Result := DateFromDayNumber(DayNumber(D) + Days);
 end;
 
 function IsoDateText(const D: TIsoDate): string;

@@ -14,6 +14,7 @@ public static class OrderEndpoints
     private const string InvalidAmendMessage =
         "Body must be a JSON object with a lines array of 1 to 100 objects with string productId and quantity, an optional string asOfDate and an optional boolean allowPartial.";
     private const string InvalidCancelMessage = "Body must be an empty JSON object.";
+    private const string InvalidDispatchMessage = "Body must be a JSON object with an optional string asOfDate.";
 
     public static void Map(WebApplication app, IReadOnlyList<Customer> customers, IReadOnlyList<Product> products,
         OrderStore store, bool allowReset)
@@ -63,8 +64,34 @@ public static class OrderEndpoints
             {
                 CancelResult.Cancelled => Results.Json(order, json),
                 CancelResult.AlreadyCancelled => OrderCancelled(),
+                CancelResult.Dispatched => OrderDispatched(),
                 _ => NotFound(),
             };
+        }));
+
+        // The order's state and the dispatched quantities are read, and the dispatch written, in one write transaction,
+        // so two dispatches that each fit cannot together ship more than the warehouse holds.
+        app.MapPost("/api/orders/{id}/dispatch", (string id, HttpRequest request) => Guard(async () =>
+        {
+            if (!IsJson(request)) return UnsupportedMediaType();
+            if (await CreditCheckEndpoints.ReadObject(request, ReadDispatchRequest) is not { } body)
+                return CreditCheckEndpoints.Error(400, "INVALID_REQUEST", InvalidDispatchMessage);
+            if (CreditCheckEndpoints.ResolveAsOf(body.AsOfDate, out var dispatchDate) is { } dateError) return dateError;
+            if (!OrderStore.TryParseOrderId(id, out var orderId)) return NotFound();
+            return store.InWriteTransaction(tx =>
+            {
+                var result = tx.Dispatch(orderId, dispatchDate, products, out var order, out var message);
+                return result switch
+                {
+                    DispatchResult.Dispatched => Results.Json(order, json),
+                    DispatchResult.NotFound => NotFound(),
+                    DispatchResult.Cancelled => OrderCancelled(),
+                    DispatchResult.AlreadyDispatched => OrderDispatched(),
+                    DispatchResult.BeforeOrderDate =>
+                        CreditCheckEndpoints.Error(409, "DISPATCH_BEFORE_ORDER_DATE", message),
+                    _ => CreditCheckEndpoints.Error(409, "NOT_ENOUGH_STOCK", message),
+                };
+            });
         }));
 
         app.MapGet("/api/orders/{id}", (string id) => Guard(() =>
@@ -102,6 +129,7 @@ public static class OrderEndpoints
             var order = tx.Load(orderId);
             if (order is null) return NotFound();
             if (order.Cancelled) return OrderCancelled();
+            if (order.DispatchDate is not null) return OrderDispatched();
             if (CreditCheckEndpoints.FindCustomer(customers, order.CustomerId, out var customer) is { } customerError)
                 return customerError;
 
@@ -138,8 +166,22 @@ public static class OrderEndpoints
     private static CancelRequest? ReadCancelRequest(JsonElement root) =>
         root.EnumerateObject().Any() ? null : new CancelRequest();
 
+    private sealed record DispatchRequest(string? AsOfDate);
+
+    /// <summary>A dispatch carries an object with at most a string asOfDate.</summary>
+    private static DispatchRequest? ReadDispatchRequest(JsonElement root)
+    {
+        string? asOf = null;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (property.Name != "asOfDate" || property.Value.ValueKind != JsonValueKind.String) return null;
+            asOf = property.Value.GetString()!;
+        }
+        return new DispatchRequest(asOf);
+    }
+
     /// <summary>
-    /// Save, amend, preview and cancel take only a body whose media type is application/json: the text before the first ';',
+    /// Save, amend, preview, cancel and dispatch take only a body whose media type is application/json: the text before the first ';',
     /// trimmed, in any case. Parameters (such as charset) are not read, as in the Rust API. A missing header is not JSON.
     /// </summary>
     private static bool IsJson(HttpRequest request) =>
@@ -161,6 +203,9 @@ public static class OrderEndpoints
 
     private static IResult OrderCancelled() =>
         CreditCheckEndpoints.Error(409, "ORDER_CANCELLED", "That order is cancelled.");
+
+    private static IResult OrderDispatched() =>
+        CreditCheckEndpoints.Error(409, "ORDER_DISPATCHED", "That order is dispatched.");
 
     private static IResult UnsupportedMediaType() =>
         CreditCheckEndpoints.Error(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json.");

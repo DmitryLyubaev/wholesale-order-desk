@@ -158,3 +158,120 @@ public class OpenOrderRulesTests
             "The amendment adds $10.50.", r.ReasonText);
     }
 }
+
+/// <summary>
+/// Dispatched orders in a check (release 11): they join the customer's invoices once, in the one path every check
+/// goes through, and their quantities leave the stock. Figures are those of OS-31 to OS-34 of spec/order-scenarios.json.
+/// </summary>
+public class DispatchedOrderRulesTests
+{
+    private static readonly DateOnly Dec1 = Fixtures.Dec1;
+    private static readonly IReadOnlyList<Product> Products = Fixtures.Products;
+
+    private static OpenOrders Dispatched(string due, long cents = 21000, int p001 = 20) =>
+        new(0, new Dictionary<string, int>())
+        {
+            DispatchedInvoices = [new Invoice("ORD-1", cents, InvoiceStatus.Open, DateOnly.Parse(due))],
+            DispatchedQuantities = new Dictionary<string, int> { ["P001"] = p001 },
+        };
+
+    [Fact]
+    public void DispatchedInvoiceJoinsTheBalance()
+    {
+        var result = CreditRules.Check(Fixtures.Customer("C002"), 280000, Dec1, Dispatched("2026-12-31"));
+        Assert.Equal(21000, result.BalanceOwedCents);
+        Assert.Equal(279000, result.AvailableCreditCents);
+        Assert.Equal(1000, result.ShortfallCents);
+        Assert.Equal("Held: order exceeds available credit of $2,790.00 by $10.00.", result.ReasonText);
+    }
+
+    [Fact]
+    public void WithDispatchedInvoicesAppendsAfterTheDataFileInvoices()
+    {
+        var customer = Fixtures.Customer("C004");
+        var open = Dispatched("2026-12-31");
+        var combined = CreditRules.WithDispatchedInvoices(customer, open);
+        Assert.Equal([.. customer.Invoices, .. open.DispatchedInvoices], combined.Invoices);
+        Assert.Same(customer, CreditRules.WithDispatchedInvoices(customer, OpenOrders.None));
+    }
+
+    [Fact]
+    public void DispatchedInvoiceFallsOverdueAt31Days()
+    {
+        var c002 = Fixtures.Customer("C002");
+        var open = Dispatched("2026-12-31");
+        var onTime = CreditRules.Check(c002, 10000, new DateOnly(2027, 1, 30), open);
+        Assert.Equal("approve", onTime.Decision);
+        Assert.Equal(0, onTime.OverdueCents);
+        Assert.Equal("Approved: order is within available credit of $2,790.00.", onTime.ReasonText);
+
+        var late = CreditRules.Check(c002, 10000, new DateOnly(2027, 1, 31), open);
+        Assert.Equal("hold", late.Decision);
+        Assert.Equal("OVERDUE_INVOICE", late.ReasonCode);
+        Assert.Equal(21000, late.OverdueCents);
+        Assert.Equal("ORD-1", late.OldestOverdueInvoiceId);
+        Assert.Equal(31, late.OldestOverdueDays);
+        Assert.Equal("Held: $210.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.", late.ReasonText);
+    }
+
+    [Fact]
+    public void CheckBeforeTheDispatchStillCountsTheInvoice()
+    {
+        var result = CreditRules.Check(Fixtures.Customer("C002"), 10000, new DateOnly(2026, 11, 20), Dispatched("2026-12-31"));
+        Assert.Equal(21000, result.BalanceOwedCents);
+        Assert.Equal(0, result.OverdueCents);
+        Assert.Equal("approve", result.Decision);
+    }
+
+    [Fact]
+    public void DispatchedInvoicesArePaidOldestFirst()
+    {
+        // C004 has cleared payments of $800.00: INV-4001 absorbs $500.00 of them (it is older), ORD-1 the other $300.00.
+        var result = CreditRules.Check(Fixtures.Customer("C004"), 10000, new DateOnly(2027, 1, 31),
+            Dispatched("2026-12-31", cents: 42000, p001: 40));
+        Assert.Equal(12000, result.BalanceOwedCents);
+        Assert.Equal(188000, result.AvailableCreditCents);
+        Assert.Equal(12000, result.OverdueCents);
+        Assert.Equal("ORD-1", result.OldestOverdueInvoiceId);
+        Assert.Equal(31, result.OldestOverdueDays);
+        Assert.Equal("Held: $120.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.", result.ReasonText);
+    }
+
+    [Fact]
+    public void TheInvoiceIsCountedOnceInTypedPricedAndAmendedChecks()
+    {
+        var customer = Fixtures.Customer("C002");
+        var open = Dispatched("2026-12-31");
+        var priced = Fixtures.Priced(("P001", "10"));
+        var typed = CreditRules.Check(customer, 10500, Dec1, open);
+        var plain = CreditRules.CheckPricedOrder(customer, Products, priced, Dec1, false, open);
+        var amended = CreditRules.CheckAmendedOrder(customer, Products, priced, Fixtures.Priced(("P001", "20")), Dec1, false, open);
+        Assert.All(new[] { typed, plain, amended }, r =>
+        {
+            Assert.Equal(21000, r.BalanceOwedCents);
+            Assert.Equal(279000, r.AvailableCreditCents);
+        });
+        Assert.Equal("Approved: the amendment only reduces the order, from $210.00 to $105.00.", amended.ReasonText);
+    }
+
+    [Fact]
+    public void DispatchedQuantitiesLeaveTheStockWithoutAnOpenOrdersNote()
+    {
+        var result = CreditRules.CheckPricedOrder(Fixtures.Customer("C002"), Products, Fixtures.Priced(("P001", "21")), Dec1,
+            false, Dispatched("2026-12-31", cents: 42000, p001: 40));
+        Assert.Equal("Held: not enough stock of P001 (21 ordered, 20 available).", result.ReasonText);
+        Assert.Equal(20, result.Lines![0].AllocatedQuantity);
+        Assert.Equal(1, result.Lines[0].ShortQuantity);
+    }
+
+    [Fact]
+    public void DispatchedAndOpenQuantitiesBothComeOffAndNeverBelowZero()
+    {
+        var open = new OpenOrders(0, new Dictionary<string, int> { ["P001"] = 30 })
+        {
+            DispatchedQuantities = new Dictionary<string, int> { ["P001"] = 40 },
+        };
+        var result = CreditRules.CheckPricedOrder(Fixtures.Customer("C002"), Products, Fixtures.Priced(("P001", "11")), Dec1, false, open);
+        Assert.Equal("Held: not enough stock of P001 (11 ordered, 0 available, 30 on open orders).", result.ReasonText);
+    }
+}

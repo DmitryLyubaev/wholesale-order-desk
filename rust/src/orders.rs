@@ -1,7 +1,7 @@
-//! Saved orders in a SQLite file (or in memory for tests). Save, amend and cancel each run in one
-//! immediate transaction: save and amend read the open orders, check and write inside it, and the
-//! next order number is computed inside it. Plain reads run in one deferred transaction, so they see
-//! a single state of the file.
+//! Saved orders in a SQLite file (or in memory for tests). Save, amend, cancel and dispatch each run in
+//! one immediate transaction: save and amend read the open orders, check and write inside it, dispatch
+//! reads the dispatched quantities inside it, and the next order number is computed inside it. Plain
+//! reads run in one deferred transaction, so they see a single state of the file.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,7 +10,16 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
-use crate::rules::OpenOrders;
+use crate::date::parse_iso_date;
+use crate::pricing::Product;
+use crate::rules::{Invoice, InvoiceStatus, OpenOrders};
+
+/// Payment terms: a dispatched order is due this many days after its dispatch date.
+const DISPATCH_TERMS_DAYS: i64 = 30;
+
+/// The condition that leaves dispatched orders out of the open-order statements (they count as invoices
+/// and as gone stock instead). Both statements in `OrderTransaction::open_orders` take it from here.
+const NOT_DISPATCHED: &str = " AND order_id NOT IN (SELECT order_id FROM dispatched_orders)";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,27 +35,48 @@ pub struct StoredOrder {
     pub customer_id: String,
     pub order_total_cents: i64,
     pub cancelled: bool,
+    /// `YYYY-MM-DD` once dispatched, else `None` (written as `null`).
+    pub dispatch_date: Option<String>,
+    /// Kept out of the read body; `None` for an order from an older file.
+    #[serde(skip)]
+    pub order_date: Option<String>,
     pub lines: Vec<StoredLine>,
 }
 
 /// One row of a customer's order list; `order_date` is `None` (written as `null`) for an order from
-/// an older file.
+/// an older file, `dispatch_date` is `None` until the order is dispatched.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedOrder {
     pub order_id: i64,
     pub order_date: Option<String>,
     pub cancelled: bool,
+    pub dispatch_date: Option<String>,
     pub order_total_cents: i64,
     pub lines: Vec<StoredLine>,
 }
 
-/// What a cancel found: the order now cancelled (as stored), no such order, or one already cancelled.
+/// What a cancel found: the order now cancelled (as stored), no such order, one already cancelled, or
+/// one already dispatched.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CancelOutcome {
     Cancelled(StoredOrder),
     NotFound,
     AlreadyCancelled,
+    Dispatched,
+}
+
+/// What a dispatch found, in the order the rules check it: the order now dispatched (as stored), no
+/// such order, cancelled, already dispatched, a dispatch date before the order date, or too little on
+/// hand (with the error message).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DispatchOutcome {
+    Dispatched(StoredOrder),
+    NotFound,
+    Cancelled,
+    AlreadyDispatched,
+    BeforeOrderDate,
+    NotEnoughStock(String),
 }
 
 pub struct OrderStore {
@@ -55,7 +85,7 @@ pub struct OrderStore {
 
 impl OrderStore {
     /// Opens (creating if needed) the database file and its tables. A release 7 file gains the
-    /// `cancelled_orders` table and keeps its orders, which are all open.
+    /// `cancelled_orders` and `dispatched_orders` tables and keeps its orders, which are all open.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::init(Connection::open(path)?)
     }
@@ -75,6 +105,10 @@ impl OrderStore {
         )?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id))",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dispatched_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id), dispatch_date TEXT NOT NULL)",
             [],
         )?;
         // A file from before the order date has no order_date. The check is repeated inside the write
@@ -165,7 +199,7 @@ impl OrderStore {
         self.in_write_transaction(|tx| tx.replace(order_id, order_total_cents, lines))
     }
 
-    /// Cancels a stored, open order in one transaction: present, not yet cancelled, then recorded.
+    /// Cancels a stored, open order in one transaction: present, not yet cancelled or dispatched, then recorded.
     pub fn cancel(&self, order_id: i64) -> rusqlite::Result<CancelOutcome> {
         self.in_write_transaction(|tx| {
             let Some(order) = tx.load(order_id)? else {
@@ -173,6 +207,9 @@ impl OrderStore {
             };
             if order.cancelled {
                 return Ok(CancelOutcome::AlreadyCancelled);
+            }
+            if order.dispatch_date.is_some() {
+                return Ok(CancelOutcome::Dispatched);
             }
             tx.conn.execute(
                 "INSERT INTO cancelled_orders (order_id) VALUES (?1)",
@@ -184,6 +221,7 @@ impl OrderStore {
 
     pub fn reset(&self) -> rusqlite::Result<()> {
         self.in_write_transaction(|tx| {
+            tx.conn.execute("DELETE FROM dispatched_orders", [])?;
             tx.conn.execute("DELETE FROM cancelled_orders", [])?;
             tx.conn.execute("DELETE FROM order_lines", [])?;
             tx.conn.execute("DELETE FROM orders", [])?;
@@ -211,15 +249,16 @@ pub struct OrderTransaction<'a> {
 
 impl OrderTransaction<'_> {
     pub fn load(&self, order_id: i64) -> rusqlite::Result<Option<StoredOrder>> {
-        let head: Option<(String, i64, bool)> = self
+        type Head = (String, i64, bool, Option<String>, Option<String>);
+        let head: Option<Head> = self
             .conn
             .query_row(
-                "SELECT o.customer_id, o.order_total_cents, c.order_id IS NOT NULL FROM orders o LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.order_id = ?1",
+                "SELECT o.customer_id, o.order_total_cents, c.order_id IS NOT NULL, o.order_date, d.dispatch_date FROM orders o LEFT JOIN cancelled_orders c ON c.order_id = o.order_id LEFT JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.order_id = ?1",
                 params![order_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()?;
-        let Some((customer_id, order_total_cents, cancelled)) = head else {
+        let Some((customer_id, order_total_cents, cancelled, order_date, dispatch_date)) = head else {
             return Ok(None);
         };
         let mut statement = self.conn.prepare(
@@ -230,11 +269,13 @@ impl OrderTransaction<'_> {
                 Ok(StoredLine { product_id: row.get(0)?, quantity: row.get(1)? })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Some(StoredOrder { order_id, customer_id, order_total_cents, cancelled, lines }))
+        Ok(Some(StoredOrder { order_id, customer_id, order_total_cents, cancelled, dispatch_date, order_date, lines }))
     }
 
     /// The customer's open order totals, and every customer's open quantities per product, leaving
-    /// out the order being amended.
+    /// out the order being amended; and the customer's dispatched orders as invoices and every
+    /// customer's dispatched quantities, which the exclusion never touches (a dispatched order is never
+    /// the one being amended).
     pub fn open_orders(
         &self,
         customer_id: &str,
@@ -243,25 +284,70 @@ impl OrderTransaction<'_> {
         // Order numbers are above 0, so 0 leaves nothing out.
         let excluded = exclude_order_id.unwrap_or(0);
         let credit_cents: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(order_total_cents), 0) FROM orders WHERE customer_id = ?1 AND order_id <> ?2 AND order_id NOT IN (SELECT order_id FROM cancelled_orders)",
+            &format!("SELECT COALESCE(SUM(order_total_cents), 0) FROM orders WHERE customer_id = ?1 AND order_id <> ?2 AND order_id NOT IN (SELECT order_id FROM cancelled_orders){NOT_DISPATCHED}"),
             params![customer_id, excluded],
             |row| row.get(0),
         )?;
-        let mut statement = self.conn.prepare(
-            "SELECT product_id, SUM(quantity) FROM order_lines WHERE order_id <> ?1 AND order_id NOT IN (SELECT order_id FROM cancelled_orders) GROUP BY product_id",
-        )?;
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT product_id, SUM(quantity) FROM order_lines WHERE order_id <> ?1 AND order_id NOT IN (SELECT order_id FROM cancelled_orders){NOT_DISPATCHED} GROUP BY product_id"
+        ))?;
         let quantities = statement
             .query_map(params![excluded], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<HashMap<String, u32>>>()?;
-        Ok(OpenOrders { credit_cents, quantities })
+        Ok(OpenOrders {
+            credit_cents,
+            quantities,
+            dispatched_invoices: self.dispatched_invoices(customer_id)?,
+            dispatched_quantities: self.dispatched_quantities()?,
+        })
     }
 
-    /// The customer's orders, cancelled ones included, in one query: dated orders first, newest date
+    /// The customer's dispatched orders as open invoices `ORD-{n}` of their saved totals, due 30 days
+    /// after dispatch, in order number order.
+    fn dispatched_invoices(&self, customer_id: &str) -> rusqlite::Result<Vec<Invoice>> {
+        let mut statement = self.conn.prepare(
+            "SELECT o.order_id, o.order_total_cents, d.dispatch_date FROM orders o JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.customer_id = ?1 ORDER BY o.order_id",
+        )?;
+        let rows = statement
+            .query_map(params![customer_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(order_id, amount_cents, dispatch_date)| {
+                let dispatched = parse_iso_date(&dispatch_date).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        format!("order {order_id} has an invalid dispatch date").into(),
+                    )
+                })?;
+                Ok(Invoice {
+                    id: format!("ORD-{order_id}"),
+                    amount_cents,
+                    status: InvoiceStatus::Open,
+                    due_date: dispatched.add_days(DISPATCH_TERMS_DAYS),
+                })
+            })
+            .collect()
+    }
+
+    /// Every customer's dispatched quantity per product.
+    fn dispatched_quantities(&self) -> rusqlite::Result<HashMap<String, u32>> {
+        let mut statement = self.conn.prepare(
+            "SELECT l.product_id, SUM(l.quantity) FROM order_lines l JOIN dispatched_orders d ON d.order_id = l.order_id GROUP BY l.product_id",
+        )?;
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<String, u32>>>()
+    }
+
+    /// The customer's orders, cancelled and dispatched ones included, in one query: dated orders first, newest date
     /// first, then the higher number; undated orders (from an older file) last, higher number first.
     /// Lines are in line order.
     pub fn list_orders(&self, customer_id: &str) -> rusqlite::Result<Vec<ListedOrder>> {
         let mut statement = self.conn.prepare(
-            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity              FROM orders o LEFT JOIN order_lines l ON l.order_id = o.order_id              LEFT JOIN cancelled_orders c ON c.order_id = o.order_id WHERE o.customer_id = ?1              ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no",
+            "SELECT o.order_id, o.order_date, o.order_total_cents, c.order_id IS NOT NULL, l.product_id, l.quantity, d.dispatch_date              FROM orders o LEFT JOIN order_lines l ON l.order_id = o.order_id              LEFT JOIN cancelled_orders c ON c.order_id = o.order_id              LEFT JOIN dispatched_orders d ON d.order_id = o.order_id WHERE o.customer_id = ?1              ORDER BY o.order_date IS NULL, o.order_date DESC, o.order_id DESC, l.line_no",
         )?;
         let mut rows = statement.query(params![customer_id])?;
         let mut orders: Vec<ListedOrder> = Vec::new();
@@ -272,6 +358,7 @@ impl OrderTransaction<'_> {
                     order_id,
                     order_date: row.get(1)?,
                     cancelled: row.get(3)?,
+                    dispatch_date: row.get(6)?,
                     order_total_cents: row.get(2)?,
                     lines: Vec::new(),
                 });
@@ -303,6 +390,58 @@ impl OrderTransaction<'_> {
         )?;
         self.insert_lines(order_id, lines)?;
         Ok(order_id)
+    }
+
+    /// Dispatches a stored, open order on `dispatch_date` (`YYYY-MM-DD`) when the warehouse covers it, in
+    /// the order of the release 11 rules; nothing is written for a refusal. On hand is the catalogue
+    /// less what has been dispatched, never below 0; a product no longer in the catalogue has none.
+    pub fn dispatch(
+        &self,
+        order_id: i64,
+        dispatch_date: &str,
+        products: &[Product],
+    ) -> rusqlite::Result<DispatchOutcome> {
+        let Some(order) = self.load(order_id)? else {
+            return Ok(DispatchOutcome::NotFound);
+        };
+        if order.cancelled {
+            return Ok(DispatchOutcome::Cancelled);
+        }
+        if order.dispatch_date.is_some() {
+            return Ok(DispatchOutcome::AlreadyDispatched);
+        }
+        // Both dates are YYYY-MM-DD with a four-digit year, so text order is date order.
+        if order.order_date.as_deref().is_some_and(|ordered_on| dispatch_date < ordered_on) {
+            return Ok(DispatchOutcome::BeforeOrderDate);
+        }
+        let dispatched = self.dispatched_quantities()?;
+        let mut ordered: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
+        for line in &order.lines {
+            *ordered.entry(line.product_id.as_str()).or_default() += line.quantity;
+        }
+        // BTreeMap iterates in ordinal product id order: the first short product is the one named.
+        for (product_id, quantity) in ordered {
+            let catalogue = products.iter().find(|p| p.id == product_id).map_or(0, |p| i64::from(p.available_quantity));
+            let gone = i64::from(dispatched.get(product_id).copied().unwrap_or(0));
+            let on_hand = (catalogue - gone).max(0);
+            if quantity > on_hand {
+                return Ok(DispatchOutcome::NotEnoughStock(format!(
+                    "Not enough stock to dispatch order {order_id}: {product_id} ({quantity} ordered, {on_hand} on hand)."
+                )));
+            }
+        }
+        self.mark_dispatched(order_id, dispatch_date)?;
+        Ok(DispatchOutcome::Dispatched(StoredOrder { dispatch_date: Some(dispatch_date.to_string()), ..order }))
+    }
+
+    /// Records the order as dispatched on `dispatch_date` (`YYYY-MM-DD`); the caller has checked it is
+    /// stored and open.
+    fn mark_dispatched(&self, order_id: i64, dispatch_date: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO dispatched_orders (order_id, dispatch_date) VALUES (?1, ?2)",
+            params![order_id, dispatch_date],
+        )?;
+        Ok(())
     }
 
     pub fn replace(
@@ -388,6 +527,8 @@ mod tests {
                 customer_id: "C002".to_string(),
                 order_total_cents: 21000,
                 cancelled: false,
+                dispatch_date: None,
+                order_date: Some("2026-12-01".to_string()),
                 lines,
             }
         );
@@ -413,11 +554,19 @@ mod tests {
             customer_id: "C002".to_string(),
             order_total_cents: 21000,
             cancelled: false,
+            dispatch_date: None,
+            order_date: Some("2026-12-01".to_string()),
             lines: vec![line("P001", 20)],
         };
+        // The order date stays out of the body; the dispatch date is written as null, never omitted.
         assert_eq!(
             serde_json::to_string(&order).unwrap(),
-            r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"lines":[{"productId":"P001","quantity":20}]}"#
+            r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"dispatchDate":null,"lines":[{"productId":"P001","quantity":20}]}"#
+        );
+        let dispatched = StoredOrder { dispatch_date: Some("2026-12-01".to_string()), ..order };
+        assert_eq!(
+            serde_json::to_string(&dispatched).unwrap(),
+            r#"{"orderId":1,"customerId":"C002","orderTotalCents":21000,"cancelled":false,"dispatchDate":"2026-12-01","lines":[{"productId":"P001","quantity":20}]}"#
         );
     }
 
@@ -430,7 +579,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&order).unwrap(),
-            r#"{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,"lines":[{"productId":"P001","quantity":40}]}"#
+            r#"{"orderId":1,"customerId":"C002","orderTotalCents":42000,"cancelled":true,"dispatchDate":null,"lines":[{"productId":"P001","quantity":40}]}"#
         );
     }
 
@@ -462,7 +611,7 @@ mod tests {
         store.save("C004", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
         assert_eq!(
             store.open_orders("C002", None).unwrap(),
-            OpenOrders { credit_cents: 43595, quantities: quantities(&[("P001", 72), ("P003", 5)]) }
+            OpenOrders { credit_cents: 43595, quantities: quantities(&[("P001", 72), ("P003", 5)]), ..OpenOrders::default() }
         );
         assert_eq!(store.open_orders("C004", None).unwrap().credit_cents, 42000);
         let other = store.open_orders("C001", None).unwrap();
@@ -477,7 +626,7 @@ mod tests {
         store.save("C002", 22595, &[line("P001", 12), line("P003", 5)], "2026-12-01").unwrap();
         assert_eq!(
             store.open_orders("C002", Some(2)).unwrap(),
-            OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]) }
+            OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]), ..OpenOrders::default() }
         );
     }
 
@@ -516,7 +665,7 @@ mod tests {
         store.save("C002", 10500, &[line("P001", 10)], "2026-12-01").unwrap();
         assert!(matches!(store.cancel(2).unwrap(), CancelOutcome::Cancelled(_)));
         let open = store.open_orders("C002", None).unwrap();
-        assert_eq!(open, OpenOrders { credit_cents: 0, quantities: quantities(&[("P001", 40)]) });
+        assert_eq!(open, OpenOrders { credit_cents: 0, quantities: quantities(&[("P001", 40)]), ..OpenOrders::default() });
 
         let (customers, products) = real_data();
         let result = check_c002(&products, &customers, "P001", "21", &open);
@@ -525,7 +674,15 @@ mod tests {
     }
 
     fn stored(id: i64, total: i64, cancelled: bool, lines: Vec<StoredLine>) -> StoredOrder {
-        StoredOrder { order_id: id, customer_id: "C002".to_string(), order_total_cents: total, cancelled, lines }
+        StoredOrder {
+            order_id: id,
+            customer_id: "C002".to_string(),
+            order_total_cents: total,
+            cancelled,
+            dispatch_date: None,
+            order_date: Some("2026-12-01".to_string()),
+            lines,
+        }
     }
 
     #[test]
@@ -594,10 +751,13 @@ mod tests {
         }
         {
             let store = OrderStore::open(&path).unwrap();
-            assert_eq!(store.load(1).unwrap(), Some(stored(1, 21000, false, vec![line("P001", 20)])));
+            assert_eq!(
+                store.load(1).unwrap(),
+                Some(StoredOrder { order_date: None, ..stored(1, 21000, false, vec![line("P001", 20)]) })
+            );
             assert_eq!(
                 store.open_orders("C002", None).unwrap(),
-                OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]) }
+                OpenOrders { credit_cents: 21000, quantities: quantities(&[("P001", 20)]), ..OpenOrders::default() }
             );
             assert!(matches!(store.cancel(1).unwrap(), CancelOutcome::Cancelled(_)));
             assert_eq!(store.open_orders("C002", None).unwrap(), OpenOrders::default());
@@ -675,12 +835,13 @@ mod tests {
             order_id: 9,
             order_date: None,
             cancelled: false,
+            dispatch_date: None,
             order_total_cents: 9995,
             lines: vec![line("P003", 5)],
         };
         assert_eq!(
             serde_json::to_string(&order).unwrap(),
-            r#"{"orderId":9,"orderDate":null,"cancelled":false,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}"#
+            r#"{"orderId":9,"orderDate":null,"cancelled":false,"dispatchDate":null,"orderTotalCents":9995,"lines":[{"productId":"P003","quantity":5}]}"#
         );
     }
 
@@ -804,6 +965,226 @@ mod tests {
         drop(stores);
         remove_db(&path);
     }
+
+    fn dispatch(store: &OrderStore, id: i64, date: &str) -> DispatchOutcome {
+        let (_, products) = real_data();
+        store.in_write_transaction(|tx| tx.dispatch(id, date, &products)).unwrap()
+    }
+
+    fn not_enough_stock(outcome: DispatchOutcome) -> String {
+        match outcome {
+            DispatchOutcome::NotEnoughStock(message) => message,
+            other => panic!("expected NotEnoughStock, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn dispatch_moves_the_order_from_open_to_invoice() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        let DispatchOutcome::Dispatched(order) = dispatch(&store, 1, "2026-12-01") else {
+            panic!("not dispatched");
+        };
+        assert_eq!(order.dispatch_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(store.load(1).unwrap().unwrap().dispatch_date.as_deref(), Some("2026-12-01"));
+
+        let open = store.open_orders("C002", None).unwrap();
+        assert_eq!(open.credit_cents, 0);
+        assert!(open.quantities.is_empty());
+        assert_eq!(open.dispatched_invoices.len(), 1);
+        let invoice = &open.dispatched_invoices[0];
+        assert_eq!((invoice.id.as_str(), invoice.amount_cents, invoice.status), ("ORD-1", 21000, crate::InvoiceStatus::Open));
+        assert_eq!(invoice.due_date, crate::parse_iso_date("2026-12-31").unwrap());
+        assert_eq!(open.dispatched_quantities, quantities(&[("P001", 20)]));
+        // Another customer sees the quantities but not the invoice.
+        let other = store.open_orders("C001", None).unwrap();
+        assert!(other.dispatched_invoices.is_empty());
+        assert_eq!(other.dispatched_quantities, quantities(&[("P001", 20)]));
+    }
+
+    #[test]
+    fn invoice_is_due_thirty_days_after_dispatch() {
+        for (dispatched, due) in [("2026-12-01", "2026-12-31"), ("2026-12-31", "2027-01-30"), ("2028-02-15", "2028-03-16")] {
+            let store = OrderStore::open_in_memory().unwrap();
+            store.save("C002", 21000, &[line("P001", 20)], "2020-01-01").unwrap();
+            dispatch(&store, 1, dispatched);
+            let open = store.open_orders("C002", None).unwrap();
+            assert_eq!(open.dispatched_invoices[0].due_date, crate::parse_iso_date(due).unwrap(), "{dispatched}");
+        }
+    }
+
+    #[test]
+    fn invoice_ids_are_not_padded_and_ordered_by_number() {
+        let store = OrderStore::open_in_memory().unwrap();
+        for _ in 0..12 {
+            store.save("C002", 100, &[line("P003", 1)], "2026-12-01").unwrap();
+        }
+        for id in [12, 2] {
+            dispatch(&store, id, "2026-12-01");
+        }
+        let ids: Vec<String> =
+            store.open_orders("C002", None).unwrap().dispatched_invoices.into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, vec!["ORD-2", "ORD-12"]);
+    }
+
+    #[test]
+    fn excluding_an_order_never_leaves_out_dispatched_ones() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 9995, &[line("P003", 5)], "2026-12-01").unwrap();
+        dispatch(&store, 1, "2026-12-01");
+        let open = store.open_orders("C002", Some(1)).unwrap();
+        assert_eq!(open.credit_cents, 9995);
+        assert_eq!(open.dispatched_invoices.len(), 1);
+        assert_eq!(open.dispatched_quantities, quantities(&[("P001", 20)]));
+    }
+
+    #[test]
+    fn dispatch_refusals() {
+        let store = OrderStore::open_in_memory().unwrap();
+        assert_eq!(dispatch(&store, 1, "2026-12-01"), DispatchOutcome::NotFound);
+
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.cancel(1).unwrap();
+        assert_eq!(dispatch(&store, 1, "2026-12-01"), DispatchOutcome::Cancelled);
+
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        assert!(matches!(dispatch(&store, 2, "2026-12-01"), DispatchOutcome::Dispatched(_)));
+        assert_eq!(dispatch(&store, 2, "2026-12-05"), DispatchOutcome::AlreadyDispatched);
+        assert_eq!(store.load(2).unwrap().unwrap().dispatch_date.as_deref(), Some("2026-12-01"));
+
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        assert_eq!(dispatch(&store, 3, "2026-11-30"), DispatchOutcome::BeforeOrderDate);
+        assert_eq!(store.load(3).unwrap().unwrap().dispatch_date, None);
+        // The same date is allowed.
+        assert!(matches!(dispatch(&store, 3, "2026-12-01"), DispatchOutcome::Dispatched(_)));
+    }
+
+    #[test]
+    fn not_enough_stock_names_the_first_short_product_and_stores_nothing() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 54900, &[line("P001", 61)], "2026-12-01").unwrap();
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 1, "2026-12-01")),
+            "Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand)."
+        );
+        // Split lines are summed; the first short product in product id order is named, whatever the line order.
+        store
+            .save("C002", 54900, &[line("P001", 30), line("P003", 10000), line("P001", 31)], "2026-12-01")
+            .unwrap();
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 2, "2026-12-01")),
+            "Not enough stock to dispatch order 2: P001 (61 ordered, 60 on hand)."
+        );
+        store.save("C002", 100, &[line("P003", 10000), line("P001", 1)], "2026-12-01").unwrap();
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 3, "2026-12-01")),
+            "Not enough stock to dispatch order 3: P003 (10000 ordered, 9999 on hand)."
+        );
+        for id in 1..=3 {
+            assert_eq!(store.load(id).unwrap().unwrap().dispatch_date, None);
+        }
+        assert!(store.open_orders("C002", None).unwrap().dispatched_invoices.is_empty());
+    }
+
+    #[test]
+    fn with_two_short_products_the_first_in_product_id_order_is_named_not_the_first_line() {
+        // P003 (10000 > 9999) comes first on the order, but P001 (61 > 60) comes first in product id order.
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 100, &[line("P003", 10000), line("P001", 61)], "2026-12-01").unwrap();
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 1, "2026-12-01")),
+            "Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand)."
+        );
+    }
+
+    #[test]
+    fn a_product_no_longer_in_the_catalogue_has_nothing_on_hand() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 100, &[line("P999", 1)], "2026-12-01").unwrap();
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 1, "2026-12-01")),
+            "Not enough stock to dispatch order 1: P999 (1 ordered, 0 on hand)."
+        );
+    }
+
+    #[test]
+    fn open_orders_do_not_block_a_dispatch() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 43050, &[line("P001", 41)], "2026-12-01").unwrap();
+        assert!(matches!(dispatch(&store, 1, "2026-12-01"), DispatchOutcome::Dispatched(_)));
+        assert_eq!(
+            not_enough_stock(dispatch(&store, 2, "2026-12-01")),
+            "Not enough stock to dispatch order 2: P001 (41 ordered, 40 on hand)."
+        );
+    }
+
+    #[test]
+    fn a_dispatched_order_is_final() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        dispatch(&store, 1, "2026-12-01");
+        assert_eq!(store.cancel(1).unwrap(), CancelOutcome::Dispatched);
+        assert!(!store.load(1).unwrap().unwrap().cancelled);
+    }
+
+    #[test]
+    fn read_and_list_show_the_dispatch_date() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        store.save("C002", 9995, &[line("P003", 5)], "2026-12-01").unwrap();
+        dispatch(&store, 1, "2026-12-02");
+        let list = store.list_orders("C002").unwrap();
+        assert_eq!(listed_ids(&list), vec![2, 1]);
+        assert_eq!(list[0].dispatch_date, None);
+        assert_eq!(list[1].dispatch_date.as_deref(), Some("2026-12-02"));
+        assert_eq!(store.load(2).unwrap().unwrap().dispatch_date, None);
+    }
+
+    #[test]
+    fn reset_deletes_the_dispatches() {
+        let store = OrderStore::open_in_memory().unwrap();
+        store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap();
+        dispatch(&store, 1, "2026-12-01");
+        store.reset().unwrap();
+        assert_eq!(store.open_orders("C002", None).unwrap(), OpenOrders::default());
+        // Numbering restarts, and the new order 1 is open.
+        assert_eq!(store.save("C002", 21000, &[line("P001", 20)], "2026-12-01").unwrap(), 1);
+        assert_eq!(store.load(1).unwrap().unwrap().dispatch_date, None);
+    }
+
+    #[test]
+    fn an_undated_order_dispatches_on_any_date_and_an_older_file_gains_the_table() {
+        let path = temp_db("dispatch-older");
+        Connection::open(&path).unwrap().execute_batch(RELEASE_NINE_FILE).unwrap();
+        {
+            drop(OrderStore::open(&path).unwrap());
+            let store = OrderStore::open(&path).unwrap();
+            assert_eq!(store.load(1).unwrap().unwrap().order_date, None);
+            assert!(matches!(dispatch(&store, 1, "2020-01-01"), DispatchOutcome::Dispatched(_)));
+            assert_eq!(store.load(1).unwrap().unwrap().dispatch_date.as_deref(), Some("2020-01-01"));
+        }
+        remove_db(&path);
+    }
+
+    #[test]
+    fn a_second_store_sees_the_first_dispatch() {
+        let path = temp_db("dispatch-second");
+        {
+            let first = OrderStore::open(&path).unwrap();
+            let second = OrderStore::open(&path).unwrap();
+            first.save("C002", 42000, &[line("P001", 40)], "2026-12-01").unwrap();
+            first.save("C002", 31500, &[line("P001", 30)], "2026-12-01").unwrap();
+            assert!(matches!(dispatch(&first, 1, "2026-12-01"), DispatchOutcome::Dispatched(_)));
+            assert_eq!(
+                not_enough_stock(dispatch(&second, 2, "2026-12-01")),
+                "Not enough stock to dispatch order 2: P001 (30 ordered, 20 on hand)."
+            );
+        }
+        remove_db(&path);
+    }
+
 
     #[test]
     fn file_store_keeps_orders_between_opens() {

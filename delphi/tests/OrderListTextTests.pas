@@ -1,7 +1,8 @@
 unit OrderListTextTests;
 
-{ The text of the Saved orders drop-down (release 10). Expected texts are the ones in the design:
-  U+00B7 between the parts, U+00D7 in a line, U+2014 for no date. }
+{ The text of the Saved orders drop-down (release 10; the dispatched state, release 11). Expected
+  texts are the ones in the design: U+00B7 between the parts, U+00D7 in a line, U+2014 for no
+  date. }
 
 interface
 
@@ -32,6 +33,8 @@ type
     procedure CancelledUndatedOrderShowsFirstTwoLinesAndMore;
     [Test]
     procedure ExactlyTwoLinesShowNoMore;
+    [Test]
+    procedure DispatchedOrderShowsDispatched;
   end;
 
 implementation
@@ -111,6 +114,20 @@ begin
   O.Lines := [Line('P001', 20), Line('P003', 5)];
   Assert.AreEqual('4 ' + #$00B7 + ' 3 Dec 2026 ' + #$00B7 + ' open ' + #$00B7 + ' $250.00 ' +
     #$00B7 + ' P001 ' + #$00D7 + ' 20, P003 ' + #$00D7 + ' 5', SavedOrderText(O));
+end;
+
+procedure TOrderListTextTests.DispatchedOrderShowsDispatched;
+var
+  O: TListedOrder;
+begin
+  O := Default(TListedOrder);
+  O.OrderId := 1;
+  O.OrderDate := '2026-12-01';
+  O.DispatchDate := '2026-12-05';
+  O.OrderTotalCents := 21000;
+  O.Lines := [Line('P001', 20)];
+  Assert.AreEqual('1 ' + #$00B7 + ' 1 Dec 2026 ' + #$00B7 + ' dispatched ' + #$00B7 +
+    ' $210.00 ' + #$00B7 + ' P001 ' + #$00D7 + ' 20', SavedOrderText(O));
 end;
 
 initialization

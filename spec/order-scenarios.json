@@ -14,6 +14,16 @@
       "date": "2026-12-05",
       "release": 10,
       "summary": "OS-28..OS-30 added, with the list step kind. OS-01..OS-27 unchanged."
+    },
+    {
+      "date": "2026-12-05",
+      "release": 11,
+      "summary": "dispatchDate (null) added to reads and lists of OS-01..OS-30; OS-31..OS-39 added, with the dispatch step kind."
+    },
+    {
+      "date": "2026-12-05",
+      "release": 11,
+      "summary": "OS-39 gained one step after its dispatch-of-a-cancelled-order step: the same dispatch with asOfDate 2026-11-30 (before order 2's date) is still 409 ORDER_CANCELLED, so the state rule is shown to come before the date rule. Nothing else changed."
     }
   ],
   "scenarios": [
@@ -85,6 +95,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -318,6 +329,7 @@
               "customerId": "C002",
               "orderTotalCents": 30995,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -406,6 +418,7 @@
               "customerId": "C002",
               "orderTotalCents": 54900,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -539,6 +552,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -672,6 +686,7 @@
               "customerId": "C002",
               "orderTotalCents": 31500,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -807,6 +822,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -994,6 +1010,7 @@
               "customerId": "C002",
               "orderTotalCents": 26250,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2035,6 +2052,7 @@
               "customerId": "C002",
               "orderTotalCents": 52200,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2168,6 +2186,7 @@
               "customerId": "C002",
               "orderTotalCents": 289855,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -2303,6 +2322,7 @@
               "customerId": "C002",
               "orderTotalCents": 42000,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2376,6 +2396,7 @@
               "customerId": "C002",
               "orderTotalCents": 42000,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2455,6 +2476,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2524,6 +2546,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -2657,6 +2680,7 @@
               "customerId": "C002",
               "orderTotalCents": 9995,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -2730,6 +2754,7 @@
               "customerId": "C002",
               "orderTotalCents": 9995,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -2976,6 +3001,7 @@
               "customerId": "C002",
               "orderTotalCents": 49500,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -3049,6 +3075,7 @@
               "customerId": "C002",
               "orderTotalCents": 52200,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -3184,6 +3211,7 @@
               "customerId": "C002",
               "orderTotalCents": 279860,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -3373,6 +3401,7 @@
               "customerId": "C002",
               "orderTotalCents": 39980,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -3452,6 +3481,7 @@
               "customerId": "C002",
               "orderTotalCents": 21000,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -3690,6 +3720,7 @@
               "customerId": "C002",
               "orderTotalCents": 42000,
               "cancelled": false,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P001",
@@ -3877,6 +3908,7 @@
                 "orderId": 2,
                 "orderDate": "2026-12-03",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 19990,
                 "lines": [
                   {
@@ -3889,6 +3921,7 @@
                 "orderId": 3,
                 "orderDate": "2026-12-02",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 15750,
                 "lines": [
                   {
@@ -3901,6 +3934,7 @@
                 "orderId": 1,
                 "orderDate": "2026-12-01",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 21000,
                 "lines": [
                   {
@@ -4036,6 +4070,7 @@
               "customerId": "C002",
               "orderTotalCents": 9995,
               "cancelled": true,
+              "dispatchDate": null,
               "lines": [
                 {
                   "productId": "P003",
@@ -4055,6 +4090,7 @@
                 "orderId": 2,
                 "orderDate": "2026-12-02",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 11994,
                 "lines": [
                   {
@@ -4067,6 +4103,7 @@
                 "orderId": 1,
                 "orderDate": "2026-12-02",
                 "cancelled": true,
+                "dispatchDate": null,
                 "orderTotalCents": 9995,
                 "lines": [
                   {
@@ -4202,6 +4239,7 @@
                 "orderId": 1,
                 "orderDate": "2026-12-01",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 7996,
                 "lines": [
                   {
@@ -4223,6 +4261,7 @@
                 "orderId": 2,
                 "orderDate": "2026-12-01",
                 "cancelled": false,
+                "dispatchDate": null,
                 "orderTotalCents": 9995,
                 "lines": [
                   {
@@ -4248,6 +4287,1449 @@
           "expect": {
             "status": 404,
             "errorCode": "CUSTOMER_NOT_FOUND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-31",
+      "title": "dispatch moves an order from open orders to the balance owed",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "check",
+          "request": {
+            "customerId": "C002",
+            "orderTotal": "2800.00",
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "customerId": "C002",
+              "customerName": "Ridgeway Catering",
+              "creditLimitCents": 300000,
+              "balanceOwedCents": 21000,
+              "pendingPaymentsCents": 0,
+              "availableCreditCents": 279000,
+              "orderTotalCents": 280000,
+              "decision": "hold",
+              "reasonCode": "EXCEEDS_AVAILABLE_CREDIT",
+              "reasonText": "Held: order exceeds available credit of $2,790.00 by $10.00.",
+              "shortfallCents": 1000,
+              "holdReasons": [
+                "EXCEEDS_AVAILABLE_CREDIT"
+              ],
+              "overdueCents": 0,
+              "oldestOverdueInvoiceId": null,
+              "oldestOverdueDays": null,
+              "lines": null,
+              "shipTotalCents": null,
+              "backOrderTotalCents": null,
+              "originalTotalCents": null,
+              "amendmentDeltaCents": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-32",
+      "title": "dispatched stock has left the warehouse",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "40"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 42000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 40,
+                    "pricedQuantity": 40,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 42000,
+                    "allocatedQuantity": 40,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 42000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 40
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "21"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": null,
+              "saved": false,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 42000,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 258000,
+                "orderTotalCents": 22050,
+                "decision": "hold",
+                "reasonCode": "INSUFFICIENT_STOCK",
+                "reasonText": "Held: not enough stock of P001 (21 ordered, 20 available).",
+                "shortfallCents": 0,
+                "holdReasons": [
+                  "INSUFFICIENT_STOCK"
+                ],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 21,
+                    "pricedQuantity": 21,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 22050,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 1
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 2,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 42000,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 258000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $2,580.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-33",
+      "title": "a dispatched order falls overdue 61 days after dispatch",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "check",
+          "request": {
+            "customerId": "C002",
+            "orderTotal": "100.00",
+            "asOfDate": "2027-01-30"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "customerId": "C002",
+              "customerName": "Ridgeway Catering",
+              "creditLimitCents": 300000,
+              "balanceOwedCents": 21000,
+              "pendingPaymentsCents": 0,
+              "availableCreditCents": 279000,
+              "orderTotalCents": 10000,
+              "decision": "approve",
+              "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+              "reasonText": "Approved: order is within available credit of $2,790.00.",
+              "shortfallCents": 0,
+              "holdReasons": [],
+              "overdueCents": 0,
+              "oldestOverdueInvoiceId": null,
+              "oldestOverdueDays": null,
+              "lines": null,
+              "shipTotalCents": null,
+              "backOrderTotalCents": null,
+              "originalTotalCents": null,
+              "amendmentDeltaCents": null
+            }
+          }
+        },
+        {
+          "action": "check",
+          "request": {
+            "customerId": "C002",
+            "orderTotal": "100.00",
+            "asOfDate": "2027-01-31"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "customerId": "C002",
+              "customerName": "Ridgeway Catering",
+              "creditLimitCents": 300000,
+              "balanceOwedCents": 21000,
+              "pendingPaymentsCents": 0,
+              "availableCreditCents": 279000,
+              "orderTotalCents": 10000,
+              "decision": "hold",
+              "reasonCode": "OVERDUE_INVOICE",
+              "reasonText": "Held: $210.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.",
+              "shortfallCents": 0,
+              "holdReasons": [
+                "OVERDUE_INVOICE"
+              ],
+              "overdueCents": 21000,
+              "oldestOverdueInvoiceId": "ORD-1",
+              "oldestOverdueDays": 31,
+              "lines": null,
+              "shipTotalCents": null,
+              "backOrderTotalCents": null,
+              "originalTotalCents": null,
+              "amendmentDeltaCents": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-34",
+      "title": "cleared payments pay a dispatched order, oldest first",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C004",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "40"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C004",
+                "customerName": "Northgate Grocers",
+                "creditLimitCents": 200000,
+                "balanceOwedCents": -30000,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 230000,
+                "orderTotalCents": 42000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $2,300.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 40,
+                    "pricedQuantity": 40,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 42000,
+                    "allocatedQuantity": 40,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C004",
+              "orderTotalCents": 42000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 40
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "check",
+          "request": {
+            "customerId": "C004",
+            "orderTotal": "100.00",
+            "asOfDate": "2027-01-31"
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "customerId": "C004",
+              "customerName": "Northgate Grocers",
+              "creditLimitCents": 200000,
+              "balanceOwedCents": 12000,
+              "pendingPaymentsCents": 0,
+              "availableCreditCents": 188000,
+              "orderTotalCents": 10000,
+              "decision": "hold",
+              "reasonCode": "OVERDUE_INVOICE",
+              "reasonText": "Held: $120.00 overdue; oldest unpaid invoice ORD-1 is 31 days past due.",
+              "shortfallCents": 0,
+              "holdReasons": [
+                "OVERDUE_INVOICE"
+              ],
+              "overdueCents": 12000,
+              "oldestOverdueInvoiceId": "ORD-1",
+              "oldestOverdueDays": 31,
+              "lines": null,
+              "shipTotalCents": null,
+              "backOrderTotalCents": null,
+              "originalTotalCents": null,
+              "amendmentDeltaCents": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-35",
+      "title": "a dispatched order is final",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_DISPATCHED"
+          }
+        },
+        {
+          "action": "amend",
+          "orderId": 1,
+          "request": {
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "25"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_DISPATCHED"
+          }
+        },
+        {
+          "action": "preview",
+          "orderId": 1,
+          "request": {
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "25"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_DISPATCHED"
+          }
+        },
+        {
+          "action": "cancel",
+          "orderId": 1,
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_DISPATCHED"
+          }
+        },
+        {
+          "action": "read",
+          "orderId": 1,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-36",
+      "title": "only a whole order in stock is dispatched",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "61"
+              }
+            ],
+            "allowPartial": true,
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 54900,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: ships $540.00 now, within available credit of $3,000.00. $9.00 on back order.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 61,
+                    "pricedQuantity": 61,
+                    "unitPriceCents": 900,
+                    "breakMinQuantity": 50,
+                    "lineTotalCents": 54900,
+                    "allocatedQuantity": 60,
+                    "shortQuantity": 1
+                  }
+                ],
+                "shipTotalCents": 54000,
+                "backOrderTotalCents": 900,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 409,
+            "errorCode": "NOT_ENOUGH_STOCK"
+          }
+        },
+        {
+          "action": "read",
+          "orderId": 1,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 54900,
+              "cancelled": false,
+              "dispatchDate": null,
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 61
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "cancel",
+          "orderId": 1,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 54900,
+              "cancelled": true,
+              "dispatchDate": null,
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 61
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "60"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 2,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 54000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 60,
+                    "pricedQuantity": 60,
+                    "unitPriceCents": 900,
+                    "breakMinQuantity": 50,
+                    "lineTotalCents": 54000,
+                    "allocatedQuantity": 60,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 2,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 2,
+              "customerId": "C002",
+              "orderTotalCents": 54000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 60
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-37",
+      "title": "open orders do not block a dispatch",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "41"
+              }
+            ],
+            "allowPartial": true,
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 2,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 279000,
+                "orderTotalCents": 43050,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: ships $420.00 now, within available credit of $2,790.00 ($210.00 on open orders). $10.50 on back order.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 41,
+                    "pricedQuantity": 41,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 43050,
+                    "allocatedQuantity": 40,
+                    "shortQuantity": 1
+                  }
+                ],
+                "shipTotalCents": 42000,
+                "backOrderTotalCents": 1050,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 2,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 409,
+            "errorCode": "NOT_ENOUGH_STOCK"
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-38",
+      "title": "the list shows dispatched orders",
+      "steps": [
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P003",
+                "quantity": "5"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 2,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 279000,
+                "orderTotalCents": 9995,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $2,790.00 ($210.00 on open orders).",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P003",
+                    "productName": "Paper napkins, case of 2000",
+                    "quantity": 5,
+                    "pricedQuantity": 5,
+                    "unitPriceCents": 1999,
+                    "breakMinQuantity": 1,
+                    "lineTotalCents": 9995,
+                    "allocatedQuantity": 5,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": "2026-12-01",
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "cancel",
+          "orderId": 2,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 2,
+              "customerId": "C002",
+              "orderTotalCents": 9995,
+              "cancelled": true,
+              "dispatchDate": null,
+              "lines": [
+                {
+                  "productId": "P003",
+                  "quantity": 5
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "list",
+          "customerId": "C002",
+          "expect": {
+            "status": 200,
+            "body": [
+              {
+                "orderId": 2,
+                "orderDate": "2026-12-01",
+                "cancelled": true,
+                "dispatchDate": null,
+                "orderTotalCents": 9995,
+                "lines": [
+                  {
+                    "productId": "P003",
+                    "quantity": 5
+                  }
+                ]
+              },
+              {
+                "orderId": 1,
+                "orderDate": "2026-12-01",
+                "cancelled": false,
+                "dispatchDate": "2026-12-01",
+                "orderTotalCents": 21000,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "quantity": 20
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "OS-39",
+      "title": "dispatch errors",
+      "steps": [
+        {
+          "action": "dispatch",
+          "orderId": 7,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 404,
+            "errorCode": "ORDER_NOT_FOUND"
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P001",
+                "quantity": "20"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 1,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 300000,
+                "orderTotalCents": 21000,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $3,000.00.",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P001",
+                    "productName": "Crushed tomatoes, carton of 12",
+                    "quantity": 20,
+                    "pricedQuantity": 20,
+                    "unitPriceCents": 1050,
+                    "breakMinQuantity": 10,
+                    "lineTotalCents": 21000,
+                    "allocatedQuantity": 20,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-02-30",
+          "expect": {
+            "status": 400,
+            "errorCode": "INVALID_AS_OF_DATE"
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 1,
+          "asOfDate": "2026-11-30",
+          "expect": {
+            "status": 409,
+            "errorCode": "DISPATCH_BEFORE_ORDER_DATE"
+          }
+        },
+        {
+          "action": "save",
+          "request": {
+            "customerId": "C002",
+            "lines": [
+              {
+                "productId": "P003",
+                "quantity": "5"
+              }
+            ],
+            "asOfDate": "2026-12-01"
+          },
+          "expect": {
+            "status": 201,
+            "body": {
+              "orderId": 2,
+              "saved": true,
+              "result": {
+                "customerId": "C002",
+                "customerName": "Ridgeway Catering",
+                "creditLimitCents": 300000,
+                "balanceOwedCents": 0,
+                "pendingPaymentsCents": 0,
+                "availableCreditCents": 279000,
+                "orderTotalCents": 9995,
+                "decision": "approve",
+                "reasonCode": "WITHIN_AVAILABLE_CREDIT",
+                "reasonText": "Approved: order is within available credit of $2,790.00 ($210.00 on open orders).",
+                "shortfallCents": 0,
+                "holdReasons": [],
+                "overdueCents": 0,
+                "oldestOverdueInvoiceId": null,
+                "oldestOverdueDays": null,
+                "lines": [
+                  {
+                    "productId": "P003",
+                    "productName": "Paper napkins, case of 2000",
+                    "quantity": 5,
+                    "pricedQuantity": 5,
+                    "unitPriceCents": 1999,
+                    "breakMinQuantity": 1,
+                    "lineTotalCents": 9995,
+                    "allocatedQuantity": 5,
+                    "shortQuantity": 0
+                  }
+                ],
+                "shipTotalCents": null,
+                "backOrderTotalCents": null,
+                "originalTotalCents": null,
+                "amendmentDeltaCents": null
+              }
+            }
+          }
+        },
+        {
+          "action": "cancel",
+          "orderId": 2,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 2,
+              "customerId": "C002",
+              "orderTotalCents": 9995,
+              "cancelled": true,
+              "dispatchDate": null,
+              "lines": [
+                {
+                  "productId": "P003",
+                  "quantity": 5
+                }
+              ]
+            }
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 2,
+          "asOfDate": "2026-12-01",
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_CANCELLED"
+          }
+        },
+        {
+          "action": "dispatch",
+          "orderId": 2,
+          "asOfDate": "2026-11-30",
+          "expect": {
+            "status": 409,
+            "errorCode": "ORDER_CANCELLED"
+          }
+        },
+        {
+          "action": "read",
+          "orderId": 1,
+          "expect": {
+            "status": 200,
+            "body": {
+              "orderId": 1,
+              "customerId": "C002",
+              "orderTotalCents": 21000,
+              "cancelled": false,
+              "dispatchDate": null,
+              "lines": [
+                {
+                  "productId": "P001",
+                  "quantity": 20
+                }
+              ]
+            }
           }
         }
       ]

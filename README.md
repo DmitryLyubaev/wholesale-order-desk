@@ -2,7 +2,7 @@
 
 A personal portfolio project: one small business application, built first in Delphi and then
 ported to C# and Rust, with one frozen set of 102 synthetic cases and, since release 7, a set of
-order scenarios (30 as of release 10), on which all three show identical answers. Every later
+order scenarios (39 as of release 11), on which all three show identical answers. Every later
 feature is added to the same three applications.
 
 ## Release 1: customer credit check
@@ -454,6 +454,118 @@ total and first lines; picking one loads it as typing its number and pressing Lo
 The rules, scenarios and API contract are in
 [docs/superpowers/specs/2026-12-05-saved-orders-list-design.md](docs/superpowers/specs/2026-12-05-saved-orders-list-design.md).
 
+## Release 11: dispatch an order
+
+Since release 8 a saved order counts until it is cancelled, and cancelling is the only way an
+order stops counting. A real order ships, and the customer is invoiced. Release 11 lets the clerk
+dispatch a saved open order: the goods leave the warehouse for good, and the order's total stops
+being "on open orders" and becomes an unpaid invoice, due 30 days after dispatch. From then on the
+release 1 and 2 rules treat it like any other invoice: it is part of the balance owed, cleared
+payments pay it oldest first, and once it is more than 30 days past due it holds the customer.
+An order is now saved, amended, cancelled or dispatched.
+
+- **The invoice.** A dispatched order is added to its customer's invoices as `{ "id": "ORD-{n}"
+  (no padding), "amountCents": the order's total, "status": "open", "dueDate": dispatch date + 30
+  days }` before the release 1 and 2 rules run, and those rules run on the combined list
+  unchanged. Terms are 30 days for every customer, so a dispatched order holds its customer from
+  31 days after its due date, 61 days after dispatch (OS-33). Cleared payments pay it oldest
+  first with the data file's invoices (OS-34). Release 2's tie-break sorts ids ordinally, so two
+  invoices with the same due date order `ORD-12` before `ORD-2`; that only changes which id the
+  overdue text names, never an amount.
+- **Credit does not move at dispatch.** The total leaves "on open orders" and joins the balance
+  owed, so available credit is the same just before and just after (OS-31). Open orders
+  (`openOrdersCents`, `openQuantity`) count open orders only, neither cancelled nor dispatched,
+  and the "on open orders" texts say so.
+- **Stock on hand.** A dispatched order's quantities leave the warehouse for every customer's
+  checks: stock available for a product is the catalogue figure minus what has been dispatched
+  and minus what is on open orders, never below 0, taken off before release 4's allocation
+  (OS-32). The shortage text's "{z} on open orders" note has no dispatched counterpart.
+  `GET /api/products` and both screens' product lists keep the catalogue figure.
+- **Route.** `POST /api/orders/{orderId}/dispatch` with `Content-Type: application/json` and body
+  `{}` or `{ "asOfDate": "YYYY-MM-DD" }`; the dispatch date is `asOfDate`, or the date a save
+  defaults to. Validation, in order: `415 UNSUPPORTED_MEDIA_TYPE`; `400 INVALID_REQUEST` (not an
+  object, any other field, a non-string `asOfDate`); `400 INVALID_AS_OF_DATE`; `404
+  ORDER_NOT_FOUND`; `409 ORDER_CANCELLED`; `409 ORDER_DISPATCHED`; `409
+  DISPATCH_BEFORE_ORDER_DATE` (a dispatch date before the order's date; the same date is allowed,
+  and an order with no date can be dispatched on any date); `409 NOT_ENOUGH_STOCK` (for any
+  product, the order's quantity is more than the catalogue figure minus what has been
+  dispatched). Success is `200` with the read body. Dispatch runs in one write transaction that
+  reads the order's state and the dispatched quantities inside it.
+- **Messages.** `ORDER_DISPATCHED`: `That order is dispatched.`; `DISPATCH_BEFORE_ORDER_DATE`:
+  `The dispatch date is before the order date.`; `NOT_ENOUGH_STOCK`: `Not enough stock to
+  dispatch order {n}: {p} ({o} ordered, {h} on hand).`, naming the first short product in
+  product id order.
+- **Whole orders, on stock only.** Only a whole order is dispatched, and only when the stock on
+  hand covers it. Other open orders do not block it: they have no priority among themselves
+  (release 8), and requiring room for them would refuse an order saved first in full whenever a
+  later order holds a back order (OS-37). An order with a back order cannot be dispatched, since
+  no stock ever comes in; the clerk cancels it and saves what is in stock (OS-36).
+- **A dispatched order is final.** Amend, preview and cancel answer `409 ORDER_DISPATCHED` at the
+  point release 8 answers `ORDER_CANCELLED`, and so does a second dispatch (OS-35). Nothing
+  un-dispatches an order.
+- **Read and list.** The read body and every element of the list gain `"dispatchDate"` right
+  after `"cancelled"`: `YYYY-MM-DD`, or `null` (always written, never left out). The read body
+  gains no other field. The list's order is unchanged.
+- **Customers.** `GET /api/customers` has the same fields, but `balanceOwedCents` now includes
+  the customer's dispatched orders, through the same balance-owed code the checks use, read on
+  each request in one read transaction that takes no write lock. `pendingPaymentsCents` is
+  unchanged. This is what keeps the screens' Owed figure from going stale.
+- **Storage.** A new `dispatched_orders` table (`order_id`, `dispatch_date`), created when a file
+  is opened (`CREATE TABLE IF NOT EXISTS`, within SQLite 3.9), so release 7 to 10 files keep
+  working. An order is cancelled if it is in `cancelled_orders`, dispatched if it is in
+  `dispatched_orders`, open otherwise, and never in both. Reset deletes from all four tables.
+- **Delphi command line.** `--db <path> [--as-of <date>] --dispatch <orderId>` prints the read
+  body and exits 0; 2 for a 400, 3 for `ORDER_NOT_FOUND`, and 4 for any 409 (release 8's exit 4
+  was `ORDER_CANCELLED` only; the body names the code). `--dispatch` without `--db`, or with
+  `--line`, `--save`, `--amend`, `--cancel`, `--order`, `--orders` or `--allow-partial`, exits 1;
+  `check-all.ps1` asserts the first two. A plain check counts dispatched orders only with
+  `--db`, as for open orders. `--order` and `--orders` print `dispatchDate`.
+- **Screens.** A "Dispatch order" button, enabled while a saved open order is loaded. It first
+  asks `Dispatch order {n}? It cannot be undone.` (Yes / No on the form, OK / Cancel on the page)
+  and sends nothing on No. It dispatches the stored order on the screen's as-of date, whatever
+  lines the clerk has edited since loading it. On success the lines are refilled from the answer,
+  so they show exactly what shipped, the screen shows `Order {n} dispatched.`, the amendment
+  ends, and the customer stays. An error shows the message and leaves the order loaded, except
+  `ORDER_CANCELLED`, `ORDER_DISPATCHED` and `ORDER_NOT_FOUND`, which show `Order {n} is
+  cancelled.`, `Order {n} is dispatched.` or `No order {n}.` and end the amendment; an amend, preview or cancel answered `ORDER_DISPATCHED`
+  does the same. Loading a dispatched order fills in its customer and lines without starting an
+  amendment and shows `Order {n} is dispatched.`; Save order then saves those lines as a new
+  order. The Saved orders list's state word is now `open`, `cancelled` or `dispatched`. The
+  customer summary's Owed includes dispatched orders: the page takes it from `GET
+  /api/customers` and fetches that again after a dispatch (and when the backend is switched); the
+  Delphi form works it out from the data file plus its own database through the same units as
+  the checks, and recomputes it after a dispatch. Neither screen has a reset control (reset is
+  the test-only API route used with `--allow-reset`). Neither screen computes anything
+  about a dispatch.
+- **Scenarios.** `spec/order-scenarios.json` now holds 39 scenarios, with a new step kind,
+  `dispatch` (the route above; on Delphi `--dispatch <orderId>` with the scenario's `--db` and
+  `--as-of`). In a dated amendment (5 December 2026, recorded in the file's `amendments` entry)
+  every read body and list element in OS-01 to OS-30 gained `"dispatchDate": null`; nothing
+  else in them changed. OS-31 (a dispatch moves an order from open orders to the balance owed),
+  OS-32 (dispatched stock has left the warehouse), OS-33 (a dispatched order falls overdue 61
+  days after dispatch), OS-34 (cleared payments pay a dispatched order, oldest first),
+  OS-35 (a dispatched order is final), OS-36 (only a whole order in stock is dispatched),
+  OS-37 (open orders do not block a dispatch), OS-38 (the list shows dispatched orders) and
+  OS-39 (dispatch errors) are new. The 102 cases and the 20-field body are unchanged, and the
+  checker prints, for example, `csharp: 102/102 cases, 39/39 scenarios`. `INVALID_REQUEST` for a
+  dispatch body, and `GET /api/customers`' owed figure after a dispatch, are shown by unit and
+  API tests, not by scenarios (the Delphi command line has no body to get wrong, and the
+  checker has no customers step).
+- **Demos 2 and 7 re-derived.** Demo 2's expectation file is now 25 fields in 6 cases (adds
+  OS-34.3: under newest-first allocation the cleared $800.00 goes to ORD-1 first, so INV-4001 is
+  left $120.00 unpaid and is named); demo 7's is now 52 fields in 14 steps (adds OS-32.3 and
+  OS-32.4: OS-32.3's held save is stored under the bug and then counts). Both scripts are
+  unchanged; demos 1, 3 to 6 and 8 to 10 keep exactly their expected sets.
+- **Demo 11** (Rust, port 5192, `./scripts/demo-dispatched-still-open-bug.ps1`): the shared
+  "not dispatched" condition on the open-order figures becomes empty, so a dispatched order
+  counts twice, as an invoice and as an open order, and its stock is taken off twice. 6 scenario
+  steps are expected to fail, 21 fields in all, and all 102 cases still pass; the headline step
+  is OS-31.3 (see Failure demonstrations). The expectation file is
+  `spec/demo-dispatched-still-open-expected.json`.
+
+The rules, scenarios and API contract are in
+[docs/superpowers/specs/2026-12-05-dispatch-orders-design.md](docs/superpowers/specs/2026-12-05-dispatch-orders-design.md).
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -548,6 +660,20 @@ The browser page, on the C# backend, after picking order 3 from the list: the dr
 
 ![Browser page (C# backend) with the Saved orders drop-down back on its prompt and order 3 loaded](docs/screenshots/web-saved-orders.jpg)
 
+For release 11, a dispatch on each screen. The Delphi form has customer C002 and a P001 line of
+20, right after Dispatch order was clicked and confirmed on order 1: the message reads `Order 1
+dispatched.`, Owed is $210.00 (the order's total, now an invoice), Cancel order and Dispatch
+order are greyed, and the Saved orders drop-down is on its prompt. The form driver staged this
+state, answering the confirmation through its Yes button; the dialog is not in the picture:
+
+![Delphi desktop app after dispatching order 1: Order 1 dispatched, Owed $210.00, Cancel order and Dispatch order greyed](docs/screenshots/delphi-dispatch.png)
+
+The browser page, on the C# backend, after reloading dispatched order 1 with Load order: `Order 1
+is dispatched.`, the one P001 line of 20, Owed $210.00 (taken from `GET /api/customers`), and
+Cancel order and Dispatch order both greyed. No dialog or drop-down is open:
+
+![Browser page (C# backend) showing dispatched order 1 loaded: Order 1 is dispatched, Owed $210.00, Cancel order and Dispatch order greyed](docs/screenshots/web-dispatch.jpg)
+
 ## Running it locally
 
 ```powershell
@@ -565,6 +691,7 @@ cargo run --manifest-path rust/Cargo.toml                # :5102, keeps running
 ./scripts/demo-own-order-counted-bug.ps1
 ./scripts/demo-preview-saves-bug.ps1
 ./scripts/demo-listed-by-number-bug.ps1
+./scripts/demo-dispatched-still-open-bug.ps1
 ```
 
 `dotnet run` and `cargo run` each keep running, so start each in its own terminal and run
@@ -575,12 +702,13 @@ an API started with `--allow-reset` and a scratch database, for example
 
 `./scripts/check-all.ps1` does the lot in one go: it runs the checker's own self-test, builds
 Delphi, runs the unit tests of all three stacks, starts both APIs, runs the shared cases and
-scenarios, and stops the APIs again (also on failure), then runs all ten failure demonstrations. The APIs run
+scenarios, and stops the APIs again (also on failure), then runs all eleven failure demonstrations. The APIs run
 with a scratch order database in a temporary folder that is removed at the end. It also checks that
 the Delphi command line exits 1 for `--allow-partial` or `--original-line` with a typed total, and
 for `--save` or `--cancel` without `--db`, and for `--preview` without `--amend`, with `--save`, in the order position of `--amend` or as the order total, and for `--orders` without `--db`,
-with `--save` after it, or with `--save` before it. It refuses to start
-if port 5101, 5102 or 5193 to 5199 is already in use, so stop any API you started manually first.
+with `--save` after it, or with `--save` before it, and for `--dispatch` without `--db` and for
+`--dispatch` with `--line`. It refuses to start
+if port 5101, 5102 or 5192 to 5199 is already in use, so stop any API you started manually first.
 
 To use the browser page, start an API yourself (the `dotnet run` or `cargo run` line above, not
 `check-all.ps1`, which stops its APIs when it finishes) and open http://localhost:5101 or
@@ -634,7 +762,11 @@ shared cases detect that one mistake; none shows they detect every possible one.
 - **Demo 2, `./scripts/demo-newest-first-bug.ps1` (Rust, port 5198):** the allocation sort is
   reversed, so cleared payments pay the newest invoice first. 5 cases are expected to fail
   (CC-22, CC-23, CC-24, CC-25, CC-27). The headline case is CC-22: an invoice that is 31 days past
-  due but fully paid is wrongly reported as overdue.
+  due but fully paid is wrongly reported as overdue. *Amendment, 5 December 2026 (release 11):*
+  the expected set gained OS-34.3, so it is now 25 fields in 6 cases (CC-22, CC-23, CC-24, CC-25,
+  CC-27 and OS-34.3). Under the bug the cleared $800.00 pays the dispatched ORD-1 first, so
+  INV-4001 is left $120.00 unpaid and is named (`oldest unpaid invoice INV-4001 is 77 days past
+  due`); the bug shows on a dispatched order too.
 - **Demo 3, `./scripts/demo-break-off-by-one-bug.ps1` (Delphi, no port):** the price-break
   comparison `>=` becomes `>`, so a quantity exactly at a break gets the previous break's price.
   6 cases are expected to fail (CC-41, CC-43, CC-47, CC-48, CC-49, CC-51). The headline case is
@@ -670,7 +802,9 @@ shared cases detect that one mistake; none shows they detect every possible one.
   held-for-credit result fields, and OS-14.2, OS-14.3, OS-15.2, OS-15.3, OS-19.2 and OS-19.4 are
   added. OS-12.3's text under the bug carries a negative available credit, but the expected set
   lists failing fields, not values, and that `reasonText` fails whatever the formatting, so the
-  demo does not by itself pin how a negative amount is written.
+  demo does not by itself pin how a negative amount is written. *Amendment, 5 December 2026
+  (release 11):* OS-32.3's held save is stored under the bug and then counts, so OS-32.4 changes
+  as well. The expected set is now 14 steps, 52 fields in all: OS-32.3 and OS-32.4 are added.
 - **Demo 8, `./scripts/demo-own-order-counted-bug.ps1` (Rust, port 5194):** the line that leaves
   the amended order out of the open orders (`let excluded = exclude_order_id.unwrap_or(0);`)
   becomes `let excluded = exclude_order_id.map_or(0, |_| 0);`, so every amendment counts its own
@@ -701,10 +835,66 @@ shared cases detect that one mistake; none shows they detect every possible one.
   all 102 cases still pass. The headline step is OS-28.4 (three saves of C002 on 1, 3 and 2
   December 2026): the list should read orders 2, 3, 1, but under the bug it reads 3, 2, 1.
   OS-29 (same date) and OS-30 are unaffected.
+- **Demo 11, `./scripts/demo-dispatched-still-open-bug.ps1` (Rust, port 5192):** the one line that
+  leaves dispatched orders out of the open-order figures (`const NOT_DISPATCHED: &str = " AND
+  order_id NOT IN (SELECT order_id FROM dispatched_orders)";`) becomes `const NOT_DISPATCHED: &str
+  = "";`. Rust's open-order credit total and open quantities are two SQL statements, and both
+  take their "not dispatched" condition from that one constant, so the one line double-counts
+  both credit and stock. 6 scenario steps are expected to fail, 21 fields in all, and all 102
+  cases still pass. The headline step is OS-31.3 (C002, order 1 of P001 x 20 dispatched, then a
+  typed total of 2800.00): the hold should read `Held: order exceeds available credit of
+  $2,790.00 by $10.00.`, but the dispatched order counts as an invoice and as an open order, so
+  it reads `Held: order exceeds available credit of $2,580.00 ($210.00 on open orders) by
+  $220.00.` OS-32's stock is taken off twice (`21 ordered, 0 available, 40 on open orders`), and
+  OS-33 and OS-34 show reduced available credit.
 
 ## Measured results
 
-Release 10, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+Release 11, local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
+host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 745 s, measured as the
+wall-clock time between `Get-Date` taken just before and just after the command, started in a
+background job) on commit 66e1c10 (the final-review fix commit; the working tree was clean
+except for this measured-results edit):
+
+- the checker's self-test passed
+- the Delphi CLI steps (the twelve of release 10, and `--dispatch` without `--db` and `--dispatch`
+  with `--line`, the last with a scratch `--db`) passed, each asserting exit code 1 (fourteen
+  steps)
+- delphi: 102/102 cases, 39/39 scenarios
+- csharp: 102/102 cases, 39/39 scenarios
+- rust: 102/102 cases, 39/39 scenarios
+- unit tests: DUnitX 272 passed, xUnit 483 passed, cargo 131 + 82 passed (two test targets)
+- `demo-pending-bug.ps1` printed `csharp: 89/102 cases, 39/39 scenarios` and
+  `Demo passed: exactly the expected 13 cases failed`.
+- `demo-newest-first-bug.ps1` printed `rust: 97/102 cases, 38/39 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-break-off-by-one-bug.ps1` printed `delphi: 96/102 cases, 39/39 scenarios` and
+  `Demo passed: exactly the expected 6 cases failed`.
+- `demo-full-stock-per-line-bug.ps1` printed `csharp: 98/102 cases, 39/39 scenarios` and
+  `Demo passed: exactly the expected 4 cases failed`.
+- `demo-whole-order-credit-bug.ps1` printed `rust: 99/102 cases, 39/39 scenarios` and
+  `Demo passed: exactly the expected 3 cases failed`.
+- `demo-quantities-only-reduction-bug.ps1` printed `delphi: 100/102 cases, 39/39 scenarios` and
+  `Demo passed: exactly the expected 2 cases failed`.
+- `demo-held-order-saved-bug.ps1` printed `csharp: 102/102 cases, 32/39 scenarios` and
+  `Demo passed: exactly the expected 14 steps failed`.
+- `demo-own-order-counted-bug.ps1` printed `rust: 102/102 cases, 29/39 scenarios` and
+  `Demo passed: exactly the expected 15 steps failed`.
+- `demo-preview-saves-bug.ps1` printed `delphi: 102/102 cases, 37/39 scenarios` and
+  `Demo passed: exactly the expected 6 steps failed`.
+- `demo-listed-by-number-bug.ps1` printed `csharp: 102/102 cases, 38/39 scenarios` and
+  `Demo passed: exactly the expected 1 steps failed`.
+- `demo-dispatched-still-open-bug.ps1` printed `rust: 102/102 cases, 35/39 scenarios` and
+  `Demo passed: exactly the expected 6 steps failed`. For OS-31.3 (the typed 2800.00 check of C002
+  after order 1 was dispatched) it reported:
+  - `availableCreditCents: expected 279000, actual 258000`
+  - `shortfallCents: expected 1000, actual 22000`
+  - `reasonText` actual: `Held: order exceeds available credit of $2,580.00 ($210.00 on open
+    orders) by $220.00.`
+- Nothing was left listening on ports 5101, 5102 or 5192 to 5199 afterwards, and no `*.db` file
+  appeared in `data/`.
+
+Release 10 (history), local, one Windows 10 machine (RAD Studio 10.2, .NET 10 SDK, Rust stable on the GNU
 host toolchain), 5 December 2026, one `check-all.ps1` run (exit code 0, 581 s) on commit 032e713
 (the key fix commit, on top of the fix commit that makes the drop-down load only on a deliberate pick; only this
 measured-results edit was uncommitted at the time):
@@ -1122,7 +1312,17 @@ driver, as its caption says); the scenarios OS-28 to OS-30 reach the screens onl
 through the API checks. That an amendment keeps its order's date, and that an older file's orders
 are listed with no date, are shown by unit tests, not by the shared scenarios.
 
+Not proven for release 11: Delphi and all eleven demos were run on this machine only (CI runs C#
+and Rust); hosted CI has not yet run on release 11. The screens were driven by script: the Delphi
+form through window messages and the browser page by a browser script, through dispatching an order
+and loading a dispatched one. Hand checks of the two screens are still to be done by Dmitry. The
+screenshots show one state each: the Delphi one is staged by the form driver (it answers the
+confirmation through its Yes button), and the page one is a reload of an already dispatched
+order; neither shows an open dialog or drop-down. The scenarios OS-31 to OS-39 reach the screens
+only through the API checks.
+
 ## Later releases
 
-Not part of releases 1 to 10, and out of scope for now: editing customers, invoices or payments,
-authentication and deployment.
+Not part of releases 1 to 11, and out of scope for now: dispatching part of an order (a back
+order shipped later), receiving stock, editing customers, invoices or payments, authentication
+and deployment.

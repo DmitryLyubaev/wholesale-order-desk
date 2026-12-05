@@ -283,6 +283,223 @@ public sealed class OrderStoreTests : IDisposable
         Assert.Null(_store.Load(2));
     }
 
+    // ---- release 11: dispatch
+
+    private (DispatchResult Result, StoredOrder? Order, string Message) Dispatch(OrderStore store, long id, string date) =>
+        store.InWriteTransaction(tx =>
+        {
+            var result = tx.Dispatch(id, DateOnly.Parse(date), Fixtures.Products, out var order, out var message);
+            return (result, order, message);
+        });
+
+    private (DispatchResult Result, StoredOrder? Order, string Message) Dispatch(long id, string date) => Dispatch(_store, id, date);
+
+    [Fact]
+    public void DispatchMovesTheOrderFromOpenToInvoice()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        var (result, order, _) = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.Dispatched, result);
+        Assert.Equal("2026-12-01", order!.DispatchDate);
+        Assert.Equal("2026-12-01", _store.Load(1)!.DispatchDate);
+
+        var open = _store.ReadOpenOrders("C002", null);
+        Assert.Equal(0, open.CreditCents);
+        Assert.Empty(open.Quantities);
+        var invoice = Assert.Single(open.DispatchedInvoices);
+        Assert.Equal(new Invoice("ORD-1", 21000, InvoiceStatus.Open, new DateOnly(2026, 12, 31)), invoice);
+        Assert.Equal(20, open.DispatchedQuantities["P001"]);
+        // Another customer sees the quantities but not the invoice.
+        var other = _store.ReadOpenOrders("C001", null);
+        Assert.Empty(other.DispatchedInvoices);
+        Assert.Equal(20, other.DispatchedQuantities["P001"]);
+    }
+
+    [Theory]
+    [InlineData("2026-12-01", "2026-12-31")]
+    [InlineData("2026-12-31", "2027-01-30")]
+    [InlineData("2028-02-15", "2028-03-16")]
+    public void InvoiceIsDueThirtyDaysAfterDispatch(string dispatched, string due)
+    {
+        _store.Save("C002", 21000, One, "2020-01-01");
+        Dispatch(1, dispatched);
+        Assert.Equal(DateOnly.Parse(due), _store.ReadOpenOrders("C002", null).DispatchedInvoices.Single().DueDate);
+    }
+
+    [Fact]
+    public void InvoiceIdsAreNotPaddedAndOrderedByNumber()
+    {
+        for (var i = 0; i < 12; i++) _store.Save("C002", 100, [new("P003", 1)], "2026-12-01");
+        foreach (var id in new long[] { 12, 2 }) Dispatch(id, "2026-12-01");
+        Assert.Equal(["ORD-2", "ORD-12"], _store.ReadOpenOrders("C002", null).DispatchedInvoices.Select(i => i.Id));
+    }
+
+    [Fact]
+    public void ExcludingAnOrderNeverLeavesOutDispatchedOnes()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 9995, [new("P003", 5)], "2026-12-01");
+        Dispatch(1, "2026-12-01");
+        var open = _store.ReadOpenOrders("C002", 1);
+        Assert.Equal(9995, open.CreditCents);
+        Assert.Single(open.DispatchedInvoices);
+        Assert.Equal(20, open.DispatchedQuantities["P001"]);
+    }
+
+    [Fact]
+    public void DispatchRefusals()
+    {
+        Assert.Equal(DispatchResult.NotFound, Dispatch(1, "2026-12-01").Result);
+
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Cancel(1, out _);
+        var cancelled = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.Cancelled, cancelled.Result);
+        Assert.Equal("That order is cancelled.", cancelled.Message);
+
+        _store.Save("C002", 21000, One, "2026-12-01");
+        Assert.Equal(DispatchResult.Dispatched, Dispatch(2, "2026-12-01").Result);
+        var twice = Dispatch(2, "2026-12-05");
+        Assert.Equal(DispatchResult.AlreadyDispatched, twice.Result);
+        Assert.Equal("That order is dispatched.", twice.Message);
+        Assert.Equal("2026-12-01", _store.Load(2)!.DispatchDate);
+
+        _store.Save("C002", 21000, One, "2026-12-01");
+        var early = Dispatch(3, "2026-11-30");
+        Assert.Equal(DispatchResult.BeforeOrderDate, early.Result);
+        Assert.Equal("The dispatch date is before the order date.", early.Message);
+        Assert.Null(_store.Load(3)!.DispatchDate);
+    }
+
+    [Fact]
+    public void NotEnoughStockNamesTheFirstShortProductAndStoresNothing()
+    {
+        _store.Save("C002", 54900, [new("P001", 61)], "2026-12-01");
+        var single = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, single.Result);
+        Assert.Equal("Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).", single.Message);
+
+        // Split lines are summed; the first short product in product id order is named, whatever the line order.
+        _store.Save("C002", 54900, [new("P001", 30), new("P003", 10000), new("P001", 31)], "2026-12-01");
+        var split = Dispatch(2, "2026-12-01");
+        Assert.Equal("Not enough stock to dispatch order 2: P001 (61 ordered, 60 on hand).", split.Message);
+        _store.Save("C002", 100, [new("P003", 10000), new("P001", 1)], "2026-12-01");
+        Assert.Equal("Not enough stock to dispatch order 3: P003 (10000 ordered, 9999 on hand).", Dispatch(3, "2026-12-01").Message);
+
+        Assert.All(new long[] { 1, 2, 3 }, id => Assert.Null(_store.Load(id)!.DispatchDate));
+        Assert.Empty(_store.ReadOpenOrders("C002", null).DispatchedInvoices);
+    }
+
+    [Fact]
+    public void WithTwoShortProductsTheFirstInProductIdOrderIsNamedNotTheFirstLine()
+    {
+        // P003 (10000 > 9999) comes first on the order, but P001 (61 > 60) comes first in product id order.
+        _store.Save("C002", 100, [new("P003", 10000), new("P001", 61)], "2026-12-01");
+        var result = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, result.Result);
+        Assert.Equal("Not enough stock to dispatch order 1: P001 (61 ordered, 60 on hand).", result.Message);
+    }
+
+    [Fact]
+    public void AProductNoLongerInTheCatalogueHasNothingOnHand()
+    {
+        _store.Save("C002", 100, [new("P999", 1)], "2026-12-01");
+        var result = Dispatch(1, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, result.Result);
+        Assert.Equal("Not enough stock to dispatch order 1: P999 (1 ordered, 0 on hand).", result.Message);
+    }
+
+    [Fact]
+    public void OpenOrdersDoNotBlockADispatch()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 43050, [new("P001", 41)], "2026-12-01");
+        Assert.Equal(DispatchResult.Dispatched, Dispatch(1, "2026-12-01").Result);
+        var second = Dispatch(2, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, second.Result);
+        Assert.Equal("Not enough stock to dispatch order 2: P001 (41 ordered, 40 on hand).", second.Message);
+    }
+
+    [Fact]
+    public void DispatchedOrderIsFinal()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        Dispatch(1, "2026-12-01");
+        Assert.Equal(CancelResult.Dispatched, _store.Cancel(1, out var order));
+        Assert.Equal("2026-12-01", order!.DispatchDate);
+        Assert.False(_store.Load(1)!.Cancelled);
+    }
+
+    [Fact]
+    public void ReadAndListShowTheDispatchDate()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        _store.Save("C002", 9995, [new("P003", 5)], "2026-12-01");
+        Dispatch(1, "2026-12-02");
+        var listed = _store.ListOrders("C002");
+        Assert.Equal([2, 1], listed.Select(o => o.OrderId));
+        Assert.Null(listed[0].DispatchDate);
+        Assert.Equal("2026-12-02", listed[1].DispatchDate);
+        Assert.Null(_store.Load(2)!.DispatchDate);
+    }
+
+    [Fact]
+    public void ResetDeletesTheDispatches()
+    {
+        _store.Save("C002", 21000, One, "2026-12-01");
+        Dispatch(1, "2026-12-01");
+        _store.Reset();
+        Assert.Empty(_store.ReadOpenOrders("C002", null).DispatchedInvoices);
+        Assert.Empty(_store.ReadOpenOrders("C002", null).DispatchedQuantities);
+        // Numbering restarts, and the new order 1 is open.
+        Assert.Equal(1, _store.Save("C002", 21000, One, "2026-12-01"));
+        Assert.Null(_store.Load(1)!.DispatchDate);
+    }
+
+    [Fact]
+    public void UndatedOrderDispatchesOnAnyDateAndAnOlderFileGainsTheTable()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"wod-store-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText =
+                    "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, order_total_cents INTEGER NOT NULL);" +
+                    "CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders(order_id), line_no INTEGER NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (order_id, line_no));" +
+                    "CREATE TABLE cancelled_orders (order_id INTEGER PRIMARY KEY REFERENCES orders(order_id));" +
+                    "INSERT INTO orders VALUES (1, 'C002', 21000);" +
+                    "INSERT INTO order_lines VALUES (1, 1, 'P001', 20);";
+                command.ExecuteNonQuery();
+            }
+            new OrderStore(path).EnsureCreated();
+            var store = new OrderStore(path);
+            store.EnsureCreated();
+            Assert.Null(store.Load(1)!.OrderDate);
+            Assert.Equal(DispatchResult.Dispatched, Dispatch(store, 1, "2020-01-01").Result);
+            Assert.Equal("2020-01-01", store.Load(1)!.DispatchDate);
+        }
+        finally
+        {
+            foreach (var file in new[] { path, path + "-journal" })
+                if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void SecondStoreSeesTheFirstDispatch()
+    {
+        _store.Save("C002", 42000, [new("P001", 40)], "2026-12-01");
+        _store.Save("C002", 31500, [new("P001", 30)], "2026-12-01");
+        var second = new OrderStore(_path);
+        Assert.Equal(DispatchResult.Dispatched, Dispatch(_store, 1, "2026-12-01").Result);
+        var refused = Dispatch(second, 2, "2026-12-01");
+        Assert.Equal(DispatchResult.NotEnoughStock, refused.Result);
+        Assert.Equal("Not enough stock to dispatch order 2: P001 (30 ordered, 20 on hand).", refused.Message);
+    }
+
     private static void AssertStored(StoredOrder? order, long id, long total, bool cancelled,
         IReadOnlyList<StoredLine> lines)
     {

@@ -21,12 +21,18 @@ public sealed record CreditCheckResult(string CustomerId, string CustomerName,
     long? OriginalTotalCents, long? AmendmentDeltaCents);
 
 /// <summary>
-/// What open orders hold back for a check: the customer's open order totals, and every customer's open
-/// quantities per product.
+/// What saved orders take from a check: the customer's open order totals, and every customer's open quantities
+/// per product (release 8); the customer's dispatched orders as open invoices <c>ORD-{n}</c>, and every customer's
+/// dispatched quantities per product (release 11). Both dispatched members default to empty.
 /// </summary>
 public sealed record OpenOrders(long CreditCents, IReadOnlyDictionary<string, int> Quantities)
 {
     public static OpenOrders None { get; } = new(0, new Dictionary<string, int>().AsReadOnly());
+
+    public IReadOnlyList<Invoice> DispatchedInvoices { get; init; } = [];
+
+    public IReadOnlyDictionary<string, int> DispatchedQuantities { get; init; } =
+        new Dictionary<string, int>().AsReadOnly();
 }
 
 public sealed class CustomerDataException(string message) : Exception(message);

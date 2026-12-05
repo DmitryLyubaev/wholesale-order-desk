@@ -46,6 +46,13 @@ pub fn parse_iso_date(text: &str) -> Option<IsoDate> {
     Some(IsoDate { year, month, day })
 }
 
+impl IsoDate {
+    /// The date `days` calendar days later (earlier when negative).
+    pub fn add_days(self, days: i64) -> IsoDate {
+        civil_from_days(day_number(&self) + days)
+    }
+}
+
 /// Days since 1970-01-01 in the proleptic Gregorian calendar.
 pub fn day_number(d: &IsoDate) -> i64 {
     let y = i64::from(d.year) - i64::from(d.month <= 2);
@@ -143,6 +150,18 @@ mod tests {
         for text in ["0001-01-01", "1900-03-01", "2000-02-29", "2026-12-01", "9999-12-31"] {
             assert_eq!(civil_from_days(day_number(&d(text))), d(text), "{text}");
         }
+    }
+
+    #[test]
+    fn add_days_crosses_month_and_year() {
+        for (from, days, to) in [
+            ("2026-12-01", 30, "2026-12-31"),
+            ("2026-12-31", 30, "2027-01-30"),
+            ("2028-02-15", 30, "2028-03-16"),
+        ] {
+            assert_eq!(d(from).add_days(days), d(to), "{from} + {days}");
+        }
+        assert_eq!(d("2026-03-01").add_days(-1), d("2026-02-28"));
     }
 
     #[test]
