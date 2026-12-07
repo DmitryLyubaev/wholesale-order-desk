@@ -45,6 +45,12 @@ catch (ProductDataException ex)
     return 1;
 }
 
+if (builder.Configuration.GetValue<bool>("history"))
+{
+    await HistoryMode.RunAsync(builder, dataPath, customers, products);
+    return 0;
+}
+
 var dbPath = builder.Configuration["db"]
     ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataPath))!, "orders-csharp.db");
 var allowReset = allowResetSwitch

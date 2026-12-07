@@ -1,6 +1,6 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using WholesaleOrderDesk.Core;
 
 namespace WholesaleOrderDesk.Api;
@@ -198,7 +198,7 @@ public static class OrderEndpoints
     private static List<StoredLine> ToStored(CreditCheckResult result) =>
         result.Lines!.Select(l => new StoredLine(l.ProductId, l.Quantity)).ToList();
 
-    private static IResult NotFound() =>
+    internal static IResult NotFound() =>
         CreditCheckEndpoints.Error(404, "ORDER_NOT_FOUND", "No saved order with that number.");
 
     private static IResult OrderCancelled() =>
@@ -220,7 +220,8 @@ public static class OrderEndpoints
         {
             return await handler();
         }
-        catch (Exception e) when (e is SqliteException or OverflowException or InvalidCastException)
+        catch (Exception e) when (e is DbException or OverflowException or InvalidCastException or
+            InvalidOperationException { InnerException: DbException or TimeoutException })
         {
             return StorageError();
         }
