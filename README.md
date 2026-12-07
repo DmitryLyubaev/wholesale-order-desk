@@ -566,6 +566,59 @@ An order is now saved, amended, cancelled or dispatched.
 The rules, scenarios and API contract are in
 [docs/superpowers/specs/2026-12-05-dispatch-orders-design.md](docs/superpowers/specs/2026-12-05-dispatch-orders-design.md).
 
+## Release 12: saved order history
+
+The Angular order history screen opens on the original synthetic catalogue and customer data.
+Choose **Ridgeway Catering (C002)**, open **Order #1**, and check its dispatched status, 20 cartons
+of crushed tomatoes, and saved total of **$210.00**. Choose **Copper Kettle Café (C003)** to see the
+empty list and clear the order detail.
+
+![Angular order history showing the dispatched order for Ridgeway Catering](docs/screenshots/angular-order-history.png)
+
+### Run the demo
+
+Use the .NET 10 SDK and Node.js 22.12+ or 24. From the checkout root, build Angular and start
+the opt-in ASP.NET Core history mode.
+
+```powershell
+npm --prefix history-web ci
+npm --prefix history-web run build
+dotnet run --project csharp/src/WholesaleOrderDesk.Api --no-launch-profile -- --history true --urls http://127.0.0.1:5126
+```
+
+Open [Order history](http://127.0.0.1:5126/history/). The API seeds
+`WholesaleOrderDeskHistoryDemo` on local SQL Server Express (`.\SQLEXPRESS`) using Windows
+authentication. The local login needs permission to create the demo database on first run.
+For another local SQL Server instance, set `ConnectionStrings__OrderHistory` to its connection
+string and use a dedicated demo database. The database persists between runs.
+
+The two saved-order GET routes reuse the original JSON contracts and integer-cent totals.
+The history mode uses EF Core and seeds orders from the expected snapshots in scenario OS-38.
+The normal C#, Rust and Delphi workflows continue to use their existing stores.
+
+### Verify the workflow
+
+Keep the history API running for the browser test. The SQL Server integration project creates
+isolated scratch databases for its contract checks and removes them afterward. Set
+`WOD_HISTORY_TEST_SQL` to use a different local instance for the integration tests.
+
+```powershell
+dotnet test csharp/tests/WholesaleOrderDesk.History.SqlServerTests/WholesaleOrderDesk.History.SqlServerTests.csproj
+Push-Location history-web
+npx playwright install chromium
+npm test
+Pop-Location
+./scripts/check-all.ps1
+```
+
+The SQL Server tests compare both read routes with OS-28, OS-29, OS-30 and OS-38 and verify undated
+orders and line positions. The Playwright test holds the empty customer's response to check that
+both the previous order list and detail clear while the new request is still pending.
+
+The Release 12 local run passed six SQL Server tests, one Chromium Playwright test and
+`check-all.ps1`. Delphi, C# and Rust each matched all 102 shared cases and 39 scenarios.
+All eleven regression demonstrations produced their expected differences.
+
 ## Screenshots
 
 Case CC-25 as defined in the cases file (customer C001, order 3000.00, as of 21 December 2026:
@@ -1329,7 +1382,7 @@ only through the API checks.
 
 ## Later releases
 
-Not part of releases 1 to 11, and out of scope for now: dispatching part of an order (a back
+Not part of releases 1 to 12, and out of scope for now: dispatching part of an order (a back
 order shipped later), receiving stock, editing customers, invoices or payments, authentication
 and deployment.
 

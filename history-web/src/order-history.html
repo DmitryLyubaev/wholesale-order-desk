@@ -1,0 +1,141 @@
+<header class="app-header">
+  <div class="frame brand">
+    <span class="brand-mark" aria-hidden="true"><span></span></span>
+    Wholesale Order Desk
+  </div>
+</header>
+
+<main class="frame workspace">
+  @let catalog = customers();
+  @let orderList = orders();
+  @let detail = details();
+
+  <div class="workspace-heading">
+    <h1>Order history</h1>
+    <div class="customer-control">
+      <label for="customer">Customer</label>
+      <select id="customer" #customer (change)="selectCustomer(customer.value)"
+        [disabled]="catalog.kind !== 'ready' || catalog.data.length === 0">
+        <option value="">Select a customer</option>
+        @if (catalog.kind === 'ready') {
+          @for (entry of catalog.data; track entry.id) {
+            <option [value]="entry.id">{{ entry.name }} ({{ entry.id }})</option>
+          }
+        }
+      </select>
+      @if (catalog.kind === 'error') {
+        <p class="field-message error" role="alert">Could not load customers. Reload the page to retry.</p>
+      } @else if (catalog.kind === 'loading') {
+        <p class="field-message" role="status">Loading customers…</p>
+      } @else if (catalog.kind === 'ready' && catalog.data.length === 0) {
+        <p class="field-message" role="status">No customers available.</p>
+      }
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel" aria-labelledby="saved-orders-title">
+      <div class="list-header">
+        <h2 id="saved-orders-title">Saved orders</h2>
+        @if (orderList.kind === 'ready') {
+          <span class="order-count">{{ orderList.data.length }}</span>
+        }
+      </div>
+
+      @if (orderList.kind === 'ready' && orderList.data.length > 0) {
+        <ul class="order-list" role="list">
+          @for (order of orderList.data; track order.orderId) {
+            @let orderStatus = status(order);
+            <li>
+              <button class="order-button" type="button" (click)="selectOrder(order)"
+                [attr.aria-pressed]="activeOrderId() === order.orderId">
+                <span class="order-number">Order #{{ order.orderId }}</span>
+                <span class="order-amount">{{ money(order.orderTotalCents) }}</span>
+                <span class="order-date">
+                  @if (order.orderDate; as date) {
+                    <time [attr.datetime]="date">{{ (date + 'T00:00:00Z') | date:'d MMM yyyy':'UTC' }}</time>
+                  } @else {
+                    Date unavailable
+                  }
+                </span>
+                <span class="status" [attr.data-status]="orderStatus">{{ orderStatus }}</span>
+                <span class="row-arrow" aria-hidden="true"></span>
+              </button>
+            </li>
+          }
+        </ul>
+      } @else if (orderList.kind === 'ready') {
+        <p class="panel-message" role="status">No saved orders</p>
+      } @else if (orderList.kind === 'loading') {
+        <p class="panel-message" role="status">Loading saved orders…</p>
+      } @else if (orderList.kind === 'error') {
+        <p class="panel-message error" role="alert">Could not load saved orders. Clear and reselect the customer to retry.</p>
+      } @else {
+        <p class="panel-message">Select a customer to see their saved orders.</p>
+      }
+    </section>
+
+    <section class="panel detail-panel" aria-label="Order details">
+      @if (detail.kind === 'ready') {
+        @let order = detail.data;
+        @let orderStatus = status(order);
+
+        <div class="detail-heading">
+          <h2>Order #{{ order.orderId }}</h2>
+          <span class="status" [attr.data-status]="orderStatus">{{ orderStatus }}</span>
+        </div>
+
+        <dl class="order-dates">
+          <div>
+            <dt>Order date</dt>
+            <dd>
+              @if (order.orderDate; as date) {
+                <time [attr.datetime]="date">{{ (date + 'T00:00:00Z') | date:'d MMM yyyy':'UTC' }}</time>
+              } @else {
+                Unavailable
+              }
+            </dd>
+          </div>
+          @if (order.dispatchDate; as date) {
+            <div>
+              <dt>Dispatch date</dt>
+              <dd><time [attr.datetime]="date">{{ (date + 'T00:00:00Z') | date:'d MMM yyyy':'UTC' }}</time></dd>
+            </div>
+          }
+        </dl>
+
+        <h3 id="order-lines-title">Order lines</h3>
+        <table aria-labelledby="order-lines-title">
+          <thead>
+            <tr><th scope="col">Product</th><th scope="col">Code</th><th scope="col">Quantity</th></tr>
+          </thead>
+          <tbody>
+            @for (line of order.lines; track $index) {
+              <tr>
+                <td>{{ products().get(line.productId) ?? 'Name unavailable' }}</td>
+                <td class="product-code">{{ line.productId }}</td>
+                <td>{{ line.quantity }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="3">No saved lines</td></tr>
+            }
+          </tbody>
+        </table>
+
+        <dl class="saved-total">
+          <dt>Saved total</dt>
+          <dd>{{ money(order.orderTotalCents) }}</dd>
+        </dl>
+      } @else {
+        <h2>Order details</h2>
+        @if (detail.kind === 'loading') {
+          <p class="detail-message" role="status">Loading order details…</p>
+        } @else if (detail.kind === 'error') {
+          <p class="detail-message error" role="alert">Could not load order details. Select the order again to retry.</p>
+        } @else if (orderList.kind === 'ready' && orderList.data.length > 0) {
+          <p class="detail-message">Select a saved order to see its details.</p>
+        }
+      }
+    </section>
+  </div>
+</main>
